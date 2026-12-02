@@ -16,14 +16,22 @@ pub struct LocalDataStatus {
 }
 
 pub fn initialize(app: &AppHandle) -> Result<LocalDataStatus, String> {
-    let app_data_dir = app.path().app_data_dir().map_err(|_| "无法确定应用本地数据目录".to_string())?;
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "无法确定应用本地数据目录".to_string())?;
     initialize_at(&app_data_dir)
 }
 
-pub fn set_workspace_directory(app: &AppHandle, selected_path: &str) -> Result<LocalDataStatus, String> {
+pub fn set_workspace_directory(
+    app: &AppHandle,
+    selected_path: &str,
+) -> Result<LocalDataStatus, String> {
     let current = initialize(app)?;
-    let app_data_dir = fs::canonicalize(&current.app_data_dir).map_err(|_| "无法解析应用数据目录".to_string())?;
-    let default_workspace = fs::canonicalize(app_data_dir.join("workspace")).map_err(|_| "无法解析默认素材目录".to_string())?;
+    let app_data_dir =
+        fs::canonicalize(&current.app_data_dir).map_err(|_| "无法解析应用数据目录".to_string())?;
+    let default_workspace = fs::canonicalize(app_data_dir.join("workspace"))
+        .map_err(|_| "无法解析默认素材目录".to_string())?;
     let selected = validate_workspace_directory(Path::new(selected_path))?;
 
     if selected != default_workspace
@@ -79,13 +87,19 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
     let cache_dir = app_data_dir.join("cache");
     let default_workspace_dir = app_data_dir.join("workspace");
 
-    for directory in [&database_dir, &logs_dir, &plugins_dir, &cache_dir, &default_workspace_dir] {
+    for directory in [
+        &database_dir,
+        &logs_dir,
+        &plugins_dir,
+        &cache_dir,
+        &default_workspace_dir,
+    ] {
         create_private_dir(directory).map_err(|_| "无法初始化本地工作目录".to_string())?;
     }
 
     let database_path = database_dir.join("workbench.sqlite");
-    let mut connection = Connection::open(&database_path)
-        .map_err(|_| "无法打开本地 SQLite 数据库".to_string())?;
+    let mut connection =
+        Connection::open(&database_path).map_err(|_| "无法打开本地 SQLite 数据库".to_string())?;
 
     connection
         .execute_batch(
@@ -139,7 +153,10 @@ fn apply_migrations(connection: &mut Connection) -> rusqlite::Result<()> {
     if current_version < 1 {
         let transaction = connection.transaction()?;
         transaction.execute_batch(include_str!("../migrations/0001_init.sql"))?;
-        transaction.execute("INSERT INTO schema_migrations(version) VALUES (?1)", [1_i64])?;
+        transaction.execute(
+            "INSERT INTO schema_migrations(version) VALUES (?1)",
+            [1_i64],
+        )?;
         transaction.commit()?;
         current_version = 1;
     }
@@ -147,7 +164,10 @@ fn apply_migrations(connection: &mut Connection) -> rusqlite::Result<()> {
     if current_version < 2 {
         let transaction = connection.transaction()?;
         transaction.execute_batch(include_str!("../migrations/0002_app_settings.sql"))?;
-        transaction.execute("INSERT INTO schema_migrations(version) VALUES (?1)", [2_i64])?;
+        transaction.execute(
+            "INSERT INTO schema_migrations(version) VALUES (?1)",
+            [2_i64],
+        )?;
         transaction.commit()?;
     }
 
@@ -167,8 +187,8 @@ fn resolve_workspace_directory(
         .optional()
         .map_err(|_| "无法读取素材目录设置".to_string())?;
 
-    let default_path = fs::canonicalize(default_workspace)
-        .map_err(|_| "默认素材目录不可用".to_string())?;
+    let default_path =
+        fs::canonicalize(default_workspace).map_err(|_| "默认素材目录不可用".to_string())?;
 
     match stored_path {
         Some(stored_path) => match validate_workspace_directory(Path::new(&stored_path)) {
@@ -218,9 +238,12 @@ fn create_private_dir(path: &Path) -> std::io::Result<()> {
 
 fn ensure_private_workspace_subdir(path: &Path) -> std::io::Result<()> {
     match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => Err(
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "workspace child must be a real directory"),
-        ),
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "workspace child must be a real directory",
+            ))
+        }
         Ok(_) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             fs::create_dir_all(path)?;
@@ -275,7 +298,9 @@ mod tests {
         apply_migrations(&mut connection).expect("repeat migration");
 
         let version = connection
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row.get::<_, i64>(0))
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get::<_, i64>(0)
+            })
             .expect("schema version");
         assert_eq!(version, 2);
 
@@ -311,14 +336,21 @@ mod tests {
         connection
             .execute(
                 "INSERT INTO app_settings(key, value) VALUES ('workspace_dir', ?1)",
-                [directory.path().join("missing").to_string_lossy().into_owned()],
+                [directory
+                    .path()
+                    .join("missing")
+                    .to_string_lossy()
+                    .into_owned()],
             )
             .expect("save unavailable path");
 
         let (workspace, custom, warning) =
             resolve_workspace_directory(&connection, &default_workspace).expect("resolve path");
 
-        assert_eq!(workspace, fs::canonicalize(default_workspace).expect("canonical default"));
+        assert_eq!(
+            workspace,
+            fs::canonicalize(default_workspace).expect("canonical default")
+        );
         assert!(!custom);
         assert!(warning.is_some());
     }

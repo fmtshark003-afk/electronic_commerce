@@ -39,7 +39,11 @@ fn set_workspace_directory(
         "workspace_directory_set",
         "local",
         if result.is_ok() { "success" } else { "failed" },
-        if result.is_err() { Some("workspace_directory_error") } else { None },
+        if result.is_err() {
+            Some("workspace_directory_error")
+        } else {
+            None
+        },
     );
     result
 }
@@ -52,7 +56,11 @@ fn reset_workspace_directory(app: tauri::AppHandle) -> Result<local_data::LocalD
         "workspace_directory_reset",
         "local",
         if result.is_ok() { "success" } else { "failed" },
-        if result.is_err() { Some("workspace_directory_error") } else { None },
+        if result.is_err() {
+            Some("workspace_directory_error")
+        } else {
+            None
+        },
     );
     result
 }
@@ -69,31 +77,33 @@ fn set_platform_credential(
         "credential_store_write",
         "local",
         if result.is_ok() { "success" } else { "failed" },
-        if result.is_err() { Some("credential_store_error") } else { None },
+        if result.is_err() {
+            Some("credential_store_error")
+        } else {
+            None
+        },
     );
     result
 }
 
 #[tauri::command]
-fn platform_credential_exists(
-    platform: String,
-    credential_name: String,
-) -> Result<bool, String> {
+fn platform_credential_exists(platform: String, credential_name: String) -> Result<bool, String> {
     credential_store::exists(&platform, &credential_name)
 }
 
 #[tauri::command]
-fn delete_platform_credential(
-    platform: String,
-    credential_name: String,
-) -> Result<bool, String> {
+fn delete_platform_credential(platform: String, credential_name: String) -> Result<bool, String> {
     let result = credential_store::delete(&platform, &credential_name);
     logging::record(
         if result.is_ok() { "INFO" } else { "WARN" },
         "credential_store_delete",
         "local",
         if result.is_ok() { "success" } else { "failed" },
-        if result.is_err() { Some("credential_store_error") } else { None },
+        if result.is_err() {
+            Some("credential_store_error")
+        } else {
+            None
+        },
     );
     result
 }
