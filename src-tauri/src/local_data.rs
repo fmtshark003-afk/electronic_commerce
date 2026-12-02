@@ -1,7 +1,7 @@
 use rusqlite::Connection;
 use serde::Serialize;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use tauri::{AppHandle, Manager};
 
 #[derive(Debug, Clone, Serialize)]
@@ -30,6 +30,9 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
     let plugins_dir = app_data_dir.join("plugins");
     let cache_dir = app_data_dir.join("cache");
     let workspace_dir = app_data_dir.join("workspace");
+    let assets_dir = workspace_dir.join("assets");
+    let exports_dir = workspace_dir.join("exports");
+    let temp_dir = workspace_dir.join("temp");
 
     for directory in [
         &database_dir,
@@ -37,9 +40,9 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
         &plugins_dir,
         &cache_dir,
         &workspace_dir,
-        &workspace_dir.join("assets"),
-        &workspace_dir.join("exports"),
-        &workspace_dir.join("temp"),
+        &assets_dir,
+        &exports_dir,
+        &temp_dir,
     ] {
         create_private_dir(directory).map_err(|_| "无法初始化本地工作目录".to_string())?;
     }
@@ -56,8 +59,7 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
         )
         .map_err(|_| "无法设置本地数据库安全参数".to_string())?;
 
-    apply_migrations(&mut connection)
-        .map_err(|_| "本地数据库迁移失败".to_string())?;
+    apply_migrations(&mut connection).map_err(|_| "本地数据库迁移失败".to_string())?;
 
     let schema_version = connection
         .query_row(

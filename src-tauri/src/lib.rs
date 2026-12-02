@@ -32,9 +32,9 @@ fn get_local_data_status(app: tauri::AppHandle) -> Result<local_data::LocalDataS
 fn set_platform_credential(
     platform: String,
     credential_name: String,
-    secret: String,
+    mut secret: String,
 ) -> Result<(), String> {
-    credential_store::set(&platform, &credential_name, &secret)
+    credential_store::set(&platform, &credential_name, &mut secret)
 }
 
 #[tauri::command]
@@ -86,9 +86,8 @@ fn write_workspace_text(
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            local_data::initialize(app.handle()).map_err(|error| {
-                std::io::Error::new(std::io::ErrorKind::Other, error)
-            })?;
+            local_data::initialize(app.handle())
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
