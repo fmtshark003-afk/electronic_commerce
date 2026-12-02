@@ -29,10 +29,10 @@
 - 每日轮转的 JSONL 结构化日志；日志字段白名单、敏感字段脱敏及本地文件权限控制。
 - 启动时创建本地数据目录和 SQLite 数据库。
 - 设置页支持原生文件夹选择器、持久化素材目录和恢复默认目录；不可用目录会安全回退并提示。
-- SQLite v1 schema migration 与核心元数据表。
+- SQLite v2 schema migration 与核心元数据表（含应用设置）。
 - Windows Credential Manager / macOS Keychain 凭证存储抽象；前端只可查询存在状态，不能读取密钥。
 - 工作目录内相对路径校验、符号链接防护、临时文件写入、原子 no-clobber 提交；不会擅自修改用户选定根目录权限。
-- Windows/macOS CI：前端构建、Rust 格式检查、Rust 编译和单元测试。
+- Windows x64、macOS ARM64、macOS Intel x64 CI：前端构建、Rust 格式检查、Rust 编译、单元测试及 Release 可执行程序构建。
 
 以上功能仍需 CI 与干净环境验收；不要将提交本身视为验收通过。
 
