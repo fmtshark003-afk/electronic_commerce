@@ -4,7 +4,6 @@ mod local_data;
 
 use serde::Serialize;
 use std::path::Path;
-use tauri::Manager;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

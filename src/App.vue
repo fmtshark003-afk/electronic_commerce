@@ -8,6 +8,12 @@ type AppStatus = {
   runtime: string;
 };
 
+type LocalDataStatus = {
+  databaseReady: boolean;
+  schemaVersion: number;
+  workspaceDir: string;
+};
+
 type NavItem = {
   id: string;
   label: string;
@@ -28,8 +34,10 @@ const navIcons: Record<string, string> = { overview: "⌂", sourcing: "◇", tao
 
 const selected = ref("overview");
 const runtimeStatus = ref("正在检查桌面运行环境");
+const databaseStatus = ref("本地数据库检查中");
 const appVersion = ref("0.1.0");
 const isDesktop = ref(false);
+const hasLocalDatabase = ref(false);
 
 const selectedPage = computed(
   () => navItems.find((item) => item.id === selected.value) ?? navItems[0],
@@ -78,6 +86,16 @@ onMounted(async () => {
     isDesktop.value = true;
   } catch {
     runtimeStatus.value = "前端预览模式";
+  }
+
+  try {
+    const localData = await invoke<LocalDataStatus>("get_local_data_status");
+    hasLocalDatabase.value = localData.databaseReady;
+    databaseStatus.value = localData.databaseReady
+      ? `SQLite v${localData.schemaVersion} 已就绪`
+      : "本地数据库不可用";
+  } catch {
+    databaseStatus.value = "本地数据库不可用";
   }
 });
 </script>
@@ -149,6 +167,9 @@ onMounted(async () => {
         <div class="topbar-right">
           <span class="runtime-indicator" :class="{ connected: isDesktop }">
             <i></i>{{ runtimeStatus }}
+          </span>
+          <span class="runtime-indicator" :class="{ connected: hasLocalDatabase }">
+            <i></i>{{ databaseStatus }}
           </span>
           <span class="app-version">v{{ appVersion }}</span>
         </div>
