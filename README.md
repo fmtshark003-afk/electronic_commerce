@@ -26,6 +26,7 @@
 
 - Tauri 2 + Vue 3 + TypeScript 桌面工程骨架。
 - Rust Core 健康检查 IPC。
+- 每日轮转的 JSONL 结构化日志；日志字段白名单、敏感字段脱敏及本地文件权限控制。
 - 启动时创建本地数据目录和 SQLite 数据库。
 - SQLite v1 schema migration 与核心元数据表。
 - Windows Credential Manager / macOS Keychain 凭证存储抽象；前端只可查询存在状态，不能读取密钥。

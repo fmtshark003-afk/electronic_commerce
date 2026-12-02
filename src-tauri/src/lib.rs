@@ -1,6 +1,7 @@
 mod credential_store;
 mod file_store;
 mod local_data;
+mod logging;
 
 use serde::Serialize;
 use std::path::Path;
@@ -33,7 +34,19 @@ fn set_platform_credential(
     credential_name: String,
     mut secret: String,
 ) -> Result<(), String> {
-    credential_store::set(&platform, &credential_name, &mut secret)
+    let result = credential_store::set(&platform, &credential_name, &mut secret);
+    logging::record(
+        if result.is_ok() { "INFO" } else { "WARN" },
+        "credential_store_write",
+        "local",
+        if result.is_ok() { "success" } else { "failed" },
+        if result.is_err() {
+            Some("credential_store_error")
+        } else {
+            None
+        },
+    );
+    result
 }
 
 #[tauri::command]
@@ -71,6 +84,7 @@ fn write_workspace_text(
     let status = local_data::initialize(&app)?;
     let workspace = Path::new(&status.workspace_dir);
     let saved_path = file_store::atomic_write(workspace, &relative_path, content.as_bytes())?;
+    logging::record("INFO", "workspace_text_write", "local", "success", None);
 
     Ok(saved_path.to_string_lossy().into_owned())
 }
@@ -79,8 +93,12 @@ fn write_workspace_text(
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            local_data::initialize(app.handle())
+            let status = local_data::initialize(app.handle())
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
+            let logs_dir = Path::new(&status.app_data_dir).join("logs");
+            logging::initialize(&logs_dir)
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
+            logging::record("INFO", "application_started", "local", "success", None);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

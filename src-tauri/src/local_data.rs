@@ -136,6 +136,19 @@ mod tests {
     use rusqlite::Connection;
 
     #[test]
+    fn initializes_database_and_workspace_directories() {
+        let directory = tempfile::tempdir().expect("temporary app data directory");
+        let status = super::initialize_at(directory.path()).expect("initialize local data");
+
+        assert!(status.database_ready);
+        assert_eq!(status.schema_version, 1);
+        assert!(directory.path().join("database/workbench.sqlite").exists());
+        assert!(directory.path().join("workspace/assets").is_dir());
+        assert!(directory.path().join("workspace/exports").is_dir());
+        assert!(directory.path().join("workspace/temp").is_dir());
+    }
+
+    #[test]
     fn migration_is_repeatable_and_creates_core_tables() {
         let mut connection = Connection::open_in_memory().expect("in-memory database");
         apply_migrations(&mut connection).expect("first migration");

@@ -32,6 +32,15 @@ pub fn atomic_write(
         return Err("文件路径包含不允许的路径片段".to_string());
     }
 
+    match fs::symlink_metadata(workspace_root) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err("工作目录不能是符号链接".to_string());
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err("无法检查工作目录".to_string()),
+    }
+
     create_private_dir(workspace_root)?;
     let canonical_root =
         fs::canonicalize(workspace_root).map_err(|_| "无法解析工作目录".to_string())?;
@@ -110,5 +119,19 @@ mod tests {
         assert!(atomic_write(directory.path(), "../outside.txt", b"x").is_err());
         assert!(atomic_write(directory.path(), "/tmp/outside.txt", b"x").is_err());
         assert!(atomic_write(directory.path(), "folder/../../outside.txt", b"x").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_symlink_as_the_workspace_root() {
+        use std::os::unix::fs::symlink;
+
+        let parent = tempdir().expect("temporary parent");
+        let outside = tempdir().expect("outside directory");
+        let workspace_link = parent.path().join("workspace-link");
+        symlink(outside.path(), &workspace_link).expect("create symlink");
+
+        assert!(atomic_write(&workspace_link, "result.txt", b"x").is_err());
+        assert!(!outside.path().join("result.txt").exists());
     }
 }

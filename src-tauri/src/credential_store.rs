@@ -83,4 +83,11 @@ mod tests {
         assert!(validate_identifier("Taobao", "platform").is_err());
         assert!(validate_identifier("taobao secret", "platform").is_err());
     }
+
+    #[test]
+    fn zeroizes_secret_buffer_even_when_validation_fails() {
+        let mut secret = "not-a-real-secret".to_string();
+        assert!(super::set("../invalid", "app_secret", &mut secret).is_err());
+        assert!(secret.is_empty());
+    }
 }
