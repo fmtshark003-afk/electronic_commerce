@@ -343,7 +343,6 @@ mod tests {
         assert_eq!(table_count, 8);
     }
 
-
     #[cfg(unix)]
     #[test]
     fn custom_workspace_with_symlink_child_falls_back_to_default() {
@@ -356,8 +355,8 @@ mod tests {
         fs::create_dir_all(&custom_workspace).expect("custom workspace");
         symlink(outside.path(), custom_workspace.join("assets")).expect("symlink assets");
 
-        let database_path = std::path::Path::new(&initial.app_data_dir)
-            .join("database/workbench.sqlite");
+        let database_path =
+            std::path::Path::new(&initial.app_data_dir).join("database/workbench.sqlite");
         let connection = Connection::open(database_path).expect("database");
         connection
             .execute(
