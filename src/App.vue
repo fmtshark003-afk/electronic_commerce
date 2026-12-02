@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 
 type AppStatus = {
   appName: string;
@@ -12,6 +13,8 @@ type LocalDataStatus = {
   databaseReady: boolean;
   schemaVersion: number;
   workspaceDir: string;
+  workspaceCustom: boolean;
+  workspaceWarning: string | null;
 };
 
 type NavItem = {
@@ -38,6 +41,10 @@ const databaseStatus = ref("本地数据库检查中");
 const appVersion = ref("0.1.0");
 const isDesktop = ref(false);
 const hasLocalDatabase = ref(false);
+const workspaceDir = ref("");
+const workspaceCustom = ref(false);
+const workspaceWarning = ref("");
+const workspaceMessage = ref("");
 
 const selectedPage = computed(
   () => navItems.find((item) => item.id === selected.value) ?? navItems[0],
@@ -78,6 +85,51 @@ const pageDescriptions: Record<string, { title: string; description: string; sta
 
 const pageInfo = computed(() => pageDescriptions[selected.value]);
 
+function applyLocalDataStatus(localData: LocalDataStatus) {
+  hasLocalDatabase.value = localData.databaseReady;
+  databaseStatus.value = localData.databaseReady
+    ? `SQLite v${localData.schemaVersion} 已就绪`
+    : "本地数据库不可用";
+  workspaceDir.value = localData.workspaceDir;
+  workspaceCustom.value = localData.workspaceCustom;
+  workspaceWarning.value = localData.workspaceWarning ?? "";
+}
+
+async function chooseWorkspaceDirectory() {
+  if (!isDesktop.value) return;
+
+  workspaceMessage.value = "";
+  try {
+    const selectedPath = await open({
+      directory: true,
+      multiple: false,
+      title: "选择素材保存目录",
+    });
+    if (typeof selectedPath !== "string") return;
+
+    const localData = await invoke<LocalDataStatus>("set_workspace_directory", {
+      selectedPath,
+    });
+    applyLocalDataStatus(localData);
+    workspaceMessage.value = "素材保存位置已更新";
+  } catch {
+    workspaceWarning.value = "目录设置失败，请确认所选文件夹可访问。";
+  }
+}
+
+async function resetWorkspaceDirectory() {
+  if (!isDesktop.value) return;
+
+  workspaceMessage.value = "";
+  try {
+    const localData = await invoke<LocalDataStatus>("reset_workspace_directory");
+    applyLocalDataStatus(localData);
+    workspaceMessage.value = "已恢复默认素材保存位置";
+  } catch {
+    workspaceWarning.value = "恢复默认目录失败，请稍后重试。";
+  }
+}
+
 onMounted(async () => {
   try {
     const status = await invoke<AppStatus>("get_app_status");
@@ -90,10 +142,7 @@ onMounted(async () => {
 
   try {
     const localData = await invoke<LocalDataStatus>("get_local_data_status");
-    hasLocalDatabase.value = localData.databaseReady;
-    databaseStatus.value = localData.databaseReady
-      ? `SQLite v${localData.schemaVersion} 已就绪`
-      : "本地数据库不可用";
+    applyLocalDataStatus(localData);
   } catch {
     databaseStatus.value = "本地数据库不可用";
   }
@@ -275,6 +324,41 @@ onMounted(async () => {
           <span>电商工作台 · 本地优先</span>
           <span>平台能力以官方授权与实际验收为准</span>
         </footer>
+      </div>
+
+      <div v-else-if="selected === 'settings'" class="page-content subpage-content">
+        <div class="subpage-heading">
+          <div class="eyebrow">APPLICATION SETTINGS</div>
+          <h1>设置</h1>
+          <p>管理本地素材保存位置。平台凭证会单独保存在操作系统安全凭证库中。</p>
+        </div>
+        <section class="workspace-settings-card">
+          <div class="workspace-settings-header">
+            <div>
+              <h2>素材保存位置</h2>
+              <p>评价图片、视频和导出文件会保存在这个文件夹中。</p>
+            </div>
+            <span class="status-pill" :class="workspaceCustom ? 'current' : 'muted'">
+              {{ workspaceCustom ? "自定义目录" : "默认目录" }}
+            </span>
+          </div>
+          <div class="workspace-path">{{ workspaceDir || "正在读取本地目录..." }}</div>
+          <p v-if="workspaceWarning" class="workspace-warning">{{ workspaceWarning }}</p>
+          <p v-if="workspaceMessage" class="workspace-message">{{ workspaceMessage }}</p>
+          <div class="workspace-actions">
+            <button class="back-button" type="button" :disabled="!isDesktop" @click="chooseWorkspaceDirectory">
+              选择目录
+            </button>
+            <button
+              class="secondary-button"
+              type="button"
+              :disabled="!isDesktop || !workspaceCustom"
+              @click="resetWorkspaceDirectory"
+            >
+              恢复默认
+            </button>
+          </div>
+        </section>
       </div>
 
       <div v-else class="page-content subpage-content">

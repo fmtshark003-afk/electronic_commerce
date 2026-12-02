@@ -149,3 +149,15 @@ button { font: inherit; }
   .welcome-illustration { margin-right: 0; transform: scale(.88); transform-origin: center right; }
   .workflow-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
+
+.workspace-settings-card { max-width: 920px; padding: 24px; border: 1px solid #eceef4; border-radius: 16px; background: #fff; }
+.workspace-settings-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.workspace-settings-header h2 { margin: 0 0 7px; color: #34394f; font-size: 16px; }
+.workspace-settings-header p { margin: 0; color: #9297a8; font-size: 11px; line-height: 1.8; }
+.workspace-path { margin: 22px 0 12px; padding: 14px; border: 1px solid #eceef4; border-radius: 10px; color: #596079; background: #f8f8fc; font-size: 11px; line-height: 1.8; word-break: break-all; }
+.workspace-warning { margin: 0 0 12px; color: #b36a32; font-size: 11px; line-height: 1.7; }
+.workspace-message { margin: 0 0 12px; color: #37846f; font-size: 11px; }
+.workspace-actions { display: flex; gap: 10px; }
+.workspace-actions .back-button { margin-top: 0; }
+.secondary-button { padding: 9px 15px; border: 1px solid #e7e6f7; border-radius: 8px; color: #625cc8; background: #f7f6ff; cursor: pointer; font-size: 10px; }
+.workspace-actions button:disabled { opacity: .48; cursor: not-allowed; }

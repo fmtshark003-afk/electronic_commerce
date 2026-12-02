@@ -5,8 +5,6 @@ use tempfile::NamedTempFile;
 
 const MAX_ATOMIC_WRITE_BYTES: usize = 64 * 1024 * 1024;
 
-/// Writes a new file inside the workspace using a same-directory temporary file
-/// and an atomic no-clobber rename. Existing files are never overwritten.
 pub fn atomic_write(
     workspace_root: &Path,
     relative_path: &str,
@@ -32,32 +30,17 @@ pub fn atomic_write(
         return Err("文件路径包含不允许的路径片段".to_string());
     }
 
-    match fs::symlink_metadata(workspace_root) {
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            return Err("工作目录不能是符号链接".to_string());
-        }
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return Err("无法检查工作目录".to_string()),
-    }
-
-    create_private_dir(workspace_root)?;
+    ensure_workspace_root(workspace_root)?;
     let canonical_root =
         fs::canonicalize(workspace_root).map_err(|_| "无法解析工作目录".to_string())?;
-    let unresolved_target = canonical_root.join(relative);
-    let parent = unresolved_target
-        .parent()
-        .ok_or_else(|| "目标文件缺少父目录".to_string())?;
-
-    create_private_dir(parent)?;
-    let canonical_parent =
-        fs::canonicalize(parent).map_err(|_| "无法解析目标父目录".to_string())?;
+    let parent_relative = relative.parent().unwrap_or(Path::new(""));
+    let canonical_parent = ensure_descendant_directories(&canonical_root, parent_relative)?;
 
     if !canonical_parent.starts_with(&canonical_root) {
         return Err("目标路径超出工作目录范围".to_string());
     }
 
-    let file_name = unresolved_target
+    let file_name = relative
         .file_name()
         .ok_or_else(|| "目标文件名无效".to_string())?;
     let target = canonical_parent.join(file_name);
@@ -85,15 +68,65 @@ pub fn atomic_write(
     Ok(target)
 }
 
-fn create_private_dir(path: &Path) -> Result<(), String> {
-    fs::create_dir_all(path).map_err(|_| "无法创建工作目录".to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-            .map_err(|_| "无法设置工作目录权限".to_string())?;
+fn ensure_workspace_root(root: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(root) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err("工作目录不能是符号链接".to_string());
+        }
+        Ok(metadata) if !metadata.is_dir() => {
+            return Err("工作目录必须是文件夹".to_string());
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(root).map_err(|_| "无法创建工作目录".to_string())?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(root, fs::Permissions::from_mode(0o700))
+                    .map_err(|_| "无法设置工作目录权限".to_string())?;
+            }
+        }
+        Err(_) => return Err("无法检查工作目录".to_string()),
     }
     Ok(())
+}
+
+fn ensure_descendant_directories(root: &Path, relative: &Path) -> Result<PathBuf, String> {
+    let mut current = root.to_path_buf();
+
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            return Err("目标路径包含不允许的目录片段".to_string());
+        };
+        current.push(name);
+
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err("目标路径不能经过符号链接".to_string());
+            }
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err("目标路径中的父级必须是文件夹".to_string());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&current).map_err(|_| "无法创建目标子目录".to_string())?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(&current, fs::Permissions::from_mode(0o700))
+                        .map_err(|_| "无法设置目标子目录权限".to_string())?;
+                }
+            }
+            Err(_) => return Err("无法检查目标子目录".to_string()),
+        }
+    }
+
+    let canonical = fs::canonicalize(&current).map_err(|_| "无法解析目标父目录".to_string())?;
+    if !canonical.starts_with(root) {
+        return Err("目标路径超出工作目录范围".to_string());
+    }
+
+    Ok(canonical)
 }
 
 #[cfg(test)]
@@ -132,6 +165,19 @@ mod tests {
         symlink(outside.path(), &workspace_link).expect("create symlink");
 
         assert!(atomic_write(&workspace_link, "result.txt", b"x").is_err());
+        assert!(!outside.path().join("result.txt").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_symlink_inside_the_workspace() {
+        use std::os::unix::fs::symlink;
+
+        let workspace = tempdir().expect("workspace");
+        let outside = tempdir().expect("outside directory");
+        symlink(outside.path(), workspace.path().join("escape")).expect("create symlink");
+
+        assert!(atomic_write(workspace.path(), "escape/result.txt", b"x").is_err());
         assert!(!outside.path().join("result.txt").exists());
     }
 }

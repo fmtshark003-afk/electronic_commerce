@@ -29,6 +29,35 @@ fn get_local_data_status(app: tauri::AppHandle) -> Result<local_data::LocalDataS
 }
 
 #[tauri::command]
+fn set_workspace_directory(
+    app: tauri::AppHandle,
+    selected_path: String,
+) -> Result<local_data::LocalDataStatus, String> {
+    let result = local_data::set_workspace_directory(&app, &selected_path);
+    logging::record(
+        if result.is_ok() { "INFO" } else { "WARN" },
+        "workspace_directory_set",
+        "local",
+        if result.is_ok() { "success" } else { "failed" },
+        if result.is_err() { Some("workspace_directory_error") } else { None },
+    );
+    result
+}
+
+#[tauri::command]
+fn reset_workspace_directory(app: tauri::AppHandle) -> Result<local_data::LocalDataStatus, String> {
+    let result = local_data::reset_workspace_directory(&app);
+    logging::record(
+        if result.is_ok() { "INFO" } else { "WARN" },
+        "workspace_directory_reset",
+        "local",
+        if result.is_ok() { "success" } else { "failed" },
+        if result.is_err() { Some("workspace_directory_error") } else { None },
+    );
+    result
+}
+
+#[tauri::command]
 fn set_platform_credential(
     platform: String,
     credential_name: String,
@@ -40,23 +69,33 @@ fn set_platform_credential(
         "credential_store_write",
         "local",
         if result.is_ok() { "success" } else { "failed" },
-        if result.is_err() {
-            Some("credential_store_error")
-        } else {
-            None
-        },
+        if result.is_err() { Some("credential_store_error") } else { None },
     );
     result
 }
 
 #[tauri::command]
-fn platform_credential_exists(platform: String, credential_name: String) -> Result<bool, String> {
+fn platform_credential_exists(
+    platform: String,
+    credential_name: String,
+) -> Result<bool, String> {
     credential_store::exists(&platform, &credential_name)
 }
 
 #[tauri::command]
-fn delete_platform_credential(platform: String, credential_name: String) -> Result<bool, String> {
-    credential_store::delete(&platform, &credential_name)
+fn delete_platform_credential(
+    platform: String,
+    credential_name: String,
+) -> Result<bool, String> {
+    let result = credential_store::delete(&platform, &credential_name);
+    logging::record(
+        if result.is_ok() { "INFO" } else { "WARN" },
+        "credential_store_delete",
+        "local",
+        if result.is_ok() { "success" } else { "failed" },
+        if result.is_err() { Some("credential_store_error") } else { None },
+    );
+    result
 }
 
 #[tauri::command]
@@ -92,6 +131,7 @@ fn write_workspace_text(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let status = local_data::initialize(app.handle())
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
@@ -104,6 +144,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_status,
             get_local_data_status,
+            set_workspace_directory,
+            reset_workspace_directory,
             set_platform_credential,
             platform_credential_exists,
             delete_platform_credential,

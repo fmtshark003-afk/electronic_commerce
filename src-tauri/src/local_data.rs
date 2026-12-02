@@ -1,7 +1,7 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 #[derive(Debug, Clone, Serialize)]
@@ -9,17 +9,65 @@ use tauri::{AppHandle, Manager};
 pub struct LocalDataStatus {
     pub app_data_dir: String,
     pub workspace_dir: String,
+    pub workspace_custom: bool,
+    pub workspace_warning: Option<String>,
     pub database_ready: bool,
     pub schema_version: i64,
 }
 
 pub fn initialize(app: &AppHandle) -> Result<LocalDataStatus, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|_| "无法确定应用本地数据目录".to_string())?;
-
+    let app_data_dir = app.path().app_data_dir().map_err(|_| "无法确定应用本地数据目录".to_string())?;
     initialize_at(&app_data_dir)
+}
+
+pub fn set_workspace_directory(app: &AppHandle, selected_path: &str) -> Result<LocalDataStatus, String> {
+    let current = initialize(app)?;
+    let app_data_dir = fs::canonicalize(&current.app_data_dir).map_err(|_| "无法解析应用数据目录".to_string())?;
+    let default_workspace = fs::canonicalize(app_data_dir.join("workspace")).map_err(|_| "无法解析默认素材目录".to_string())?;
+    let selected = validate_workspace_directory(Path::new(selected_path))?;
+
+    if selected != default_workspace
+        && (selected.starts_with(&app_data_dir) || app_data_dir.starts_with(&selected))
+    {
+        return Err("自定义素材目录必须位于应用数据目录之外".to_string());
+    }
+
+    ensure_workspace_directories(&selected)?;
+    let database_path = app_data_dir.join("database/workbench.sqlite");
+    let connection = Connection::open(&database_path)
+        .map_err(|_| "无法打开本地数据库以保存素材目录设置".to_string())?;
+
+    if selected == default_workspace {
+        connection
+            .execute("DELETE FROM app_settings WHERE key = 'workspace_dir'", [])
+            .map_err(|_| "无法恢复默认素材目录设置".to_string())?;
+    } else {
+        connection
+            .execute(
+                "INSERT INTO app_settings(key, value)
+                 VALUES ('workspace_dir', ?1)
+                 ON CONFLICT(key) DO UPDATE SET
+                   value = excluded.value,
+                   updated_at = CURRENT_TIMESTAMP",
+                [selected.to_string_lossy().into_owned()],
+            )
+            .map_err(|_| "无法保存素材目录设置".to_string())?;
+    }
+
+    drop(connection);
+    initialize(app)
+}
+
+pub fn reset_workspace_directory(app: &AppHandle) -> Result<LocalDataStatus, String> {
+    let current = initialize(app)?;
+    let database_path = Path::new(&current.app_data_dir).join("database/workbench.sqlite");
+    let connection = Connection::open(&database_path)
+        .map_err(|_| "无法打开本地数据库以恢复默认素材目录".to_string())?;
+    connection
+        .execute("DELETE FROM app_settings WHERE key = 'workspace_dir'", [])
+        .map_err(|_| "无法恢复默认素材目录设置".to_string())?;
+    drop(connection);
+    initialize(app)
 }
 
 fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
@@ -29,27 +77,15 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
     let logs_dir = app_data_dir.join("logs");
     let plugins_dir = app_data_dir.join("plugins");
     let cache_dir = app_data_dir.join("cache");
-    let workspace_dir = app_data_dir.join("workspace");
-    let assets_dir = workspace_dir.join("assets");
-    let exports_dir = workspace_dir.join("exports");
-    let temp_dir = workspace_dir.join("temp");
+    let default_workspace_dir = app_data_dir.join("workspace");
 
-    for directory in [
-        &database_dir,
-        &logs_dir,
-        &plugins_dir,
-        &cache_dir,
-        &workspace_dir,
-        &assets_dir,
-        &exports_dir,
-        &temp_dir,
-    ] {
+    for directory in [&database_dir, &logs_dir, &plugins_dir, &cache_dir, &default_workspace_dir] {
         create_private_dir(directory).map_err(|_| "无法初始化本地工作目录".to_string())?;
     }
 
     let database_path = database_dir.join("workbench.sqlite");
-    let mut connection =
-        Connection::open(&database_path).map_err(|_| "无法打开本地 SQLite 数据库".to_string())?;
+    let mut connection = Connection::open(&database_path)
+        .map_err(|_| "无法打开本地 SQLite 数据库".to_string())?;
 
     connection
         .execute_batch(
@@ -60,6 +96,10 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
         .map_err(|_| "无法设置本地数据库安全参数".to_string())?;
 
     apply_migrations(&mut connection).map_err(|_| "本地数据库迁移失败".to_string())?;
+
+    let (workspace_dir, workspace_custom, workspace_warning) =
+        resolve_workspace_directory(&connection, &default_workspace_dir)?;
+    ensure_workspace_directories(&workspace_dir)?;
 
     let schema_version = connection
         .query_row(
@@ -75,6 +115,8 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
     Ok(LocalDataStatus {
         app_data_dir: app_data_dir.to_string_lossy().into_owned(),
         workspace_dir: workspace_dir.to_string_lossy().into_owned(),
+        workspace_custom,
+        workspace_warning,
         database_ready: true,
         schema_version,
     })
@@ -88,7 +130,7 @@ fn apply_migrations(connection: &mut Connection) -> rusqlite::Result<()> {
         );",
     )?;
 
-    let current_version = connection.query_row(
+    let mut current_version = connection.query_row(
         "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
         [],
         |row| row.get::<_, i64>(0),
@@ -97,13 +139,70 @@ fn apply_migrations(connection: &mut Connection) -> rusqlite::Result<()> {
     if current_version < 1 {
         let transaction = connection.transaction()?;
         transaction.execute_batch(include_str!("../migrations/0001_init.sql"))?;
-        transaction.execute(
-            "INSERT INTO schema_migrations(version) VALUES (?1)",
-            [1_i64],
-        )?;
+        transaction.execute("INSERT INTO schema_migrations(version) VALUES (?1)", [1_i64])?;
+        transaction.commit()?;
+        current_version = 1;
+    }
+
+    if current_version < 2 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(include_str!("../migrations/0002_app_settings.sql"))?;
+        transaction.execute("INSERT INTO schema_migrations(version) VALUES (?1)", [2_i64])?;
         transaction.commit()?;
     }
 
+    Ok(())
+}
+
+fn resolve_workspace_directory(
+    connection: &Connection,
+    default_workspace: &Path,
+) -> Result<(PathBuf, bool, Option<String>), String> {
+    let stored_path: Option<String> = connection
+        .query_row(
+            "SELECT value FROM app_settings WHERE key = 'workspace_dir'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|_| "无法读取素材目录设置".to_string())?;
+
+    let default_path = fs::canonicalize(default_workspace)
+        .map_err(|_| "默认素材目录不可用".to_string())?;
+
+    match stored_path {
+        Some(stored_path) => match validate_workspace_directory(Path::new(&stored_path)) {
+            Ok(path) if path == default_path => Ok((default_path, false, None)),
+            Ok(path) => Ok((path, true, None)),
+            Err(_) => Ok((
+                default_path,
+                false,
+                Some("上次选择的素材目录不可用，当前暂用默认目录；请重新选择保存位置".to_string()),
+            )),
+        },
+        None => Ok((default_path, false, None)),
+    }
+}
+
+fn validate_workspace_directory(path: &Path) -> Result<PathBuf, String> {
+    if !path.is_absolute() {
+        return Err("素材目录必须是绝对路径".to_string());
+    }
+
+    let metadata =
+        fs::symlink_metadata(path).map_err(|_| "所选素材目录不存在或无法访问".to_string())?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err("所选素材目录必须是实际存在的普通目录，不能是符号链接".to_string());
+    }
+
+    fs::canonicalize(path).map_err(|_| "无法解析所选素材目录".to_string())
+}
+
+fn ensure_workspace_directories(workspace_dir: &Path) -> Result<(), String> {
+    for name in ["assets", "exports", "temp"] {
+        ensure_private_workspace_subdir(&workspace_dir.join(name))
+            .map_err(|_| "无法创建素材目录下的必要子目录".to_string())?;
+    }
     Ok(())
 }
 
@@ -115,6 +214,25 @@ fn create_private_dir(path: &Path) -> std::io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
+}
+
+fn ensure_private_workspace_subdir(path: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => Err(
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "workspace child must be a real directory"),
+        ),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(path)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+            }
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn set_private_file(path: &Path) -> std::io::Result<()> {
@@ -132,16 +250,18 @@ fn set_private_file(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::apply_migrations;
+    use super::{apply_migrations, initialize_at, resolve_workspace_directory};
     use rusqlite::Connection;
+    use std::fs;
+    use tempfile::tempdir;
 
     #[test]
     fn initializes_database_and_workspace_directories() {
-        let directory = tempfile::tempdir().expect("temporary app data directory");
-        let status = super::initialize_at(directory.path()).expect("initialize local data");
+        let directory = tempdir().expect("temporary app data directory");
+        let status = initialize_at(directory.path()).expect("initialize local data");
 
         assert!(status.database_ready);
-        assert_eq!(status.schema_version, 1);
+        assert_eq!(status.schema_version, 2);
         assert!(directory.path().join("database/workbench.sqlite").exists());
         assert!(directory.path().join("workspace/assets").is_dir());
         assert!(directory.path().join("workspace/exports").is_dir());
@@ -155,11 +275,9 @@ mod tests {
         apply_migrations(&mut connection).expect("repeat migration");
 
         let version = connection
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
-                row.get::<_, i64>(0)
-            })
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row.get::<_, i64>(0))
             .expect("schema version");
-        assert_eq!(version, 1);
+        assert_eq!(version, 2);
 
         let table_count = connection
             .query_row(
@@ -172,12 +290,36 @@ mod tests {
                      'media_jobs',
                      'publish_jobs',
                      'plugin_registry',
-                     'audit_events'
+                     'audit_events',
+                     'app_settings'
                    )",
                 [],
                 |row| row.get::<_, i64>(0),
             )
             .expect("table count");
-        assert_eq!(table_count, 7);
+        assert_eq!(table_count, 8);
+    }
+
+    #[test]
+    fn unavailable_custom_workspace_falls_back_without_losing_setting() {
+        let directory = tempdir().expect("temporary app data directory");
+        let default_workspace = directory.path().join("workspace");
+        fs::create_dir_all(&default_workspace).expect("default workspace");
+
+        let mut connection = Connection::open_in_memory().expect("in-memory database");
+        apply_migrations(&mut connection).expect("migrations");
+        connection
+            .execute(
+                "INSERT INTO app_settings(key, value) VALUES ('workspace_dir', ?1)",
+                [directory.path().join("missing").to_string_lossy().into_owned()],
+            )
+            .expect("save unavailable path");
+
+        let (workspace, custom, warning) =
+            resolve_workspace_directory(&connection, &default_workspace).expect("resolve path");
+
+        assert_eq!(workspace, fs::canonicalize(default_workspace).expect("canonical default"));
+        assert!(!custom);
+        assert!(warning.is_some());
     }
 }
