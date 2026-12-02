@@ -1,0 +1,43 @@
+# Node / Vite / Tauri
+node_modules/
+dist/
+.vite/
+.tauri/
+src-tauri/target/
+src-tauri/gen/
+
+# Rust
+target/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.secret
+.secrets/
+credentials/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local databases and user data
+*.db
+*.sqlite
+*.sqlite3
+data/
+workspace/
+downloads/
+exports/
+cache/
+temp/
+tmp/
+logs/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
