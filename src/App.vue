@@ -24,6 +24,8 @@ const navItems: NavItem[] = [
   { id: "settings", label: "设置", section: "应用" },
 ];
 
+const navIcons: Record<string, string> = { overview: "⌂", sourcing: "◇", taobao: "▤", assets: "▧", tasks: "◷", publishing: "↗", settings: "⚙" };
+
 const selected = ref("overview");
 const runtimeStatus = ref("正在检查桌面运行环境");
 const appVersion = ref("0.1.0");
@@ -110,15 +112,7 @@ onMounted(async () => {
             @click="selected = item.id"
           >
             <span class="nav-icon" aria-hidden="true">
-              {{ {
-                overview: "⌂",
-                sourcing: "◇",
-                taobao: "▤",
-                assets: "▧",
-                tasks: "◷",
-                publishing: "↗",
-                settings: "⚙"
-              }[item.id] }}
+              {{ navIcons[item.id] }}
             </span>
             <span>{{ item.label }}</span>
             <span v-if="item.id === 'taobao'" class="nav-dot"></span>
