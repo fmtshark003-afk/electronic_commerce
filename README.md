@@ -2,7 +2,7 @@
 
 面向 Windows 与 macOS 的本地优先桌面工作台，用于整合经授权的电商选品、素材采集、媒体整理与平台发布能力。
 
-> 当前状态：项目仓库刚初始化。本文档记录已确认的产品边界和研发顺序；任何未完成的功能均不会标记为已交付。
+> 当前状态：仓库基线已建立，正在进入 P0 工程骨架与 P1 淘宝真实 POC。未完成的功能不会标记为已交付。
 
 ## 已确认方向
 
@@ -39,17 +39,17 @@
 - 淘宝 TOP：需要应用 AppKey、AppSecret 及接口管理员分配的 source。密钥只能通过本机安全配置录入，禁止提交到 Git。
 - F2：上游仓库标注 Apache-2.0，但 README 对商业使用另有说明，需取得书面澄清后才能决定是否随商业客户端分发。
 - 抖音：需要开发者应用、发布能力权限及用户 OAuth 授权。
-- 本仓库此前为空；当前提交仅建立项目基线，尚无可运行应用代码。
+- 当前仓库刚初始化；文档基线已建立，应用代码和真实平台联调仍未完成。
 
 ## 文档
 
-- 项目范围与验收原则：docs/00-project-scope.md
-- 总体技术架构：docs/01-architecture.md
-- 淘宝真实 POC：docs/02-taobao-review-poc.md
-- F2 接入审计：docs/03-f2-adapter-audit.md
-- 抖音官方发布 POC：docs/04-douyin-publish-poc.md
-- 研发路线图：docs/05-roadmap.md
-- 安全与凭证管理：SECURITY.md
+- [项目范围与验收原则](docs/00-project-scope.md)
+- [总体技术架构](docs/01-architecture.md)
+- [淘宝真实 POC](docs/02-taobao-review-poc.md)
+- [F2 接入审计](docs/03-f2-adapter-audit.md)
+- [抖音官方发布 POC](docs/04-douyin-publish-poc.md)
+- [研发路线图](docs/05-roadmap.md)
+- [安全与凭证管理](SECURITY.md)
 
 ## 研发纪律
 
