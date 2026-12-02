@@ -1,0 +1,281 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from "vue";
+import { invoke } from "@tauri-apps/api/core";
+
+type AppStatus = {
+  appName: string;
+  version: string;
+  runtime: string;
+};
+
+type NavItem = {
+  id: string;
+  label: string;
+  section?: string;
+};
+
+const navItems: NavItem[] = [
+  { id: "overview", label: "工作总览", section: "工作台" },
+  { id: "sourcing", label: "货源选品" },
+  { id: "taobao", label: "淘宝评价" },
+  { id: "assets", label: "本地素材库", section: "素材管理" },
+  { id: "tasks", label: "采集任务" },
+  { id: "publishing", label: "内容发布", section: "发布管理" },
+  { id: "settings", label: "设置", section: "应用" },
+];
+
+const selected = ref("overview");
+const runtimeStatus = ref("正在检查桌面运行环境");
+const appVersion = ref("0.1.0");
+const isDesktop = ref(false);
+
+const selectedPage = computed(
+  () => navItems.find((item) => item.id === selected.value) ?? navItems[0],
+);
+
+const pageDescriptions: Record<string, { title: string; description: string; status: string }> = {
+  sourcing: {
+    title: "货源选品",
+    description: "整理 1688 等货源信息。接口和授权方式核验通过后，再开放真实采集。",
+    status: "接入准备中",
+  },
+  taobao: {
+    title: "淘宝评价",
+    description: "输入商品链接，查询评价与追评，并将有权保存的素材归档到本机。",
+    status: "P1 · 首个真实 POC",
+  },
+  assets: {
+    title: "本地素材库",
+    description: "统一管理本机素材、来源、文件校验信息和授权记录。",
+    status: "基础能力待实现",
+  },
+  tasks: {
+    title: "采集任务",
+    description: "查看任务进度、失败原因、重试记录和文件完整性。",
+    status: "基础能力待实现",
+  },
+  publishing: {
+    title: "内容发布",
+    description: "接入抖音官方发布能力。每次发布前都由你检查账号、素材和文案。",
+    status: "P3 · 官方接口待接入",
+  },
+  settings: {
+    title: "设置",
+    description: "管理本地工作目录、平台凭证状态、应用版本和运行日志。",
+    status: "基础能力待实现",
+  },
+};
+
+const pageInfo = computed(() => pageDescriptions[selected.value]);
+
+onMounted(async () => {
+  try {
+    const status = await invoke<AppStatus>("get_app_status");
+    appVersion.value = status.version;
+    runtimeStatus.value = "桌面容器已连接";
+    isDesktop.value = true;
+  } catch {
+    runtimeStatus.value = "前端预览模式";
+  }
+});
+</script>
+
+<template>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">EC</div>
+        <div class="brand-copy">
+          <strong>电商工作台</strong>
+          <span>LOCAL COMMERCE DESK</span>
+        </div>
+      </div>
+
+      <div class="workspace-switch">
+        <div class="workspace-avatar">工</div>
+        <div class="workspace-copy">
+          <strong>本地工作空间</strong>
+          <span>数据保存在此设备</span>
+        </div>
+        <span class="switch-chevron">⌄</span>
+      </div>
+
+      <nav class="navigation" aria-label="主导航">
+        <template v-for="item in navItems" :key="item.id">
+          <div v-if="item.section" class="nav-section">{{ item.section }}</div>
+          <button
+            class="nav-item"
+            :class="{ active: selected === item.id }"
+            type="button"
+            @click="selected = item.id"
+          >
+            <span class="nav-icon" aria-hidden="true">
+              {{ {
+                overview: "⌂",
+                sourcing: "◇",
+                taobao: "▤",
+                assets: "▧",
+                tasks: "◷",
+                publishing: "↗",
+                settings: "⚙"
+              }[item.id] }}
+            </span>
+            <span>{{ item.label }}</span>
+            <span v-if="item.id === 'taobao'" class="nav-dot"></span>
+          </button>
+        </template>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <div class="privacy-note">
+          <span class="privacy-icon">⌑</span>
+          <div>
+            <strong>本地优先</strong>
+            <p>素材和任务记录保存在本机</p>
+          </div>
+        </div>
+        <div class="user-row">
+          <div class="user-avatar">蜗</div>
+          <div class="user-copy">
+            <strong>本机用户</strong>
+            <span>桌面版 · {{ appVersion }}</span>
+          </div>
+          <span class="more">···</span>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main-panel">
+      <header class="topbar">
+        <div class="breadcrumb">
+          <span>工作台</span>
+          <span class="breadcrumb-divider">/</span>
+          <strong>{{ selectedPage.label }}</strong>
+        </div>
+        <div class="topbar-right">
+          <span class="runtime-indicator" :class="{ connected: isDesktop }">
+            <i></i>{{ runtimeStatus }}
+          </span>
+          <span class="app-version">v{{ appVersion }}</span>
+        </div>
+      </header>
+
+      <div v-if="selected === 'overview'" class="page-content">
+        <section class="welcome-row">
+          <div>
+            <div class="eyebrow">YOUR LOCAL COMMERCE WORKSPACE</div>
+            <h1>把选品、素材和发布，<span>放在一个地方。</span></h1>
+            <p class="welcome-description">
+              先把一条真实工作链路跑通。平台能力逐项接入，素材和账号始终由你掌握。
+            </p>
+          </div>
+          <div class="welcome-illustration" aria-hidden="true">
+            <div class="orbit orbit-one"></div>
+            <div class="orbit orbit-two"></div>
+            <div class="orbit-core">EC</div>
+            <div class="orbit-node node-one">选</div>
+            <div class="orbit-node node-two">存</div>
+            <div class="orbit-node node-three">发</div>
+          </div>
+        </section>
+
+        <section class="section-block">
+          <div class="section-heading">
+            <div>
+              <h2>工作入口</h2>
+              <p>从你现在要做的事情开始</p>
+            </div>
+            <span class="section-caption">首期接入</span>
+          </div>
+
+          <div class="workflow-grid">
+            <button class="workflow-card" type="button" @click="selected = 'sourcing'">
+              <div class="workflow-icon sourcing-icon">◇</div>
+              <div class="workflow-meta"><span>01 / 选品</span><span class="status-pill muted">准备中</span></div>
+              <h3>货源选品</h3>
+              <p>整理商品信息与货源链接，逐步接入 1688 能力。</p>
+              <span class="card-link">进入选品 <b>→</b></span>
+            </button>
+
+            <button class="workflow-card featured" type="button" @click="selected = 'taobao'">
+              <div class="workflow-icon taobao-icon">▤</div>
+              <div class="workflow-meta"><span>02 / 评价素材</span><span class="status-pill current">当前优先</span></div>
+              <h3>淘宝评价</h3>
+              <p>查询评价、追评及媒体信息，整理有权使用的素材。</p>
+              <span class="card-link">查看 POC <b>→</b></span>
+            </button>
+
+            <button class="workflow-card" type="button" @click="selected = 'assets'">
+              <div class="workflow-icon assets-icon">▧</div>
+              <div class="workflow-meta"><span>03 / 资产管理</span><span class="status-pill muted">准备中</span></div>
+              <h3>本地素材库</h3>
+              <p>按商品、来源和任务归档，文件校验信息一并保存。</p>
+              <span class="card-link">查看素材库 <b>→</b></span>
+            </button>
+
+            <button class="workflow-card" type="button" @click="selected = 'publishing'">
+              <div class="workflow-icon publish-icon">↗</div>
+              <div class="workflow-meta"><span>04 / 内容发布</span><span class="status-pill muted">后续接入</span></div>
+              <h3>官方发布</h3>
+              <p>接入抖音开放平台，发布前由你确认每一项内容。</p>
+              <span class="card-link">查看发布流程 <b>→</b></span>
+            </button>
+          </div>
+        </section>
+
+        <section class="section-block lower-grid">
+          <div class="panel-card progress-card">
+            <div class="section-heading compact">
+              <div><h2>研发进度</h2><p>按真实验收结果更新</p></div>
+              <span class="progress-number">01 <small>/ 04</small></span>
+            </div>
+            <div class="progress-track"><span></span></div>
+            <div class="progress-labels"><span>项目基线</span><span>淘宝 POC</span><span>F2 封装</span><span>抖音发布</span></div>
+            <div class="progress-footnote"><i></i> 当前优先：淘宝真实接口与媒体归档</div>
+          </div>
+
+          <div class="panel-card status-card">
+            <div class="section-heading compact">
+              <div><h2>接入状态</h2><p>需要配置或完成审核的项目</p></div>
+            </div>
+            <div class="connection-row">
+              <span class="connection-logo taobao-logo">淘</span>
+              <div class="connection-copy"><strong>淘宝开放平台</strong><span>等待 AppKey 与 source 配置</span></div>
+              <span class="connection-state pending">待配置</span>
+            </div>
+            <div class="connection-row">
+              <span class="connection-logo f2-logo">F2</span>
+              <div class="connection-copy"><strong>F2 媒体能力</strong><span>许可证与安全审计</span></div>
+              <span class="connection-state review">审核中</span>
+            </div>
+            <div class="connection-row">
+              <span class="connection-logo douyin-logo">抖</span>
+              <div class="connection-copy"><strong>抖音开放平台</strong><span>等待应用权限与 OAuth</span></div>
+              <span class="connection-state pending">待授权</span>
+            </div>
+          </div>
+        </section>
+
+        <footer class="page-footer">
+          <span>电商工作台 · 本地优先</span>
+          <span>平台能力以官方授权与实际验收为准</span>
+        </footer>
+      </div>
+
+      <div v-else class="page-content subpage-content">
+        <div class="subpage-heading">
+          <div class="eyebrow">WORKSPACE MODULE</div>
+          <h1>{{ pageInfo?.title }}</h1>
+          <p>{{ pageInfo?.description }}</p>
+        </div>
+        <div class="module-placeholder">
+          <div class="placeholder-symbol">◈</div>
+          <span class="status-pill muted">{{ pageInfo?.status }}</span>
+          <h2>这个模块正在按阶段建设</h2>
+          <p>先完成接口验证、权限边界和验收用例，再开放实际操作，避免出现无法交付的空功能。</p>
+          <button class="back-button" type="button" @click="selected = 'overview'">返回工作总览</button>
+        </div>
+      </div>
+    </main>
+  </div>
+</template>
