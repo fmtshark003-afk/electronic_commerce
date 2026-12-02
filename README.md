@@ -2,7 +2,7 @@
 
 面向 Windows 与 macOS 的本地优先桌面工作台，用于整合经授权的电商选品、素材获取、媒体归档与平台发布能力。
 
-> 当前状态：P0 桌面工程骨架持续建设中。当前分支不代表正式发行版本；每项能力以代码、自动化测试和双平台实测证据为准。
+> 当前状态：P0 桌面工程骨架与安装包构建持续验收中。当前分支不代表正式发行版本；每项能力以代码、自动化测试和干净环境证据为准。
 
 ## 产品与技术边界
 
@@ -26,15 +26,28 @@
 
 - Tauri 2 + Vue 3 + TypeScript 桌面工程骨架。
 - Rust Core 健康检查 IPC。
-- 每日轮转的 JSONL 结构化日志；日志字段白名单、敏感字段脱敏及本地文件权限控制。
+- 每日轮转 JSONL 结构化日志；日志字段白名单、敏感字段脱敏及本地文件权限控制。
 - 启动时创建本地数据目录和 SQLite 数据库。
 - 设置页支持原生文件夹选择器、持久化素材目录和恢复默认目录；不可用目录会安全回退并提示。
 - SQLite v2 schema migration 与核心元数据表（含应用设置）。
 - Windows Credential Manager / macOS Keychain 凭证存储抽象；前端只可查询存在状态，不能读取密钥。
 - 工作目录内相对路径校验、符号链接防护、临时文件写入、原子 no-clobber 提交；不会擅自修改用户选定根目录权限。
-- Windows x64、macOS ARM64、macOS Intel x64 CI：前端构建、Rust 格式检查、Rust 编译、单元测试及 Release 可执行程序构建。
+- CI 覆盖 Windows x64、macOS ARM64、macOS Intel x64：前端构建、Rust 格式检查、Rust 编译、单元测试、Release 可执行程序构建及安装包打包。
 
-以上功能仍需 CI 与干净环境验收；不要将提交本身视为验收通过。
+## 本地构建
+
+```bash
+npm ci
+npm run icon
+npm run build
+cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+cargo check --locked --manifest-path src-tauri/Cargo.toml
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+cargo build --locked --manifest-path src-tauri/Cargo.toml --release
+npm run tauri bundle -- --ci --no-sign
+```
+
+CI 生成的 Windows/macOS 安装包仅用于内部 QA，当前不含 Windows 代码签名或 Apple Developer ID 签名/公证，不能视为可直接公开发行的正式安装包。
 
 ## 明确不做
 
@@ -45,7 +58,7 @@
 
 ## 研发顺序
 
-**P0 桌面基础 → P1 淘宝真实 POC → P2 F2 双平台封装 → P3 抖音官方发布 POC → P4 统一插件宿主。**
+**P0 桌面基础与安装包验收 → P1 淘宝真实 POC → P2 F2 双平台封装 → P3 抖音官方发布 POC → P4 统一插件宿主。**
 
 每个阶段都必须提交可复现的测试证据。文档、Mock 数据、截图或接口设计不等于真实平台联调通过。
 

@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run build && npm run icon",
     "frontendDist": "../dist"
   },
   "app": {
@@ -26,11 +26,19 @@
     }
   },
   "bundle": {
-    "active": false,
+    "active": true,
     "targets": "all",
+    "category": "Productivity",
+    "shortDescription": "本地优先的电商工作台",
+    "longDescription": "用于本地管理电商选品、素材归档、采集任务与经授权的平台发布能力。",
+    "copyright": "Copyright 2026",
     "icon": [
-      "icons/icon.png",
-      "icons/icon.ico"
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico",
+      "icons/icon.png"
     ]
   }
 }

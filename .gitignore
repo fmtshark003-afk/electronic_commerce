@@ -6,6 +6,12 @@ dist/
 src-tauri/target/
 src-tauri/gen/
 
+# Generated platform icon sizes (source.svg is the maintained source)
+src-tauri/icons/32x32.png
+src-tauri/icons/128x128.png
+src-tauri/icons/128x128@2x.png
+src-tauri/icons/icon.icns
+
 # Rust
 target/
 

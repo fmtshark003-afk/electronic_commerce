@@ -40,6 +40,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Generate desktop icons
+        run: npm run icon
+
       - name: Build frontend
         run: npm run build
 
@@ -55,3 +58,13 @@ jobs:
       - name: Build desktop executable
         run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release
 
+      - name: Bundle desktop installers
+        run: npm run tauri bundle -- --ci --no-sign
+
+      - name: Upload platform installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: electronic-commerce-workbench-${{ runner.os }}-${{ runner.arch }}
+          path: src-tauri/target/release/bundle/
+          if-no-files-found: error
+          retention-days: 14
