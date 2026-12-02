@@ -27,11 +27,7 @@ fn entry(platform: &str, credential_name: &str) -> Result<Entry, String> {
 
 /// Stores a secret in the native Windows Credential Manager or macOS Keychain.
 /// The caller's mutable buffer is zeroized before this function returns.
-pub fn set(
-    platform: &str,
-    credential_name: &str,
-    secret: &mut String,
-) -> Result<(), String> {
+pub fn set(platform: &str, credential_name: &str, secret: &mut String) -> Result<(), String> {
     let result = (|| {
         if secret.is_empty() {
             return Err("凭证内容不能为空".to_string());

@@ -33,8 +33,8 @@ pub fn atomic_write(
     }
 
     create_private_dir(workspace_root)?;
-    let canonical_root = fs::canonicalize(workspace_root)
-        .map_err(|_| "无法解析工作目录".to_string())?;
+    let canonical_root =
+        fs::canonicalize(workspace_root).map_err(|_| "无法解析工作目录".to_string())?;
     let unresolved_target = canonical_root.join(relative);
     let parent = unresolved_target
         .parent()

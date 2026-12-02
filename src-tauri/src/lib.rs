@@ -38,18 +38,12 @@ fn set_platform_credential(
 }
 
 #[tauri::command]
-fn platform_credential_exists(
-    platform: String,
-    credential_name: String,
-) -> Result<bool, String> {
+fn platform_credential_exists(platform: String, credential_name: String) -> Result<bool, String> {
     credential_store::exists(&platform, &credential_name)
 }
 
 #[tauri::command]
-fn delete_platform_credential(
-    platform: String,
-    credential_name: String,
-) -> Result<bool, String> {
+fn delete_platform_credential(platform: String, credential_name: String) -> Result<bool, String> {
     credential_store::delete(&platform, &credential_name)
 }
 

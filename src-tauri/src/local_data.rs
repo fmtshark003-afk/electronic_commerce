@@ -48,8 +48,8 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
     }
 
     let database_path = database_dir.join("workbench.sqlite");
-    let mut connection = Connection::open(&database_path)
-        .map_err(|_| "无法打开本地 SQLite 数据库".to_string())?;
+    let mut connection =
+        Connection::open(&database_path).map_err(|_| "无法打开本地 SQLite 数据库".to_string())?;
 
     connection
         .execute_batch(
@@ -70,8 +70,7 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
         .map_err(|_| "无法读取本地数据库版本".to_string())?;
 
     drop(connection);
-    set_private_file(&database_path)
-        .map_err(|_| "无法设置本地数据库文件权限".to_string())?;
+    set_private_file(&database_path).map_err(|_| "无法设置本地数据库文件权限".to_string())?;
 
     Ok(LocalDataStatus {
         app_data_dir: app_data_dir.to_string_lossy().into_owned(),
@@ -143,11 +142,9 @@ mod tests {
         apply_migrations(&mut connection).expect("repeat migration");
 
         let version = connection
-            .query_row(
-                "SELECT MAX(version) FROM schema_migrations",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get::<_, i64>(0)
+            })
             .expect("schema version");
         assert_eq!(version, 1);
 
