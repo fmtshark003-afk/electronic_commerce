@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { parseTaobaoItem, type TaobaoItem } from "./domain/taobao-item.mjs";
 
 type AppStatus = {
   appName: string;
@@ -45,6 +46,23 @@ const workspaceDir = ref("");
 const workspaceCustom = ref(false);
 const workspaceWarning = ref("");
 const workspaceMessage = ref("");
+const taobaoInput = ref("");
+const taobaoResult = ref<TaobaoItem | null>(null);
+const taobaoError = ref("");
+
+function clearTaobaoResult() {
+  taobaoResult.value = null;
+  taobaoError.value = "";
+}
+
+function recognizeTaobaoItem() {
+  clearTaobaoResult();
+  try {
+    taobaoResult.value = parseTaobaoItem(taobaoInput.value);
+  } catch (error) {
+    taobaoError.value = error instanceof Error ? error.message : "无法识别商品链接";
+  }
+}
 
 const selectedPage = computed(
   () => navItems.find((item) => item.id === selected.value) ?? navItems[0],
@@ -324,6 +342,33 @@ onMounted(async () => {
           <span>电商工作台 · 本地优先</span>
           <span>平台能力以官方授权与实际验收为准</span>
         </footer>
+      </div>
+
+      <div v-else-if="selected === 'taobao'" class="page-content subpage-content">
+        <div class="subpage-heading">
+          <h1>淘宝评价</h1>
+          <p>输入淘宝或天猫商品详情链接，识别商品 ID。</p>
+        </div>
+        <section class="workspace-settings-card">
+          <form class="taobao-input-form" @submit.prevent="recognizeTaobaoItem">
+            <label for="taobao-item-input">商品链接或 ID</label>
+            <input id="taobao-item-input" v-model="taobaoInput" type="text" maxlength="4096"
+              placeholder="https://item.taobao.com/item.htm?id=..." autocomplete="off"
+              @input="clearTaobaoResult" aria-describedby="taobao-input-help" :aria-invalid="!!taobaoError" />
+            <p id="taobao-input-help">支持完整商品详情链接或纯数字 ID。暂不支持短链接。</p>
+            <div class="workspace-actions">
+              <button class="back-button" type="submit" :disabled="!taobaoInput.trim()">识别商品</button>
+              <button class="secondary-button" type="button" @click="taobaoInput = ''; clearTaobaoResult()">清空</button>
+            </div>
+          </form>
+          <p v-if="taobaoError" class="workspace-warning" role="alert">{{ taobaoError }}</p>
+          <div v-if="taobaoResult" class="taobao-result" role="status">
+            <strong>已识别商品 ID</strong>
+            <code>{{ taobaoResult.itemId }}</code>
+            <span>{{ taobaoResult.platform === 'taobao' ? '淘宝' : taobaoResult.platform === 'tmall' ? '天猫' : '平台待确认' }}</span>
+          </div>
+          <p class="taobao-connection-note">当前仅执行本地识别，不访问商品网页、不查询真实评价。官方接口接入完成后开放查询。</p>
+        </section>
       </div>
 
       <div v-else-if="selected === 'settings'" class="page-content subpage-content">
