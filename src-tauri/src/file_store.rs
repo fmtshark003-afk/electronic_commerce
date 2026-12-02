@@ -1,0 +1,114 @@
+use std::fs;
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
+use tempfile::NamedTempFile;
+
+const MAX_ATOMIC_WRITE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Writes a new file inside the workspace using a same-directory temporary file
+/// and an atomic no-clobber rename. Existing files are never overwritten.
+pub fn atomic_write(
+    workspace_root: &Path,
+    relative_path: &str,
+    contents: &[u8],
+) -> Result<PathBuf, String> {
+    if relative_path.trim().is_empty()
+        || relative_path.contains('\\')
+        || relative_path.contains(':')
+    {
+        return Err("文件路径必须是工作目录内的相对路径".to_string());
+    }
+
+    if contents.len() > MAX_ATOMIC_WRITE_BYTES {
+        return Err("文件超过本地安全写入大小限制".to_string());
+    }
+
+    let relative = Path::new(relative_path);
+    if relative.is_absolute()
+        || !relative
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return Err("文件路径包含不允许的路径片段".to_string());
+    }
+
+    create_private_dir(workspace_root)?;
+    let canonical_root = fs::canonicalize(workspace_root)
+        .map_err(|_| "无法解析工作目录".to_string())?;
+    let unresolved_target = canonical_root.join(relative);
+    let parent = unresolved_target
+        .parent()
+        .ok_or_else(|| "目标文件缺少父目录".to_string())?;
+
+    create_private_dir(parent)?;
+    let canonical_parent =
+        fs::canonicalize(parent).map_err(|_| "无法解析目标父目录".to_string())?;
+
+    if !canonical_parent.starts_with(&canonical_root) {
+        return Err("目标路径超出工作目录范围".to_string());
+    }
+
+    let file_name = unresolved_target
+        .file_name()
+        .ok_or_else(|| "目标文件名无效".to_string())?;
+    let target = canonical_parent.join(file_name);
+
+    match fs::symlink_metadata(&target) {
+        Ok(_) => return Err("目标文件已存在，为避免覆盖已拒绝写入".to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err("无法检查目标文件".to_string()),
+    }
+
+    let mut temporary =
+        NamedTempFile::new_in(&canonical_parent).map_err(|_| "无法创建临时文件".to_string())?;
+    temporary
+        .write_all(contents)
+        .map_err(|_| "无法写入临时文件".to_string())?;
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|_| "无法完成临时文件落盘".to_string())?;
+
+    temporary
+        .persist_noclobber(&target)
+        .map_err(|_| "无法原子提交文件，目标可能已存在".to_string())?;
+
+    Ok(target)
+}
+
+fn create_private_dir(path: &Path) -> Result<(), String> {
+    fs::create_dir_all(path).map_err(|_| "无法创建工作目录".to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+            .map_err(|_| "无法设置工作目录权限".to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::atomic_write;
+    use std::fs;
+    use tempfile::tempdir;
+
+    #[test]
+    fn writes_new_file_atomically_and_refuses_overwrite() {
+        let directory = tempdir().expect("temporary workspace");
+        let path = atomic_write(directory.path(), "exports/result.txt", b"first")
+            .expect("write first file");
+        assert_eq!(fs::read(&path).expect("read result"), b"first");
+
+        assert!(atomic_write(directory.path(), "exports/result.txt", b"second").is_err());
+        assert_eq!(fs::read(&path).expect("read unchanged result"), b"first");
+    }
+
+    #[test]
+    fn rejects_parent_traversal_and_absolute_paths() {
+        let directory = tempdir().expect("temporary workspace");
+        assert!(atomic_write(directory.path(), "../outside.txt", b"x").is_err());
+        assert!(atomic_write(directory.path(), "/tmp/outside.txt", b"x").is_err());
+        assert!(atomic_write(directory.path(), "folder/../../outside.txt", b"x").is_err());
+    }
+}

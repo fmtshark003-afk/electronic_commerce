@@ -33,6 +33,8 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
 
       - name: Install frontend dependencies
         run: npm install --no-audit --no-fund
@@ -40,5 +42,23 @@ jobs:
       - name: Build frontend
         run: npm run build
 
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
       - name: Check Rust desktop core
         run: cargo check --manifest-path src-tauri/Cargo.toml
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      # Temporary bootstrap artifact: commit the generated lockfiles, then remove this step.
+      - name: Upload generated dependency lockfiles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p0-generated-lockfiles-${{ runner.os }}
+          path: |
+            package-lock.json
+            src-tauri/Cargo.lock
+          if-no-files-found: warn
+          retention-days: 1
