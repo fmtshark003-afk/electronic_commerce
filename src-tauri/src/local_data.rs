@@ -111,9 +111,21 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
 
     apply_migrations(&mut connection).map_err(|_| "本地数据库迁移失败".to_string())?;
 
-    let (workspace_dir, workspace_custom, workspace_warning) =
+    let (mut workspace_dir, mut workspace_custom, mut workspace_warning) =
         resolve_workspace_directory(&connection, &default_workspace_dir)?;
-    ensure_workspace_directories(&workspace_dir)?;
+    if let Err(error) = ensure_workspace_directories(&workspace_dir) {
+        if workspace_custom {
+            workspace_dir = fs::canonicalize(&default_workspace_dir)
+                .map_err(|_| "默认素材目录不可用".to_string())?;
+            workspace_custom = false;
+            workspace_warning = Some(
+                "上次选择的素材目录不可写，当前暂用默认目录；请重新选择或恢复默认目录".to_string(),
+            );
+            ensure_workspace_directories(&workspace_dir)?;
+        } else {
+            return Err(error);
+        }
+    }
 
     let schema_version = connection
         .query_row(
@@ -223,6 +235,10 @@ fn ensure_workspace_directories(workspace_dir: &Path) -> Result<(), String> {
         ensure_private_workspace_subdir(&workspace_dir.join(name))
             .map_err(|_| "无法创建素材目录下的必要子目录".to_string())?;
     }
+
+    let probe = tempfile::NamedTempFile::new_in(workspace_dir.join("temp"))
+        .map_err(|_| "素材目录不可写，请选择其他目录".to_string())?;
+    drop(probe);
     Ok(())
 }
 
@@ -273,7 +289,9 @@ fn set_private_file(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_migrations, initialize_at, resolve_workspace_directory};
+    use super::{
+        apply_migrations, ensure_workspace_directories, initialize_at, resolve_workspace_directory,
+    };
     use rusqlite::Connection;
     use std::fs;
     use tempfile::tempdir;
@@ -323,6 +341,62 @@ mod tests {
             )
             .expect("table count");
         assert_eq!(table_count, 8);
+    }
+
+
+    #[cfg(unix)]
+    #[test]
+    fn custom_workspace_with_symlink_child_falls_back_to_default() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempdir().expect("temporary app data directory");
+        let initial = initialize_at(directory.path()).expect("initial setup");
+        let custom_workspace = directory.path().join("custom-workspace");
+        let outside = tempdir().expect("outside directory");
+        fs::create_dir_all(&custom_workspace).expect("custom workspace");
+        symlink(outside.path(), custom_workspace.join("assets")).expect("symlink assets");
+
+        let database_path = std::path::Path::new(&initial.app_data_dir)
+            .join("database/workbench.sqlite");
+        let connection = Connection::open(database_path).expect("database");
+        connection
+            .execute(
+                "INSERT INTO app_settings(key, value) VALUES ('workspace_dir', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                [custom_workspace.to_string_lossy().into_owned()],
+            )
+            .expect("save custom path");
+        drop(connection);
+
+        let status = initialize_at(directory.path()).expect("fallback to default workspace");
+        assert!(!status.workspace_custom);
+        assert!(status.workspace_warning.is_some());
+        assert_eq!(
+            status.workspace_dir,
+            fs::canonicalize(directory.path().join("workspace"))
+                .expect("canonical default")
+                .to_string_lossy()
+        );
+        assert!(!outside.path().join("exports").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn custom_workspace_setup_does_not_change_root_directory_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempdir().expect("custom workspace");
+        fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o755))
+            .expect("set root permissions");
+
+        ensure_workspace_directories(directory.path()).expect("create workspace subdirectories");
+
+        let mode = fs::metadata(directory.path())
+            .expect("workspace metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o755);
     }
 
     #[test]

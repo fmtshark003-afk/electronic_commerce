@@ -352,7 +352,7 @@ onMounted(async () => {
             <button
               class="secondary-button"
               type="button"
-              :disabled="!isDesktop || !workspaceCustom"
+              :disabled="!isDesktop || (!workspaceCustom && !workspaceWarning)"
               @click="resetWorkspaceDirectory"
             >
               恢复默认

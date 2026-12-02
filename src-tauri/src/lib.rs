@@ -131,6 +131,9 @@ fn write_workspace_text(
     }
 
     let status = local_data::initialize(&app)?;
+    if status.workspace_warning.is_some() {
+        return Err("当前素材目录不可用，请重新选择或恢复默认目录".to_string());
+    }
     let workspace = Path::new(&status.workspace_dir);
     let saved_path = file_store::atomic_write(workspace, &relative_path, content.as_bytes())?;
     logging::record("INFO", "workspace_text_write", "local", "success", None);
