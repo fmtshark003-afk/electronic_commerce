@@ -1,0 +1,183 @@
+use std::fs;
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
+use tempfile::NamedTempFile;
+
+const MAX_ATOMIC_WRITE_BYTES: usize = 64 * 1024 * 1024;
+
+pub fn atomic_write(
+    workspace_root: &Path,
+    relative_path: &str,
+    contents: &[u8],
+) -> Result<PathBuf, String> {
+    if relative_path.trim().is_empty()
+        || relative_path.contains('\\')
+        || relative_path.contains(':')
+    {
+        return Err("文件路径必须是工作目录内的相对路径".to_string());
+    }
+
+    if contents.len() > MAX_ATOMIC_WRITE_BYTES {
+        return Err("文件超过本地安全写入大小限制".to_string());
+    }
+
+    let relative = Path::new(relative_path);
+    if relative.is_absolute()
+        || !relative
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return Err("文件路径包含不允许的路径片段".to_string());
+    }
+
+    ensure_workspace_root(workspace_root)?;
+    let canonical_root =
+        fs::canonicalize(workspace_root).map_err(|_| "无法解析工作目录".to_string())?;
+    let parent_relative = relative.parent().unwrap_or(Path::new(""));
+    let canonical_parent = ensure_descendant_directories(&canonical_root, parent_relative)?;
+
+    if !canonical_parent.starts_with(&canonical_root) {
+        return Err("目标路径超出工作目录范围".to_string());
+    }
+
+    let file_name = relative
+        .file_name()
+        .ok_or_else(|| "目标文件名无效".to_string())?;
+    let target = canonical_parent.join(file_name);
+
+    match fs::symlink_metadata(&target) {
+        Ok(_) => return Err("目标文件已存在，为避免覆盖已拒绝写入".to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err("无法检查目标文件".to_string()),
+    }
+
+    let mut temporary =
+        NamedTempFile::new_in(&canonical_parent).map_err(|_| "无法创建临时文件".to_string())?;
+    temporary
+        .write_all(contents)
+        .map_err(|_| "无法写入临时文件".to_string())?;
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|_| "无法完成临时文件落盘".to_string())?;
+
+    temporary
+        .persist_noclobber(&target)
+        .map_err(|_| "无法原子提交文件，目标可能已存在".to_string())?;
+
+    Ok(target)
+}
+
+fn ensure_workspace_root(root: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(root) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            return Err("工作目录不能是符号链接".to_string());
+        }
+        Ok(metadata) if !metadata.is_dir() => {
+            return Err("工作目录必须是文件夹".to_string());
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(root).map_err(|_| "无法创建工作目录".to_string())?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(root, fs::Permissions::from_mode(0o700))
+                    .map_err(|_| "无法设置工作目录权限".to_string())?;
+            }
+        }
+        Err(_) => return Err("无法检查工作目录".to_string()),
+    }
+    Ok(())
+}
+
+fn ensure_descendant_directories(root: &Path, relative: &Path) -> Result<PathBuf, String> {
+    let mut current = root.to_path_buf();
+
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            return Err("目标路径包含不允许的目录片段".to_string());
+        };
+        current.push(name);
+
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err("目标路径不能经过符号链接".to_string());
+            }
+            Ok(metadata) if !metadata.is_dir() => {
+                return Err("目标路径中的父级必须是文件夹".to_string());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&current).map_err(|_| "无法创建目标子目录".to_string())?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(&current, fs::Permissions::from_mode(0o700))
+                        .map_err(|_| "无法设置目标子目录权限".to_string())?;
+                }
+            }
+            Err(_) => return Err("无法检查目标子目录".to_string()),
+        }
+    }
+
+    let canonical = fs::canonicalize(&current).map_err(|_| "无法解析目标父目录".to_string())?;
+    if !canonical.starts_with(root) {
+        return Err("目标路径超出工作目录范围".to_string());
+    }
+
+    Ok(canonical)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::atomic_write;
+    use std::fs;
+    use tempfile::tempdir;
+
+    #[test]
+    fn writes_new_file_atomically_and_refuses_overwrite() {
+        let directory = tempdir().expect("temporary workspace");
+        let path = atomic_write(directory.path(), "exports/result.txt", b"first")
+            .expect("write first file");
+        assert_eq!(fs::read(&path).expect("read result"), b"first");
+
+        assert!(atomic_write(directory.path(), "exports/result.txt", b"second").is_err());
+        assert_eq!(fs::read(&path).expect("read unchanged result"), b"first");
+    }
+
+    #[test]
+    fn rejects_parent_traversal_and_absolute_paths() {
+        let directory = tempdir().expect("temporary workspace");
+        assert!(atomic_write(directory.path(), "../outside.txt", b"x").is_err());
+        assert!(atomic_write(directory.path(), "/tmp/outside.txt", b"x").is_err());
+        assert!(atomic_write(directory.path(), "folder/../../outside.txt", b"x").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_symlink_as_the_workspace_root() {
+        use std::os::unix::fs::symlink;
+
+        let parent = tempdir().expect("temporary parent");
+        let outside = tempdir().expect("outside directory");
+        let workspace_link = parent.path().join("workspace-link");
+        symlink(outside.path(), &workspace_link).expect("create symlink");
+
+        assert!(atomic_write(&workspace_link, "result.txt", b"x").is_err());
+        assert!(!outside.path().join("result.txt").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_a_symlink_inside_the_workspace() {
+        use std::os::unix::fs::symlink;
+
+        let workspace = tempdir().expect("workspace");
+        let outside = tempdir().expect("outside directory");
+        symlink(outside.path(), workspace.path().join("escape")).expect("create symlink");
+
+        assert!(atomic_write(workspace.path(), "escape/result.txt", b"x").is_err());
+        assert!(!outside.path().join("result.txt").exists());
+    }
+}
