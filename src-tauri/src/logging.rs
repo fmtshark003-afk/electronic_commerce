@@ -148,10 +148,7 @@ mod tests {
             redact_value("source_url", "https://example.invalid"),
             "[REDACTED]"
         );
-        assert_eq!(
-            redact_value("review_content", "private text"),
-            "[REDACTED]"
-        );
+        assert_eq!(redact_value("review_content", "private text"), "[REDACTED]");
     }
 
     #[test]
