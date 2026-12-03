@@ -197,8 +197,11 @@ mod tests {
         let workspace = tempdir().expect("workspace");
         let outside = tempdir().expect("outside");
         fs::write(outside.path().join("secret.bin"), b"outside").expect("outside file");
-        symlink(outside.path().join("secret.bin"), workspace.path().join("link.bin"))
-            .expect("symlink target");
+        symlink(
+            outside.path().join("secret.bin"),
+            workspace.path().join("link.bin"),
+        )
+        .expect("symlink target");
 
         assert!(super::atomic_replace(workspace.path(), "link.bin", b"replacement").is_err());
         assert_eq!(
