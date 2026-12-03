@@ -382,9 +382,26 @@ pub fn reconcile_archived_media(
     item_id: Option<&str>,
     platform: Option<&str>,
 ) -> Result<usize, String> {
+    const MAX_SCAN_BYTES_PER_CALL: u64 = 100 * 1024 * 1024;
     let records = review_store::list_saved_media_for_integrity(app_data_dir, item_id, platform)?;
+    let mut scanned_bytes = 0_u64;
     let mut failed = 0;
     for record in records {
+        let file_size = u64::try_from(record.byte_size).unwrap_or(u64::MAX);
+        if file_size > MAX_VIDEO_BYTES as u64 {
+            review_store::mark_media_integrity_failure(
+                app_data_dir,
+                record.media_id,
+                record.asset_id,
+                "corrupt",
+            )?;
+            failed += 1;
+            continue;
+        }
+        if scanned_bytes.saturating_add(file_size) > MAX_SCAN_BYTES_PER_CALL {
+            continue;
+        }
+        scanned_bytes = scanned_bytes.saturating_add(file_size);
         if let Some(integrity_status) = inspect_archived_file(
             workspace_dir,
             &record.relative_path,
@@ -398,6 +415,8 @@ pub fn reconcile_archived_media(
                 integrity_status,
             )?;
             failed += 1;
+        } else {
+            review_store::mark_media_integrity_verified(app_data_dir, record.asset_id)?;
         }
     }
     Ok(failed)
