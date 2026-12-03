@@ -212,6 +212,10 @@ fn list_taobao_media_assets(
     app: tauri::AppHandle,
 ) -> Result<Vec<review_store::ArchivedMediaAsset>, String> {
     let local = local_data::initialize(&app)?;
+    taobao_media::reconcile_archived_media(
+        Path::new(&local.app_data_dir),
+        Path::new(&local.workspace_dir),
+    )?;
     review_store::list_archived_assets(Path::new(&local.app_data_dir), 500)
 }
 
@@ -223,6 +227,10 @@ fn get_taobao_review_snapshot(
     let mut item = taobao_item::parse(&item_input)?;
     normalize_taobao_platform(&mut item);
     let local = local_data::initialize(&app)?;
+    taobao_media::reconcile_archived_media(
+        Path::new(&local.app_data_dir),
+        Path::new(&local.workspace_dir),
+    )?;
     review_store::snapshot(Path::new(&local.app_data_dir), &item)
 }
 
