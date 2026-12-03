@@ -11,9 +11,10 @@ runner_arch="$(uname -m)"
 case "$runner_arch" in arm64) expected_arch="arm64" ;; x86_64) expected_arch="x86_64" ;; *) echo "Unsupported architecture: $runner_arch" >&2; exit 1 ;; esac
 mountpoint="$(mktemp -d)"
 app_install_path=""
+installed_by_test=0
 mounted=0
 cleanup() {
-  if [[ -n "$app_install_path" && -d "$app_install_path" ]]; then sudo rm -rf "$app_install_path"; fi
+  if [[ "$installed_by_test" -eq 1 && -n "$app_install_path" && -d "$app_install_path" ]]; then sudo rm -rf "$app_install_path"; fi
   if [[ "$mounted" -eq 1 ]]; then hdiutil detach -quiet "$mountpoint" || true; fi
   rmdir "$mountpoint" 2>/dev/null || true
 }
@@ -28,6 +29,7 @@ app_name="$(basename "$source_app")"
 app_install_path="/Applications/$app_name"
 if [[ -e "$app_install_path" ]]; then echo "Unexpected pre-existing app: $app_install_path" >&2; exit 1; fi
 sudo ditto "$source_app" "$app_install_path"
+installed_by_test=1
 
 plist="$app_install_path/Contents/Info.plist"
 plutil -lint "$plist"
@@ -66,11 +68,14 @@ launch_and_assert() {
 launch_and_assert "DMG-installed application"
 printf '%s' "$sentinel_value" > "$sentinel_path"
 sudo rm -rf "$app_install_path"
+installed_by_test=0
 if [[ ! -f "$sentinel_path" ]]; then echo "Removing app bundle removed workspace data" >&2; exit 1; fi
 sudo ditto "$source_app" "$app_install_path"
+installed_by_test=1
 launch_and_assert "reinstalled application"
 
 sudo rm -rf "$app_install_path"
+installed_by_test=0
 if [[ -e "$app_install_path" ]]; then echo "App bundle was not removed" >&2; exit 1; fi
 if [[ ! -f "$database_path" || ! -f "$sentinel_path" ]]; then echo "Uninstall removed application or workspace data" >&2; exit 1; fi
 if [[ "$(cat "$sentinel_path")" != "$sentinel_value" ]]; then echo "Workspace sentinel changed unexpectedly" >&2; exit 1; fi
