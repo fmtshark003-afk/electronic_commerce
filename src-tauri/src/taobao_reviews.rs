@@ -233,7 +233,8 @@ mod tests {
         let body = body.as_bytes();
         assert!(parse_review_response(body).unwrap().is_empty());
 
-        let body = r#"{"result":{"code":200,"data":[{"review_word_content":"只有文字"}]}}"#.as_bytes();
+        let body =
+            r#"{"result":{"code":200,"data":[{"review_word_content":"只有文字"}]}"#.as_bytes();
         let reviews = parse_review_response(body).unwrap();
         assert_eq!(reviews[0].review_word_content.as_deref(), Some("只有文字"));
         assert!(reviews[0].review_pic_path_list.is_none());
@@ -251,8 +252,7 @@ mod tests {
 
     #[test]
     fn rejects_non_success_result_codes() {
-        let body =
-            r#"{"result":{"code":401,"success":false,"message":"Invalid signature"}}"#;
+        let body = r#"{"result":{"code":401,"success":false,"message":"Invalid signature"}}"#;
         let body = body.as_bytes();
         assert!(parse_review_response(body).unwrap_err().contains("401"));
     }
