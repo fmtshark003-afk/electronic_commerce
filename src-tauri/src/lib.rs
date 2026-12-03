@@ -267,6 +267,55 @@ async fn download_taobao_review_media(
     result
 }
 
+#[tauri::command]
+fn confirm_taobao_review_media_rights(
+    app: tauri::AppHandle,
+    media_id: i64,
+) -> Result<(), String> {
+    if media_id <= 0 {
+        return Err("媒体记录编号无效".to_string());
+    }
+    let local = local_data::initialize(&app)?;
+    let result = review_store::confirm_media_rights(Path::new(&local.app_data_dir), media_id);
+    logging::record(
+        if result.is_ok() { "INFO" } else { "WARN" },
+        "taobao_review_media_rights_confirmation",
+        "taobao",
+        if result.is_ok() { "success" } else { "failed" },
+        if result.is_err() {
+            Some("taobao_media_rights_confirmation_error")
+        } else {
+            None
+        },
+    );
+    result
+}
+
+#[tauri::command]
+fn confirm_taobao_archived_asset_rights(
+    app: tauri::AppHandle,
+    asset_id: i64,
+) -> Result<(), String> {
+    if asset_id <= 0 {
+        return Err("素材记录编号无效".to_string());
+    }
+    let local = local_data::initialize(&app)?;
+    let result =
+        review_store::confirm_archived_asset_rights(Path::new(&local.app_data_dir), asset_id);
+    logging::record(
+        if result.is_ok() { "INFO" } else { "WARN" },
+        "taobao_archived_asset_rights_confirmation",
+        "taobao",
+        if result.is_ok() { "success" } else { "failed" },
+        if result.is_err() {
+            Some("taobao_asset_rights_confirmation_error")
+        } else {
+            None
+        },
+    );
+    result
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -293,6 +342,8 @@ pub fn run() {
             fetch_taobao_reviews,
             list_taobao_media_assets,
             get_taobao_review_snapshot,
+            confirm_taobao_review_media_rights,
+            confirm_taobao_archived_asset_rights,
             download_taobao_review_media
         ])
         .run(tauri::generate_context!())
