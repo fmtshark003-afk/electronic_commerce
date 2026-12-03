@@ -1,5 +1,5 @@
 use chrono::{FixedOffset, Utc};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use md5::{Digest, Md5};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -23,7 +23,7 @@ struct SeoReviewRequest<'a> {
 fn canonical_payload(params: &BTreeMap<String, String>) -> Result<Vec<u8>, String> {
     let mut payload = Vec::new();
     for (name, value) in params {
-        if name == "sign" {
+        if name == "sign" || value.is_empty() {
             continue;
         }
         if name.is_empty()
@@ -294,6 +294,10 @@ mod tests {
             r#"{"item_id":"123456789","source":"assigned-source"}"#
         );
         assert_eq!(params.get("sign").unwrap().len(), 32);
+        assert_eq!(
+            params.get("sign").unwrap(),
+            "F6B74ECA9730817326743B723479200B"
+        );
     }
 
     #[test]

@@ -131,7 +131,7 @@ async function recognizeTaobaoItem() {
       ? await invoke<TaobaoItem>("validate_taobao_item_input", { input: taobaoInput.value })
       : parseTaobaoItem(taobaoInput.value);
   } catch (error) {
-    taobaoError.value = error instanceof Error ? error.message : "无法识别商品链接";
+    taobaoError.value = error instanceof Error ? error.message : typeof error === "string" ? error : "无法识别商品链接";
   }
 }
 
@@ -157,7 +157,9 @@ async function queryTaobaoReviews() {
   } catch (error) {
     taobaoQueryError.value = error instanceof Error
       ? error.message
-      : "评价查询失败，请检查凭证、source 和网络后重试。";
+      : typeof error === "string"
+        ? error
+        : "评价查询失败，请检查凭证、source 和网络后重试。";
   } finally {
     taobaoQueryBusy.value = false;
   }
