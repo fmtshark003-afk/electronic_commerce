@@ -1041,11 +1041,9 @@ mod tests {
             )
             .expect("link original asset");
         let media_id: i64 = connection
-            .query_row(
-                "SELECT MIN(id) FROM taobao_review_media",
-                [],
-                |row| row.get(0),
-            )
+            .query_row("SELECT MIN(id) FROM taobao_review_media", [], |row| {
+                row.get(0)
+            })
             .expect("media id");
         drop(connection);
 
@@ -1053,7 +1051,10 @@ mod tests {
             .expect("mark missing asset");
         let claimed = super::claim_media_download(directory.path(), media_id).expect("claim retry");
         assert_eq!(claimed.status, "downloading");
-        assert_eq!(claimed.relative_path.as_deref(), Some("assets/taobao/123/1-old.jpg"));
+        assert_eq!(
+            claimed.relative_path.as_deref(),
+            Some("assets/taobao/123/1-old.jpg")
+        );
 
         super::finish_media_download(
             directory.path(),
