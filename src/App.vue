@@ -27,7 +27,7 @@ type TaobaoReviewHistory = { id: number; status: string; returnedCount: number; 
 type TaobaoReviewMedia = { id: number; reviewId: number; mediaRole: string; mediaKind: string; status: string; relativePath: string | null; byteSize: number | null; mimeType: string | null; errorCode: string | null };
 type TaobaoReviewSnapshot = { reviews: TaobaoReview[]; history: TaobaoReviewHistory[]; media: TaobaoReviewMedia[]; storedCount: number };
 type TaobaoMediaDownloadResult = { mediaId: number; status: string; relativePath: string | null; byteSize: number | null; sha256: string | null; message: string };
-type TaobaoArchivedAsset = { id: number; itemId: string; platform: string; mediaType: string; relativePath: string; mimeType: string | null; byteSize: number; sha256: string; rightsConfirmed: boolean; integrityStatus: "verified" | "missing" | "corrupt"; createdAt: string };
+type TaobaoArchivedAsset = { id: number; itemId: string; platform: string; mediaType: string; relativePath: string; mimeType: string | null; byteSize: number; sha256: string; rightsConfirmed: boolean; integrityStatus: "pending" | "verified" | "missing" | "corrupt"; createdAt: string };
 
 type NavItem = {
   id: string;
@@ -750,7 +750,7 @@ onMounted(async () => {
                   {{ asset.rightsConfirmed ? '版权已确认' : '版权待确认' }}
                 </span>
                 <span class="integrity-pill" :class="asset.integrityStatus">
-                  {{ asset.integrityStatus === 'verified' ? '文件完整' : asset.integrityStatus === 'missing' ? '文件缺失' : '文件损坏' }}
+                  {{ asset.integrityStatus === 'pending' ? '待校验' : asset.integrityStatus === 'verified' ? '文件完整' : asset.integrityStatus === 'missing' ? '文件缺失' : '文件损坏' }}
                 </span>
               </div>
             </article>
