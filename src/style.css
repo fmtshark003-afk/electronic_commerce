@@ -230,6 +230,7 @@ button { font: inherit; }
 
 .asset-library-status { display: flex; flex: 0 0 auto; flex-direction: column; align-items: flex-end; gap: 6px; }
 .integrity-pill { padding: 5px 8px; border-radius: 20px; font-size: 10px; white-space: nowrap; }
+.integrity-pill.pending { color: #777d91; background: #f1f2f5; }
 .integrity-pill.verified { color: #39866e; background: #eaf7f1; }
 .integrity-pill.missing { color: #a45142; background: #fff0ed; }
 .integrity-pill.corrupt { color: #9a6331; background: #fff4e5; }
