@@ -354,14 +354,14 @@ fn inspect_archived_file(
         }
     }
 
-    let canonical_file = std::fs::canonicalize(&current)
-        .map_err(|_| "无法解析归档文件路径".to_string())?;
+    let canonical_file =
+        std::fs::canonicalize(&current).map_err(|_| "无法解析归档文件路径".to_string())?;
     if !canonical_file.starts_with(&root) {
         return Ok(Some("corrupt"));
     }
 
-    let metadata = std::fs::metadata(&canonical_file)
-        .map_err(|_| "无法读取归档文件元数据".to_string())?;
+    let metadata =
+        std::fs::metadata(&canonical_file).map_err(|_| "无法读取归档文件元数据".to_string())?;
     if expected_size < 0 || metadata.len() != expected_size as u64 {
         return Ok(Some("corrupt"));
     }
@@ -617,8 +617,13 @@ mod tests {
             None
         );
         assert_eq!(
-            super::inspect_archived_file(workspace.path(), relative, (bytes.len() + 1) as i64, &hash)
-                .expect("detect size mismatch"),
+            super::inspect_archived_file(
+                workspace.path(),
+                relative,
+                (bytes.len() + 1) as i64,
+                &hash
+            )
+            .expect("detect size mismatch"),
             Some("corrupt")
         );
 
