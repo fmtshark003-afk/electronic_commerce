@@ -344,6 +344,19 @@ pub fn record_failure(
 
 pub fn snapshot(app_data_dir: &Path, item: &TaobaoItem) -> Result<ReviewSnapshot, String> {
     let connection = open_database(app_data_dir)?;
+    // A process crash can leave a media row in "downloading". Recover stale
+    // leases while loading the snapshot so the UI can expose the retry action.
+    connection
+        .execute(
+            "UPDATE taobao_review_media
+             SET status = 'failed', error_code = 'media_download_interrupted',
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE status = 'downloading'
+               AND updated_at < datetime('now', '-10 minutes')",
+            [],
+        )
+        .map_err(|_| "无法恢复中断的媒体下载任务".to_string())?;
+
     let source_item_id: Option<i64> = connection
         .query_row(
             "SELECT id FROM source_items
@@ -716,6 +729,53 @@ mod tests {
         assert_eq!(assets[0].item_id, "123");
         assert_eq!(assets[0].relative_path, "assets/taobao/123/a.jpg");
         assert!(!assets[0].rights_confirmed);
+    }
+
+    #[test]
+    fn snapshot_recovers_stale_downloads_so_the_ui_can_retry_them() {
+        let directory = tempdir().expect("app data directory");
+        fs::create_dir_all(directory.path().join("database")).expect("database dir");
+        let db = directory.path().join("database/workbench.sqlite");
+        let mut connection = Connection::open(&db).expect("database");
+        apply_migrations(&mut connection).expect("migrations");
+        drop(connection);
+
+        let item = TaobaoItem {
+            item_id: "123".to_string(),
+            platform: "taobao",
+        };
+        save_success(
+            directory.path(),
+            &item,
+            "https://item.taobao.com/item.htm?id=123",
+            &[test_review("interrupted")],
+        )
+        .expect("save review");
+
+        let connection = Connection::open(&db).expect("database");
+        connection
+            .execute(
+                "UPDATE taobao_review_media
+                 SET status = 'downloading',
+                     updated_at = datetime('now', '-11 minutes')
+                 WHERE review_id = (
+                     SELECT id FROM taobao_reviews
+                     WHERE source_item_id = (
+                         SELECT id FROM source_items
+                         WHERE platform = 'taobao' AND external_id = '123'
+                     )
+                 )",
+                [],
+            )
+            .expect("mark download stale");
+        drop(connection);
+
+        let snapshot = snapshot(directory.path(), &item).expect("snapshot");
+        assert_eq!(snapshot.media.len(), 3);
+        assert!(snapshot.media.iter().all(|media| {
+            media.status == "failed"
+                && media.error_code.as_deref() == Some("media_download_interrupted")
+        }));
     }
 
     #[test]
