@@ -714,41 +714,78 @@ pub fn finish_media_download(
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_| "无法开始媒体归档事务".to_string())?;
-    let (source_item_id, source_url, platform): (i64, String, String) = transaction
+    let (source_item_id, source_url, platform, existing_asset_id): (
+        i64,
+        String,
+        String,
+        Option<i64>,
+    ) = transaction
         .query_row(
-            "SELECT r.source_item_id, m.source_url, s.platform
+            "SELECT r.source_item_id, m.source_url, s.platform, m.media_asset_id
              FROM taobao_review_media m
              JOIN taobao_reviews r ON r.id = m.review_id
              JOIN source_items s ON s.id = r.source_item_id
              WHERE m.id = ?1 AND m.status = 'downloading'",
             [media_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .map_err(|_| "媒体下载状态已变化，无法完成归档".to_string())?;
 
-    transaction
-        .execute(
-            "INSERT INTO media_assets
-             (source_item_id, platform, media_type, relative_path, original_url,
-              mime_type, byte_size, sha256, rights_confirmed)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)",
-            params![
-                source_item_id,
-                platform,
-                if mime_type.starts_with("video/") {
-                    "video"
-                } else {
-                    "image"
-                },
-                relative_path,
-                source_url,
-                mime_type,
-                byte_size as i64,
-                sha256
-            ],
-        )
-        .map_err(|_| "无法登记素材库文件".to_string())?;
-    let media_asset_id = transaction.last_insert_rowid();
+    let media_type = if mime_type.starts_with("video/") {
+        "video"
+    } else {
+        "image"
+    };
+    let media_asset_id = if let Some(asset_id) = existing_asset_id {
+        // Integrity failures leave the original asset linked to the media row.
+        // Reuse that row on retry instead of inserting the same unique path again.
+        let changed = transaction
+            .execute(
+                "UPDATE media_assets
+                 SET source_item_id = ?1, platform = ?2, media_type = ?3,
+                     relative_path = ?4, original_url = ?5, mime_type = ?6,
+                     byte_size = ?7, sha256 = ?8, rights_confirmed = 0,
+                     rights_confirmed_at = NULL, integrity_status = 'pending',
+                     integrity_checked_at = NULL
+                 WHERE id = ?9",
+                params![
+                    source_item_id,
+                    platform,
+                    media_type,
+                    relative_path,
+                    source_url,
+                    mime_type,
+                    byte_size as i64,
+                    sha256,
+                    asset_id
+                ],
+            )
+            .map_err(|_| "无法更新重新归档的素材记录".to_string())?;
+        if changed != 1 {
+            return Err("原素材记录已不存在，无法完成重新归档".to_string());
+        }
+        asset_id
+    } else {
+        transaction
+            .execute(
+                "INSERT INTO media_assets
+                 (source_item_id, platform, media_type, relative_path, original_url,
+                  mime_type, byte_size, sha256, rights_confirmed)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)",
+                params![
+                    source_item_id,
+                    platform,
+                    media_type,
+                    relative_path,
+                    source_url,
+                    mime_type,
+                    byte_size as i64,
+                    sha256
+                ],
+            )
+            .map_err(|_| "无法登记素材库文件".to_string())?;
+        transaction.last_insert_rowid()
+    };
 
     transaction
         .execute(
@@ -957,6 +994,104 @@ mod tests {
             snapshot.media[0].error_code.as_deref(),
             Some("media_file_missing")
         );
+    }
+
+    #[test]
+    fn retries_a_failed_archive_by_reusing_its_existing_asset_row() {
+        let directory = tempdir().expect("app data directory");
+        fs::create_dir_all(directory.path().join("database")).expect("database dir");
+        let db = directory.path().join("database/workbench.sqlite");
+        let mut connection = Connection::open(&db).expect("database");
+        apply_migrations(&mut connection).expect("migrations");
+        drop(connection);
+
+        let item = TaobaoItem {
+            item_id: "123".to_string(),
+            platform: "taobao",
+        };
+        save_success(
+            directory.path(),
+            &item,
+            "https://item.taobao.com/item.htm?id=123",
+            &[test_review("retry")],
+        )
+        .expect("save review");
+
+        let connection = Connection::open(&db).expect("database");
+        connection
+            .execute(
+                "INSERT INTO media_assets
+                 (source_item_id, platform, media_type, relative_path, original_url,
+                  mime_type, byte_size, sha256, rights_confirmed)
+                 VALUES (
+                   (SELECT id FROM source_items WHERE platform = 'taobao' AND external_id = '123'),
+                   'taobao', 'image', 'assets/taobao/123/1-old.jpg',
+                   'https://img.alicdn.com/test.jpg', 'image/jpeg', 12, ?1, 1
+                 )",
+                ["a".repeat(64)],
+            )
+            .expect("insert original asset");
+        let asset_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "UPDATE taobao_review_media
+                 SET status = 'saved', media_asset_id = ?1
+                 WHERE id = (SELECT MIN(id) FROM taobao_review_media)",
+                [asset_id],
+            )
+            .expect("link original asset");
+        let media_id: i64 = connection
+            .query_row(
+                "SELECT MIN(id) FROM taobao_review_media",
+                [],
+                |row| row.get(0),
+            )
+            .expect("media id");
+        drop(connection);
+
+        super::mark_media_integrity_failure(directory.path(), media_id, asset_id, "missing")
+            .expect("mark missing asset");
+        let claimed = super::claim_media_download(directory.path(), media_id).expect("claim retry");
+        assert_eq!(claimed.status, "downloading");
+        assert_eq!(claimed.relative_path.as_deref(), Some("assets/taobao/123/1-old.jpg"));
+
+        super::finish_media_download(
+            directory.path(),
+            media_id,
+            "assets/taobao/123/1-new.jpg",
+            "image/jpeg",
+            24,
+            &"b".repeat(64),
+        )
+        .expect("finish retry");
+
+        let connection = Connection::open(&db).expect("database");
+        let (asset_count, linked_asset_id, rights_confirmed, integrity_status): (
+            i64,
+            i64,
+            i64,
+            String,
+        ) = connection
+            .query_row(
+                "SELECT
+                   (SELECT COUNT(*) FROM media_assets),
+                   m.media_asset_id,
+                   a.rights_confirmed,
+                   a.integrity_status
+                 FROM taobao_review_media m
+                 JOIN media_assets a ON a.id = m.media_asset_id
+                 WHERE m.id = ?1",
+                [media_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .expect("reloaded archive state");
+        assert_eq!(asset_count, 1);
+        assert_eq!(linked_asset_id, asset_id);
+        assert_eq!(rights_confirmed, 0);
+        assert_eq!(integrity_status, "pending");
+        let snapshot = super::snapshot(directory.path(), &item).expect("snapshot");
+        assert_eq!(snapshot.media[0].status, "saved");
+        assert_eq!(snapshot.media[0].relative_path.as_deref(), Some("assets/taobao/123/1-new.jpg"));
     }
 
     #[test]
