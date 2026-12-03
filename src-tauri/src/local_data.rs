@@ -337,7 +337,7 @@ mod tests {
         let status = initialize_at(directory.path()).expect("initialize local data");
 
         assert!(status.database_ready);
-        assert_eq!(status.schema_version, 4);
+        assert_eq!(status.schema_version, 5);
         assert!(directory.path().join("database/workbench.sqlite").exists());
         assert!(directory.path().join("workspace/assets").is_dir());
         assert!(directory.path().join("workspace/exports").is_dir());
@@ -355,7 +355,7 @@ mod tests {
                 row.get::<_, i64>(0)
             })
             .expect("schema version");
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
 
         let table_count = connection
             .query_row(
@@ -382,7 +382,7 @@ mod tests {
     }
 
     #[test]
-    fn v2_database_migrates_through_v4_without_losing_existing_data() {
+    fn v2_database_migrates_through_v5_without_losing_existing_data() {
         let mut connection = Connection::open_in_memory().expect("in-memory database");
         connection
             .execute_batch(
@@ -439,11 +439,11 @@ mod tests {
 
         assert_eq!(existing_item, "existing-123");
         assert_eq!(existing_setting, "light");
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
     }
 
     #[test]
-    fn v3_database_adds_integrity_metadata_without_changing_existing_assets() {
+    fn v3_database_migrates_through_v5_without_changing_existing_assets() {
         let mut connection = Connection::open_in_memory().expect("in-memory database");
         connection
             .execute_batch(
@@ -489,7 +489,7 @@ mod tests {
             .expect("legacy media asset");
         let asset_id = connection.last_insert_rowid();
 
-        apply_migrations(&mut connection).expect("v4 upgrade");
+        apply_migrations(&mut connection).expect("v5 upgrade");
 
         let (
             relative_path,
@@ -532,6 +532,75 @@ mod tests {
         assert_eq!(integrity_status, "pending");
         assert_eq!(integrity_checked_at, None);
         assert_eq!(version, 4);
+    }
+
+    #[test]
+    fn v4_database_adds_review_media_rights_confirmation_with_safe_defaults() {
+        let mut connection = Connection::open_in_memory().expect("in-memory database");
+        connection
+            .execute_batch(
+                "CREATE TABLE schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );",
+            )
+            .expect("migration table");
+        connection
+            .execute_batch(include_str!("../migrations/0001_init.sql"))
+            .expect("v1 schema");
+        connection
+            .execute_batch(include_str!("../migrations/0002_app_settings.sql"))
+            .expect("v2 schema");
+        connection
+            .execute_batch(include_str!("../migrations/0003_taobao_review_history.sql"))
+            .expect("v3 schema");
+        connection
+            .execute_batch(include_str!("../migrations/0004_media_asset_integrity.sql"))
+            .expect("v4 schema");
+        connection
+            .execute(
+                "INSERT INTO schema_migrations(version) VALUES (1), (2), (3), (4)",
+                [],
+            )
+            .expect("v1-v4 migration records");
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', 'legacy-review-123', 'https://item.taobao.com/item.htm?id=123')",
+                [],
+            )
+            .expect("source item");
+        let source_item_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_reviews(source_item_id, review_fingerprint, raw_json)
+                 VALUES (?1, 'legacy-review', '{}')",
+                [source_item_id],
+            )
+            .expect("review");
+        let review_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_review_media(review_id, media_role, media_kind, source_url)
+                 VALUES (?1, 'review_image', 'image', 'https://img.alicdn.com/legacy.jpg')",
+                [review_id],
+            )
+            .expect("legacy review media");
+
+        apply_migrations(&mut connection).expect("v5 upgrade");
+
+        let (confirmed, confirmed_at, version): (i64, Option<String>, i64) = connection
+            .query_row(
+                "SELECT m.rights_confirmed, m.rights_confirmed_at,
+                        (SELECT MAX(version) FROM schema_migrations)
+                 FROM taobao_review_media m WHERE m.review_id = ?1",
+                [review_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("read migrated rights state");
+        assert_eq!(confirmed, 0);
+        assert_eq!(confirmed_at, None);
+        assert_eq!(version, 5);
     }
 
     #[cfg(unix)]
