@@ -54,11 +54,55 @@ launch_and_assert() {
   echo "Launching $label: $executable"
   "$executable" >"$launch_log" 2>&1 &
   app_pid=$!
-  sleep 8
-  if ! kill -0 "$app_pid" 2>/dev/null; then wait "$app_pid" || true; cat "$launch_log" || true; echo "$label exited early" >&2; return 1; fi
-  if [[ ! -s "$database_path" ]]; then cat "$launch_log" || true; echo "SQLite database was not created" >&2; kill -TERM "$app_pid" 2>/dev/null || true; wait "$app_pid" || true; return 1; fi
-  if [[ ! -d "$workspace_dir" ]]; then echo "Default workspace was not created" >&2; kill -TERM "$app_pid" 2>/dev/null || true; wait "$app_pid" || true; return 1; fi
-  if ! grep -R -q '"event"[[:space:]]*:[[:space:]]*"application_started"' "$app_data_dir/logs"; then cat "$launch_log" || true; echo "Startup event missing from log" >&2; kill -TERM "$app_pid" 2>/dev/null || true; wait "$app_pid" || true; return 1; fi
+  initialized=0
+  for _ in {1..30}; do
+    if ! kill -0 "$app_pid" 2>/dev/null; then
+      wait "$app_pid" || true
+      tail -n 40 "$launch_log" 2>/dev/null || true
+      echo "$label exited before local data initialization (PID $app_pid)" >&2
+      return 1
+    fi
+    if [[ -s "$database_path" ]]; then initialized=1; break; fi
+    sleep 1
+  done
+  if [[ "$initialized" -ne 1 ]]; then
+    echo "SQLite was not created within 30 seconds: $database_path" >&2
+    echo "HOME=$HOME; expected app-data directory=$app_data_dir" >&2
+    ps -p "$app_pid" -o pid=,comm=,etime=,state= || true
+    ls -la "$app_data_dir" "$app_data_dir/database" 2>/dev/null || true
+    tail -n 60 "$launch_log" 2>/dev/null || true
+    kill -TERM "$app_pid" 2>/dev/null || true
+    wait "$app_pid" 2>/dev/null || true
+    return 1
+  fi
+  sqlite_header="$(od -An -tx1 -N16 "$database_path" | tr -d ' \n')"
+  if [[ "$sqlite_header" != "53514c69746520666f726d6174203300" ]]; then
+    echo "SQLite database header is invalid: $database_path" >&2
+    kill -TERM "$app_pid" 2>/dev/null || true
+    wait "$app_pid" 2>/dev/null || true
+    return 1
+  fi
+  if [[ ! -d "$workspace_dir" ]]; then
+    echo "Default workspace was not created: $workspace_dir" >&2
+    kill -TERM "$app_pid" 2>/dev/null || true
+    wait "$app_pid" 2>/dev/null || true
+    return 1
+  fi
+  for child in assets exports temp; do
+    if [[ ! -d "$workspace_dir/$child" ]]; then
+      echo "Default workspace child directory was not created: $workspace_dir/$child" >&2
+      kill -TERM "$app_pid" 2>/dev/null || true
+      wait "$app_pid" 2>/dev/null || true
+      return 1
+    fi
+  done
+  if ! grep -R -q '"event"[[:space:]]*:[[:space:]]*"application_started"' "$app_data_dir/logs"; then
+    tail -n 60 "$launch_log" 2>/dev/null || true
+    echo "Startup event missing from log" >&2
+    kill -TERM "$app_pid" 2>/dev/null || true
+    wait "$app_pid" 2>/dev/null || true
+    return 1
+  fi
   kill -TERM "$app_pid" 2>/dev/null || true
   for _ in {1..10}; do if ! kill -0 "$app_pid" 2>/dev/null; then break; fi; sleep 1; done
   if kill -0 "$app_pid" 2>/dev/null; then kill -KILL "$app_pid" 2>/dev/null || true; fi
