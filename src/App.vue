@@ -24,10 +24,10 @@ type TaobaoReviewAppend = { appended_word_content?: string | null; interval_day?
 type TaobaoReview = { item_id?: string | null; sku_text?: string | null; review_word_content?: string | null; user_nick?: string | null; head_pic_url?: string | null; review_date?: string | null; review_pic_path_list?: string[] | null; append?: TaobaoReviewAppend | null; video_list?: TaobaoReviewVideoList };
 type TaobaoReviewQuerySummary = { queryId: number; returnedCount: number; insertedCount: number; storedCount: number };
 type TaobaoReviewHistory = { id: number; status: string; returnedCount: number; insertedCount: number; errorMessage: string | null; createdAt: string };
-type TaobaoReviewMedia = { id: number; reviewId: number; mediaRole: string; mediaKind: string; status: string; relativePath: string | null; byteSize: number | null; mimeType: string | null; errorCode: string | null };
+type TaobaoReviewMedia = { id: number; reviewId: number; mediaRole: string; mediaKind: string; status: string; relativePath: string | null; byteSize: number | null; mimeType: string | null; errorCode: string | null; sourceHost: string; rightsConfirmed: boolean };
 type TaobaoReviewSnapshot = { reviews: TaobaoReview[]; history: TaobaoReviewHistory[]; media: TaobaoReviewMedia[]; storedCount: number };
 type TaobaoMediaDownloadResult = { mediaId: number; status: string; relativePath: string | null; byteSize: number | null; sha256: string | null; message: string };
-type TaobaoArchivedAsset = { id: number; itemId: string; platform: string; mediaType: string; relativePath: string; mimeType: string | null; byteSize: number; sha256: string; rightsConfirmed: boolean; integrityStatus: "pending" | "verified" | "missing" | "corrupt"; createdAt: string };
+type TaobaoArchivedAsset = { id: number; itemId: string; platform: string; mediaType: string; relativePath: string; mimeType: string | null; byteSize: number; sha256: string; rightsConfirmed: boolean; integrityStatus: "pending" | "verified" | "missing" | "corrupt"; createdAt: string; mediaRole: string; sourceHost: string };
 
 type NavItem = {
   id: string;
@@ -77,7 +77,67 @@ const taobaoAssetsError = ref("");
 const taobaoQueryBusy = ref(false);
 const taobaoQueryMessage = ref("");
 const taobaoQueryError = ref("");
+const pendingRightsMedia = ref<TaobaoReviewMedia | null>(null);
+const pendingRightsAsset = ref<TaobaoArchivedAsset | null>(null);
+const rightsConfirmChecked = ref(false);
+const rightsConfirmBusy = ref(false);
+const rightsConfirmError = ref("");
 
+function requestTaobaoMediaDownload(media: TaobaoReviewMedia) {
+  if (media.rightsConfirmed) {
+    void downloadTaobaoMedia(media.id);
+    return;
+  }
+  pendingRightsAsset.value = null;
+  pendingRightsMedia.value = media;
+  rightsConfirmChecked.value = false;
+  rightsConfirmError.value = "";
+}
+
+function requestArchivedAssetRightsConfirmation(asset: TaobaoArchivedAsset) {
+  pendingRightsMedia.value = null;
+  pendingRightsAsset.value = asset;
+  rightsConfirmChecked.value = false;
+  rightsConfirmError.value = "";
+}
+
+function closeRightsConfirmation() {
+  if (rightsConfirmBusy.value) return;
+  pendingRightsMedia.value = null;
+  pendingRightsAsset.value = null;
+  rightsConfirmChecked.value = false;
+  rightsConfirmError.value = "";
+}
+
+async function confirmRightsAndContinue() {
+  if (!rightsConfirmChecked.value || rightsConfirmBusy.value) return;
+  rightsConfirmBusy.value = true;
+  rightsConfirmError.value = "";
+  try {
+    if (pendingRightsMedia.value) {
+      const mediaId = pendingRightsMedia.value.id;
+      await invoke("confirm_taobao_review_media_rights", { mediaId });
+      pendingRightsMedia.value = null;
+      rightsConfirmChecked.value = false;
+      await loadTaobaoReviewSnapshot();
+      await downloadTaobaoMedia(mediaId);
+    } else if (pendingRightsAsset.value) {
+      const assetId = pendingRightsAsset.value.id;
+      await invoke("confirm_taobao_archived_asset_rights", { assetId });
+      pendingRightsAsset.value = null;
+      rightsConfirmChecked.value = false;
+      await loadTaobaoArchivedAssets();
+    }
+  } catch (error) {
+    rightsConfirmError.value = error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "保存权限确认失败，请重试。";
+  } finally {
+    rightsConfirmBusy.value = false;
+  }
+}
 
 async function loadTaobaoArchivedAssets() {
   if (!isDesktop.value || taobaoAssetsBusy.value) return;
@@ -641,6 +701,7 @@ onMounted(async () => {
                 <div class="review-media-copy">
                   <strong>{{ mediaRoleLabel(media.mediaRole) }} · {{ media.mediaKind === 'video' ? '视频' : '图片' }}</strong>
                   <span>{{ mediaStatusLabel(media.status) }}<template v-if="media.relativePath"> · {{ media.relativePath }}</template></span>
+                  <small>来源：{{ media.sourceHost }} · {{ media.rightsConfirmed ? '保存权限已确认' : '下载前需确认来源及保存权限' }}</small>
                   <small v-if="media.byteSize">{{ (media.byteSize / 1024 / 1024).toFixed(2) }} MB · {{ media.mimeType }}</small>
                   <small v-if="media.errorCode" class="review-history-error">{{ media.errorCode }}</small>
                 </div>
@@ -649,7 +710,7 @@ onMounted(async () => {
                   class="secondary-button"
                   type="button"
                   :disabled="taobaoMediaBusyId !== null || media.status === 'downloading'"
-                  @click="downloadTaobaoMedia(media.id)"
+                  @click="requestTaobaoMediaDownload(media)"
                 >
                   {{ taobaoMediaBusyId === media.id || media.status === 'downloading' ? '处理中...' : media.status === 'failed' ? '重试下载' : '下载并归档' }}
                 </button>
@@ -752,8 +813,14 @@ onMounted(async () => {
               </div>
               <div class="asset-library-status">
                 <span class="rights-pill" :class="asset.rightsConfirmed ? 'confirmed' : 'unconfirmed'">
-                  {{ asset.rightsConfirmed ? '版权已确认' : '版权待确认' }}
+                  {{ asset.rightsConfirmed ? '保存权限已确认' : '保存权限待确认' }}
                 </span>
+                <button
+                  v-if="!asset.rightsConfirmed && asset.integrityStatus !== 'missing' && asset.integrityStatus !== 'corrupt'"
+                  class="secondary-button asset-rights-button"
+                  type="button"
+                  @click="requestArchivedAssetRightsConfirmation(asset)"
+                >确认保存权限</button>
                 <span class="integrity-pill" :class="asset.integrityStatus">
                   {{ asset.integrityStatus === 'pending' ? '待校验' : asset.integrityStatus === 'verified' ? '文件完整' : asset.integrityStatus === 'missing' ? '文件缺失' : '文件损坏' }}
                 </span>
@@ -784,5 +851,47 @@ onMounted(async () => {
         </div>
       </div>
     </main>
+    <div
+      v-if="pendingRightsMedia || pendingRightsAsset"
+      class="rights-confirm-backdrop"
+      role="presentation"
+      @click.self="closeRightsConfirmation"
+    >
+      <section class="rights-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="rights-confirm-title">
+        <div class="rights-confirm-eyebrow">SOURCE &amp; RIGHTS CHECK</div>
+        <h2 id="rights-confirm-title">确认素材来源与保存权限</h2>
+        <p class="rights-confirm-intro">下载或确认已有素材前，请核实来源和你对该内容的合法保存依据。</p>
+        <dl class="rights-confirm-details">
+          <div>
+            <dt>平台</dt>
+            <dd>{{ (pendingRightsMedia || pendingRightsAsset)?.platform === 'tmall' ? '天猫' : '淘宝' }}</dd>
+          </div>
+          <div>
+            <dt>商品 ID</dt>
+            <dd>{{ taobaoResult?.itemId || pendingRightsAsset?.itemId || '本地历史素材' }}</dd>
+          </div>
+          <div>
+            <dt>素材类型</dt>
+            <dd>{{ pendingRightsMedia ? mediaRoleLabel(pendingRightsMedia.mediaRole) : pendingRightsAsset?.mediaRole || '评价媒体' }} · {{ (pendingRightsMedia?.mediaKind || pendingRightsAsset?.mediaType) === 'video' ? '视频' : '图片' }}</dd>
+          </div>
+          <div>
+            <dt>来源域名</dt>
+            <dd>{{ pendingRightsMedia?.sourceHost || pendingRightsAsset?.sourceHost || '未知来源' }}</dd>
+          </div>
+        </dl>
+        <label class="rights-confirm-checkbox">
+          <input v-model="rightsConfirmChecked" type="checkbox" />
+          <span>我已核实上述来源，并确认具有合法依据保存该素材。</span>
+        </label>
+        <p class="rights-confirm-warning">此确认仅记录你的保存权限声明，不代表平台授予版权，也不自动授权商业使用、公开传播或再次发布。涉及他人肖像、隐私或受保护内容时，请先取得必要授权。</p>
+        <p v-if="rightsConfirmError" class="workspace-warning" role="alert">{{ rightsConfirmError }}</p>
+        <div class="rights-confirm-actions">
+          <button class="secondary-button" type="button" :disabled="rightsConfirmBusy" @click="closeRightsConfirmation">取消</button>
+          <button class="back-button" type="button" :disabled="!rightsConfirmChecked || rightsConfirmBusy" @click="confirmRightsAndContinue">
+            {{ rightsConfirmBusy ? '正在保存确认...' : pendingRightsMedia ? '确认并下载' : '确认保存权限' }}
+          </button>
+        </div>
+      </section>
+    </div>
   </div>
 </template>
