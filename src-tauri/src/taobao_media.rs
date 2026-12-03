@@ -141,7 +141,7 @@ fn persist_or_reuse(
     relative_path: &str,
     bytes: &[u8],
     expected_sha256: &str,
- ) -> Result<(std::path::PathBuf, bool), String> {
+) -> Result<(std::path::PathBuf, bool), String> {
     // Never persist or reuse bytes unless the caller's digest matches the payload.
     // This protects both the existing-file reuse path and the first-write path.
     if sha256_hex(bytes) != expected_sha256 {
@@ -463,6 +463,10 @@ mod tests {
         assert!(!created);
         assert_eq!(first, reused);
         assert!(persist_or_reuse(workspace.path(), relative, b"tampered", &hash).is_err());
+
+        let missing_relative = "assets/taobao/123/8-new-file.bin";
+        assert!(persist_or_reuse(workspace.path(), missing_relative, b"tampered", &hash).is_err());
+        assert!(!workspace.path().join(missing_relative).exists());
     }
 
     #[cfg(unix)]
