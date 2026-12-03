@@ -52,6 +52,18 @@ jobs:
       - name: Check Rust formatting
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
 
+      - name: Reconcile Cargo.lock for P1 dependencies (temporary)
+        run: cargo check --manifest-path src-tauri/Cargo.toml
+
+      - name: Upload reconciled Cargo.lock (temporary)
+        if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lockfile-reconciled
+          path: src-tauri/Cargo.lock
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Check Rust desktop core
         run: cargo check --locked --manifest-path src-tauri/Cargo.toml
 
