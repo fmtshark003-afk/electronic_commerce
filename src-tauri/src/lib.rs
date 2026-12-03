@@ -151,6 +151,12 @@ fn validate_taobao_item_input(input: String) -> Result<taobao_item::TaobaoItem, 
     taobao_item::parse(&input)
 }
 
+fn normalize_taobao_platform(item: &mut taobao_item::TaobaoItem) {
+    if item.platform == "unknown" {
+        item.platform = "taobao";
+    }
+}
+
 fn canonical_taobao_item_url(item: &taobao_item::TaobaoItem) -> String {
     let host = if item.platform == "tmall" {
         "detail.tmall.com"
@@ -165,7 +171,8 @@ async fn fetch_taobao_reviews(
     app: tauri::AppHandle,
     item_input: String,
 ) -> Result<review_store::ReviewQuerySummary, String> {
-    let item = taobao_item::parse(&item_input)?;
+    let mut item = taobao_item::parse(&item_input)?;
+    normalize_taobao_platform(&mut item);
     let source_url = canonical_taobao_item_url(&item);
     let local = local_data::initialize(&app)?;
     let result = taobao_reviews::fetch_reviews(&item_input).await;
@@ -205,7 +212,8 @@ fn get_taobao_review_snapshot(
     app: tauri::AppHandle,
     item_input: String,
 ) -> Result<review_store::ReviewSnapshot, String> {
-    let item = taobao_item::parse(&item_input)?;
+    let mut item = taobao_item::parse(&item_input)?;
+    normalize_taobao_platform(&mut item);
     let local = local_data::initialize(&app)?;
     review_store::snapshot(Path::new(&local.app_data_dir), &item)
 }

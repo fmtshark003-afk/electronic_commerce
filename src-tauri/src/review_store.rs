@@ -442,6 +442,16 @@ pub fn claim_media_download(
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_| "无法开始媒体下载事务".to_string())?;
+    transaction
+        .execute(
+            "UPDATE taobao_review_media
+             SET status = 'failed', error_code = 'media_download_interrupted',
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?1 AND status = 'downloading'
+               AND updated_at < datetime('now', '-10 minutes')",
+            [media_id],
+        )
+        .map_err(|_| "无法恢复中断的媒体下载任务".to_string())?;
     let mut source = transaction
         .query_row(
             "SELECT m.id, s.external_id, m.source_url, m.media_kind, m.media_role,

@@ -82,10 +82,11 @@ fn public_ip(ip: IpAddr) -> bool {
 }
 
 async fn resolve_public_addresses(host: &str) -> Result<Vec<SocketAddr>, String> {
-    let addresses = lookup_host((host, 443))
+    let resolved = tokio::time::timeout(Duration::from_secs(8), lookup_host((host, 443)))
         .await
-        .map_err(|_| "媒体域名 DNS 解析失败".to_string())?
-        .collect::<Vec<_>>();
+        .map_err(|_| "媒体域名 DNS 解析超时".to_string())?
+        .map_err(|_| "媒体域名 DNS 解析失败".to_string())?;
+    let addresses = resolved.collect::<Vec<_>>();
     if addresses.is_empty() || addresses.iter().any(|address| !public_ip(address.ip())) {
         return Err("媒体域名解析到非公网地址，已阻止下载".to_string());
     }

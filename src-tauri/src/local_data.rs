@@ -148,7 +148,7 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
     })
 }
 
-fn apply_migrations(connection: &mut Connection) -> rusqlite::Result<()> {
+pub(crate) fn apply_migrations(connection: &mut Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
             version INTEGER PRIMARY KEY,
