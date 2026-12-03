@@ -32,6 +32,10 @@ fn validate_id(value: &str) -> Result<String, String> {
 /// Strictly validates a Taobao/Tmall product detail URL or a numeric item ID.
 /// This is intentionally independent from frontend validation and performs no network requests.
 pub fn parse(input: &str) -> Result<TaobaoItem, String> {
+    if input.chars().any(|ch| ch.is_control()) {
+        return Err("链接包含不支持的字符。".to_string());
+    }
+
     let value = input.trim();
     if value.is_empty() || value.len() > MAX_INPUT_BYTES {
         return Err("请输入有效的商品链接或 ID。".to_string());

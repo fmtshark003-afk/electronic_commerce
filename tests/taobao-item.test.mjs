@@ -22,7 +22,7 @@ const invalid = [
   'https://user:pass@item.taobao.com/item.htm?id=1', 'https://item.taobao.com:444/item.htm?id=1',
   'https://item.taobao.com/search?id=1', 'https://m.tb.cn/example', 'javascript:alert(1)',
   'https://item.taobao.com/item.htm?id=1%0A', 'https://item.taobao.com/item.htm?id=1.0',
-  'https://item.taobao.com/item.htm?id=1\\', null,
+  'https://item.taobao.com/item.htm?id=1\\', 'https://item.taobao.com/item.htm?id=1\\n', null,
 ];
 for (const input of invalid) {
   test('rejects ' + String(input), () => assert.throws(() => parseTaobaoItem(input), Error));
