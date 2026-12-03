@@ -326,6 +326,11 @@ fn inspect_archived_file(
         return Ok(Some("corrupt"));
     }
 
+    let root_metadata = std::fs::symlink_metadata(workspace_root)
+        .map_err(|_| "无法检查素材保存目录".to_string())?;
+    if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
+        return Err("素材保存目录必须是普通文件夹".to_string());
+    }
     let root = std::fs::canonicalize(workspace_root)
         .map_err(|_| "无法解析素材保存目录以检查归档文件".to_string())?;
     let mut current = root.clone();
@@ -374,8 +379,10 @@ fn inspect_archived_file(
 pub fn reconcile_archived_media(
     app_data_dir: &Path,
     workspace_dir: &Path,
+    item_id: Option<&str>,
+    platform: Option<&str>,
 ) -> Result<usize, String> {
-    let records = review_store::list_saved_media_for_integrity(app_data_dir)?;
+    let records = review_store::list_saved_media_for_integrity(app_data_dir, item_id, platform)?;
     let mut failed = 0;
     for record in records {
         if let Some(integrity_status) = inspect_archived_file(
