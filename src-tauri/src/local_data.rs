@@ -450,7 +450,10 @@ mod tests {
             .execute_batch(include_str!("../migrations/0003_taobao_review_history.sql"))
             .expect("v3 schema");
         connection
-            .execute("INSERT INTO schema_migrations(version) VALUES (1), (2), (3)", [])
+            .execute(
+                "INSERT INTO schema_migrations(version) VALUES (1), (2), (3)",
+                [],
+            )
             .expect("v1-v3 migration records");
         connection
             .execute(
@@ -475,23 +478,8 @@ mod tests {
 
         apply_migrations(&mut connection).expect("v4 upgrade");
 
-        let (
-            relative_path,
-            byte_size,
-            sha256,
-            rights_confirmed,
-            rights_confirmed_at,
-            integrity_status,
-            integrity_checked_at,
-        ): (
-            String,
-            i64,
-            String,
-            i64,
-            String,
-            String,
-            Option<String>,
-        ) = connection
+        let (relative_path, byte_size, sha256, rights_confirmed, rights_confirmed_at,
+            integrity_status, integrity_checked_at): (String, i64, String, i64, String, String, Option<String>) = connection
             .query_row(
                 "SELECT relative_path, byte_size, sha256, rights_confirmed,
                         rights_confirmed_at, integrity_status, integrity_checked_at
