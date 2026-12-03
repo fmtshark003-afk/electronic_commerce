@@ -369,7 +369,7 @@ mod tests {
     }
 
     #[test]
-    fn version_three_migration_preserves_existing_v2_data() {
+    fn v2_database_migrates_through_v4_without_losing_existing_data() {
         let mut connection = Connection::open_in_memory().expect("in-memory database");
         connection
             .execute_batch(
@@ -426,6 +426,96 @@ mod tests {
 
         assert_eq!(existing_item, "existing-123");
         assert_eq!(existing_setting, "light");
+        assert_eq!(version, 4);
+    }
+
+    #[test]
+    fn v3_database_adds_integrity_metadata_without_changing_existing_assets() {
+        let mut connection = Connection::open_in_memory().expect("in-memory database");
+        connection
+            .execute_batch(
+                "CREATE TABLE schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );",
+            )
+            .expect("migration table");
+        connection
+            .execute_batch(include_str!("../migrations/0001_init.sql"))
+            .expect("v1 schema");
+        connection
+            .execute_batch(include_str!("../migrations/0002_app_settings.sql"))
+            .expect("v2 schema");
+        connection
+            .execute_batch(include_str!("../migrations/0003_taobao_review_history.sql"))
+            .expect("v3 schema");
+        connection
+            .execute("INSERT INTO schema_migrations(version) VALUES (1), (2), (3)", [])
+            .expect("v1-v3 migration records");
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', 'legacy-asset-123', 'https://item.taobao.com/item.htm?id=123')",
+                [],
+            )
+            .expect("legacy source item");
+        let source_item_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO media_assets
+                 (source_item_id, platform, media_type, relative_path, original_url,
+                  mime_type, byte_size, sha256, rights_confirmed, rights_confirmed_at)
+                 VALUES (?1, 'taobao', 'image', 'assets/taobao/123/legacy.jpg',
+                         'https://img.alicdn.com/legacy.jpg', 'image/jpeg', 42, ?2, 1,
+                         '2026-12-01 12:00:00')",
+                rusqlite::params![source_item_id, "a".repeat(64)],
+            )
+            .expect("legacy media asset");
+        let asset_id = connection.last_insert_rowid();
+
+        apply_migrations(&mut connection).expect("v4 upgrade");
+
+        let (relative_path, byte_size, sha256, rights_confirmed, rights_confirmed_at,
+            integrity_status, integrity_checked_at): (
+            String,
+            i64,
+            String,
+            i64,
+            String,
+            String,
+            Option<String>,
+        ) = connection
+            .query_row(
+                "SELECT relative_path, byte_size, sha256, rights_confirmed,
+                        rights_confirmed_at, integrity_status, integrity_checked_at
+                 FROM media_assets WHERE id = ?1",
+                [asset_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                },
+            )
+            .expect("read migrated media asset");
+        let version: i64 = connection
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
+            .expect("schema version");
+
+        assert_eq!(relative_path, "assets/taobao/123/legacy.jpg");
+        assert_eq!(byte_size, 42);
+        assert_eq!(sha256, "a".repeat(64));
+        assert_eq!(rights_confirmed, 1);
+        assert_eq!(rights_confirmed_at, "2026-12-01 12:00:00");
+        assert_eq!(integrity_status, "pending");
+        assert_eq!(integrity_checked_at, None);
         assert_eq!(version, 4);
     }
 
