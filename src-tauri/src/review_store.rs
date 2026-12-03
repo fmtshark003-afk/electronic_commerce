@@ -497,7 +497,7 @@ pub fn list_saved_media_for_integrity(
              WHERE m.status = 'saved' AND a.integrity_status = 'verified'
                AND (?1 IS NULL OR s.external_id = ?1)
                AND (?2 IS NULL OR s.platform = ?2)
-             ORDER BY m.id",
+             ORDER BY m.id DESC LIMIT 500",
         )
         .map_err(|_| "无法准备归档文件完整性检查".to_string())?;
     let rows = statement
