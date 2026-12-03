@@ -3,6 +3,7 @@ mod file_store;
 mod local_data;
 mod logging;
 mod taobao_item;
+mod top_signing;
 
 use serde::Serialize;
 use std::path::Path;
