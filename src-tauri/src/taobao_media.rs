@@ -167,10 +167,14 @@ fn persist_or_reuse(
             }
             let existing =
                 std::fs::read(&target).map_err(|_| "无法校验已存在的素材文件".to_string())?;
-            if sha256_hex(&existing) != expected_sha256 {
-                return Err("同名素材文件的 SHA-256 不匹配，拒绝覆盖".to_string());
+            if sha256_hex(&existing) == expected_sha256 {
+                return Ok((target, false));
             }
-            Ok((target, false))
+            // The deterministic path can already exist with corrupted bytes.
+            // Replace only this validated regular file, using a same-directory
+            // temporary file and atomic rename; never follow symlinks.
+            let repaired = file_store::atomic_replace(workspace_root, relative_path, bytes)?;
+            Ok((repaired, false))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let saved = file_store::atomic_write(workspace_root, relative_path, bytes)?;
@@ -600,6 +604,27 @@ mod tests {
         let hash = sha256_hex(bytes);
         assert!(
             persist_or_reuse(workspace.path(), "assets/taobao/123/7.bin", bytes, &hash).is_err()
+        );
+    }
+
+    #[test]
+    fn repairs_a_corrupted_archive_at_its_deterministic_path() {
+        let workspace = tempdir().expect("workspace");
+        let expected = b"verified-media";
+        let hash = sha256_hex(expected);
+        let relative = "assets/taobao/123/7-file.bin";
+        file_store::atomic_write(workspace.path(), relative, b"corrupted-media")
+            .expect("write corrupted file");
+
+        let (repaired_path, created) =
+            persist_or_reuse(workspace.path(), relative, expected, &hash)
+                .expect("repair corrupted file");
+        assert!(!created);
+        assert_eq!(std::fs::read(&repaired_path).expect("read repaired file"), expected);
+        assert_eq!(
+            super::inspect_archived_file(workspace.path(), relative, expected.len() as i64, &hash)
+                .expect("verify repaired file"),
+            None
         );
     }
 
