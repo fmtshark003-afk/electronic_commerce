@@ -141,7 +141,13 @@ fn persist_or_reuse(
     relative_path: &str,
     bytes: &[u8],
     expected_sha256: &str,
-) -> Result<(std::path::PathBuf, bool), String> {
+ ) -> Result<(std::path::PathBuf, bool), String> {
+    // Never persist or reuse bytes unless the caller's digest matches the payload.
+    // This protects both the existing-file reuse path and the first-write path.
+    if sha256_hex(bytes) != expected_sha256 {
+        return Err("待归档素材的 SHA-256 与预期值不匹配".to_string());
+    }
+
     let canonical_root =
         std::fs::canonicalize(workspace_root).map_err(|_| "无法解析素材保存目录".to_string())?;
     let target = canonical_root.join(relative_path);
