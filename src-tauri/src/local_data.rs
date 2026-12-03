@@ -531,7 +531,7 @@ mod tests {
         assert_eq!(rights_confirmed_at, "2026-12-01 12:00:00");
         assert_eq!(integrity_status, "pending");
         assert_eq!(integrity_checked_at, None);
-        assert_eq!(version, 4);
+        assert_eq!(version, 5);
     }
 
     #[test]
