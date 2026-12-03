@@ -148,9 +148,31 @@ fn persist_or_reuse(
         return Err("待归档素材的 SHA-256 与预期值不匹配".to_string());
     }
 
+    use std::path::Component;
+
+    if relative_path.trim().is_empty()
+        || relative_path.contains('\\')
+        || relative_path.contains(':')
+    {
+        return Err("素材路径必须是工作目录内的相对路径".to_string());
+    }
+    let relative = Path::new(relative_path);
+    if relative.is_absolute()
+        || !relative
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return Err("素材路径包含不允许的路径片段".to_string());
+    }
+
+    let root_metadata = std::fs::symlink_metadata(workspace_root)
+        .map_err(|_| "无法检查素材保存目录".to_string())?;
+    if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
+        return Err("素材保存目录必须是普通文件夹".to_string());
+    }
     let canonical_root =
         std::fs::canonicalize(workspace_root).map_err(|_| "无法解析素材保存目录".to_string())?;
-    let target = canonical_root.join(relative_path);
+    let target = canonical_root.join(relative);
 
     match std::fs::symlink_metadata(&target) {
         Ok(metadata) => {
@@ -605,6 +627,35 @@ mod tests {
         assert!(
             persist_or_reuse(workspace.path(), "assets/taobao/123/7.bin", bytes, &hash).is_err()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_to_reuse_an_existing_file_through_a_symlinked_workspace_root() {
+        use std::os::unix::fs::symlink;
+
+        let parent = tempdir().expect("temporary parent");
+        let outside = tempdir().expect("outside workspace");
+        let root_link = parent.path().join("workspace-link");
+        symlink(outside.path(), &root_link).expect("create workspace symlink");
+        let relative = "assets/taobao/123/7-file.bin";
+        std::fs::create_dir_all(outside.path().join("assets/taobao/123"))
+            .expect("create outside asset directory");
+        let bytes = b"verified-media";
+        std::fs::write(outside.path().join(relative), bytes).expect("write outside asset");
+        let hash = sha256_hex(bytes);
+
+        assert!(persist_or_reuse(&root_link, relative, bytes, &hash).is_err());
+    }
+
+    #[test]
+    fn rejects_unsafe_relative_archive_paths_before_reuse() {
+        let workspace = tempdir().expect("workspace");
+        let bytes = b"verified-media";
+        let hash = sha256_hex(bytes);
+        for path in ["../outside.bin", "/tmp/outside.bin", "assets/../../outside.bin"] {
+            assert!(persist_or_reuse(workspace.path(), path, bytes, &hash).is_err(), "{path}");
+        }
     }
 
     #[test]
