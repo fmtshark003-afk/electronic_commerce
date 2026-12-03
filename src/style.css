@@ -236,4 +236,5 @@ button { font: inherit; }
 .integrity-pill.corrupt { color: #9a6331; background: #fff4e5; }
 @media (max-width: 760px) {
   .asset-library-status { margin-left: 52px; align-items: flex-start; }
+  .asset-library-status .rights-pill { margin-left: 0; }
 }
