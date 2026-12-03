@@ -495,9 +495,11 @@ pub fn list_saved_media_for_integrity(
              JOIN taobao_reviews r ON r.id = m.review_id
              JOIN source_items s ON s.id = r.source_item_id
              WHERE m.status = 'saved' AND a.integrity_status = 'verified'
+               AND (a.integrity_checked_at IS NULL
+                    OR a.integrity_checked_at < datetime('now', '-1 day'))
                AND (?1 IS NULL OR s.external_id = ?1)
                AND (?2 IS NULL OR s.platform = ?2)
-             ORDER BY m.id DESC LIMIT 500",
+             ORDER BY a.integrity_checked_at ASC, m.id DESC LIMIT 100",
         )
         .map_err(|_| "无法准备归档文件完整性检查".to_string())?;
     let rows = statement
@@ -513,6 +515,22 @@ pub fn list_saved_media_for_integrity(
         .map_err(|_| "无法读取待检查的归档文件".to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|_| "无法读取待检查的归档文件".to_string())
+}
+
+pub fn mark_media_integrity_verified(
+    app_data_dir: &Path,
+    asset_id: i64,
+) -> Result<(), String> {
+    let connection = open_database(app_data_dir)?;
+    connection
+        .execute(
+            "UPDATE media_assets
+             SET integrity_checked_at = CURRENT_TIMESTAMP
+             WHERE id = ?1 AND integrity_status = 'verified'",
+            [asset_id],
+        )
+        .map_err(|_| "无法记录素材文件完整性检查时间".to_string())?;
+    Ok(())
 }
 
 pub fn mark_media_integrity_failure(
@@ -547,7 +565,9 @@ pub fn mark_media_integrity_failure(
     if changed == 1 {
         transaction
             .execute(
-                "UPDATE media_assets SET integrity_status = ?1 WHERE id = ?2",
+                "UPDATE media_assets
+                 SET integrity_status = ?1, integrity_checked_at = CURRENT_TIMESTAMP
+                 WHERE id = ?2",
                 params![integrity_status, asset_id],
             )
             .map_err(|_| "无法更新素材文件完整性状态".to_string())?;
