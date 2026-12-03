@@ -3,8 +3,8 @@ mod file_store;
 mod local_data;
 mod logging;
 mod taobao_item;
-mod top_signing;
 mod taobao_reviews;
+mod top_signing;
 
 use serde::Serialize;
 use std::path::Path;
@@ -148,7 +148,6 @@ fn write_workspace_text(
 fn validate_taobao_item_input(input: String) -> Result<taobao_item::TaobaoItem, String> {
     taobao_item::parse(&input)
 }
-
 
 #[tauri::command]
 async fn fetch_taobao_reviews(

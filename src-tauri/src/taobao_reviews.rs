@@ -1,5 +1,6 @@
 use crate::top_signing::{
-    TOP_GATEWAY_URL, build_review_request_from_saved_credentials, current_top_timestamp, encode_form,
+    TOP_GATEWAY_URL, build_review_request_from_saved_credentials, current_top_timestamp,
+    encode_form,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -79,8 +80,8 @@ pub fn parse_review_response(body: &[u8]) -> Result<Vec<ReviewRecord>, String> {
         return Err("淘宝接口响应为空或超过 10 MiB 限制".to_string());
     }
 
-    let envelope: TopEnvelope = serde_json::from_slice(body)
-        .map_err(|_| "淘宝接口返回的数据格式无法识别".to_string())?;
+    let envelope: TopEnvelope =
+        serde_json::from_slice(body).map_err(|_| "淘宝接口返回的数据格式无法识别".to_string())?;
 
     if let Some(error) = envelope.error_response {
         let code = error
@@ -148,7 +149,10 @@ pub async fn fetch_reviews(item_input: &str) -> Result<Vec<ReviewRecord>, String
         return Err("淘宝开放平台返回重定向，已阻止自动跳转".to_string());
     }
     if !status.is_success() {
-        return Err(format!("淘宝开放平台 HTTP 请求失败（状态码 {}）", status.as_u16()));
+        return Err(format!(
+            "淘宝开放平台 HTTP 请求失败（状态码 {}）",
+            status.as_u16()
+        ));
     }
     if response
         .content_length()
@@ -204,7 +208,8 @@ mod tests {
                     }
                 }]
             }
-        }"#.as_bytes();
+        }"#
+        .as_bytes();
 
         let reviews = parse_review_response(body).unwrap();
         assert_eq!(reviews.len(), 1);
@@ -224,7 +229,8 @@ mod tests {
 
     #[test]
     fn accepts_empty_data_and_missing_optional_media() {
-        let body = r#"{"result":{"code":200,"data":[]}}"#.as_bytes();
+        let body = r#"{"result":{"code":200,"data":[]}}"#;
+        let body = body.as_bytes();
         assert!(parse_review_response(body).unwrap().is_empty());
 
         let body = r#"{"result":{"code":200,"data":[{"review_word_content":"只有文字"}]}}"#.as_bytes();
@@ -235,7 +241,9 @@ mod tests {
 
     #[test]
     fn surfaces_top_level_api_errors_without_dumping_raw_payloads() {
-        let body = r#"{"error_response":{"code":15,"msg":"Forbidden","sub_msg":"source not allowed"}}"#.as_bytes();
+        let body =
+            r#"{"error_response":{"code":15,"msg":"Forbidden","sub_msg":"source not allowed"}}"#;
+        let body = body.as_bytes();
         let error = parse_review_response(body).unwrap_err();
         assert!(error.contains("15"));
         assert!(error.contains("source not allowed"));
@@ -243,7 +251,9 @@ mod tests {
 
     #[test]
     fn rejects_non_success_result_codes() {
-        let body = r#"{"result":{"code":401,"success":false,"message":"Invalid signature"}}"#.as_bytes();
+        let body =
+            r#"{"result":{"code":401,"success":false,"message":"Invalid signature"}}"#;
+        let body = body.as_bytes();
         assert!(parse_review_response(body).unwrap_err().contains("401"));
     }
 
