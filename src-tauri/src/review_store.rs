@@ -933,6 +933,12 @@ mod tests {
         let media_id = connection.last_insert_rowid();
         drop(connection);
 
+        super::mark_media_integrity_verified(directory.path(), asset_id)
+            .expect("mark verified asset");
+        let verified_assets =
+            super::list_archived_assets(directory.path(), 20).expect("verified assets");
+        assert_eq!(verified_assets[0].integrity_status, "verified");
+
         super::mark_media_integrity_failure(directory.path(), media_id, asset_id, "missing")
             .expect("mark missing asset");
 
