@@ -1,4 +1,4 @@
-use chrono::{FixedOffset, Utc};
+use chrono::{FixedOffset, NaiveDateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
 use md5::{Digest, Md5};
 use serde::Serialize;
@@ -101,21 +101,8 @@ fn validate_timestamp(timestamp: &str) -> Result<(), String> {
         return Err("时间戳必须采用 YYYY-MM-DD HH:MM:SS 格式".to_string());
     }
 
-    let year = timestamp[0..4].parse::<u32>().unwrap_or(0);
-    let month = timestamp[5..7].parse::<u32>().unwrap_or(0);
-    let day = timestamp[8..10].parse::<u32>().unwrap_or(0);
-    let hour = timestamp[11..13].parse::<u32>().unwrap_or(99);
-    let minute = timestamp[14..16].parse::<u32>().unwrap_or(99);
-    let second = timestamp[17..19].parse::<u32>().unwrap_or(99);
-    if year == 0
-        || !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-        || hour > 23
-        || minute > 59
-        || second > 59
-    {
-        return Err("时间戳日期或时间超出有效范围".to_string());
-    }
+    NaiveDateTime::parse_from_str(timestamp, "%Y-%m-%d %H:%M:%S")
+        .map_err(|_| "时间戳日期或时间超出有效范围".to_string())?;
     Ok(())
 }
 
@@ -214,7 +201,7 @@ pub fn encode_form(params: &BTreeMap<String, String>) -> String {
 mod tests {
     use super::{
         SignMethod, build_review_request, canonical_payload, encode_form, hex_upper, hmac_md5,
-        sign_params,
+        sign_params, validate_timestamp,
     };
     use md5::{Digest, Md5};
     use std::collections::BTreeMap;
@@ -316,6 +303,15 @@ mod tests {
         assert!(
             build_review_request("12345678", "secret", "123", " ", "2026-12-03 09:44:00").is_err()
         );
+    }
+
+    #[test]
+    fn validates_real_calendar_dates_and_leap_years() {
+        assert!(validate_timestamp("2024-02-29 23:59:59").is_ok());
+        assert!(validate_timestamp("2026-02-29 10:00:00").is_err());
+        assert!(validate_timestamp("2026-02-31 10:00:00").is_err());
+        assert!(validate_timestamp("2026-04-31 10:00:00").is_err());
+        assert!(validate_timestamp("2026-13-01 10:00:00").is_err());
     }
 
     #[test]
