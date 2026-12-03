@@ -268,10 +268,7 @@ async fn download_taobao_review_media(
 }
 
 #[tauri::command]
-fn confirm_taobao_review_media_rights(
-    app: tauri::AppHandle,
-    media_id: i64,
-) -> Result<(), String> {
+fn confirm_taobao_review_media_rights(app: tauri::AppHandle, media_id: i64) -> Result<(), String> {
     if media_id <= 0 {
         return Err("媒体记录编号无效".to_string());
     }
