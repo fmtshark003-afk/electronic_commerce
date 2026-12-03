@@ -169,3 +169,9 @@ button { font: inherit; }
 .taobao-input-form p, .taobao-connection-note { color: var(--muted); font-size: 12px; line-height: 1.6; }
 .taobao-result { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 16px; padding: 16px; border: 1px solid #e2e0fa; border-radius: 10px; background: #f7f6ff; font-size: 13px; }
 .taobao-result code { overflow-wrap: anywhere; color: #5349c8; }
+
+.credential-form { display: grid; gap: 10px; margin-top: 18px; }
+.credential-form label { font-size: 13px; font-weight: 650; color: var(--ink); }
+.credential-form input { width: 100%; padding: 12px 14px; border: 1px solid #dedff0; border-radius: 9px; background: #fff; color: var(--ink); font: inherit; font-size: 14px; }
+.credential-form input:focus { outline: 2px solid #8279ed; outline-offset: 2px; }
+.credential-settings-card { margin-top: 18px; }

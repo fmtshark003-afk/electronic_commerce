@@ -13,6 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
 md5 = "=0.7.0"
 keyring = { version = "3.6.3", default-features = false, features = ["apple-native", "windows-native"] }
 tauri-plugin-dialog = "2"

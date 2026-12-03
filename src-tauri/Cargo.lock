@@ -695,6 +695,7 @@ name = "electronic-commerce-workbench"
 version = "0.1.0"
 dependencies = [
  "md5",
+ "chrono",
  "keyring",
  "rusqlite",
  "serde",

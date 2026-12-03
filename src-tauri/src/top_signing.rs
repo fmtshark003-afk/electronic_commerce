@@ -1,6 +1,7 @@
 use md5::Digest;
 use serde::Serialize;
 use std::collections::BTreeMap;
+use chrono::{FixedOffset, Utc};
 
 pub const TOP_GATEWAY_URL: &str = "https://eco.taobao.com/router/rest";
 const MAX_SECRET_BYTES: usize = 16 * 1024;
@@ -131,6 +132,16 @@ fn validate_text_field(value: &str, field: &str, max_bytes: usize) -> Result<(),
     Ok(())
 }
 
+
+/// TOP timestamps are expressed in GMT+8 regardless of the host machine timezone.
+pub fn current_top_timestamp() -> String {
+    let offset = FixedOffset::east_opt(8 * 60 * 60).expect("valid GMT+8 offset");
+    Utc::now()
+        .with_timezone(&offset)
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string()
+}
+
 /// Builds the exact signed parameter map for taobao.pc.seo.review.query.
 /// No HTTP request is made here; the function is safe for deterministic offline tests.
 pub fn build_review_request(
@@ -167,6 +178,21 @@ pub fn build_review_request(
     let signature = sign_params(&params, app_secret, SignMethod::HmacMd5)?;
     params.insert("sign".to_string(), signature);
     Ok(params)
+}
+
+
+/// Builds a review request using credentials kept exclusively in the OS credential store.
+pub fn build_review_request_from_saved_credentials(
+    item_input: &str,
+    timestamp: &str,
+) -> Result<BTreeMap<String, String>, String> {
+    crate::credential_store::with_secret("taobao", "app_key", |app_key| {
+        crate::credential_store::with_secret("taobao", "source", |source| {
+            crate::credential_store::with_secret("taobao", "app_secret", |app_secret| {
+                build_review_request(app_key, app_secret, item_input, source, timestamp)
+            })
+        })
+    })
 }
 
 /// Encodes signed parameters as application/x-www-form-urlencoded UTF-8.

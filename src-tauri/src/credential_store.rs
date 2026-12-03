@@ -1,5 +1,5 @@
 use keyring::Entry;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 const SERVICE_NAME: &str = "com.electroniccommerce.workbench";
 const MAX_SECRET_BYTES: usize = 16 * 1024;
@@ -43,6 +43,22 @@ pub fn set(platform: &str, credential_name: &str, secret: &mut String) -> Result
 
     secret.zeroize();
     result
+}
+
+
+/// Executes an operation with a secret loaded from the native credential store.
+/// The secret is zeroized on drop and is never returned to the frontend.
+pub fn with_secret<T>(
+    platform: &str,
+    credential_name: &str,
+    operation: impl FnOnce(&str) -> Result<T, String>,
+) -> Result<T, String> {
+    let secret = Zeroizing::new(
+        entry(platform, credential_name)?
+            .get_password()
+            .map_err(|_| "凭证尚未配置或无法读取".to_string())?,
+    );
+    operation(secret.as_str())
 }
 
 /// Returns only whether an entry exists; it never returns the stored secret.

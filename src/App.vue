@@ -49,6 +49,64 @@ const workspaceMessage = ref("");
 const taobaoInput = ref("");
 const taobaoResult = ref<TaobaoItem | null>(null);
 const taobaoError = ref("");
+const taobaoAppKey = ref("");
+const taobaoAppSecret = ref("");
+const taobaoSource = ref("");
+const taobaoCredentialStatus = ref("尚未检查");
+const taobaoCredentialMessage = ref("");
+const taobaoCredentialBusy = ref(false);
+
+
+async function refreshTaobaoCredentials() {
+  if (!isDesktop.value) {
+    taobaoCredentialStatus.value = "仅支持桌面端配置";
+    return;
+  }
+  try {
+    const [appKey, appSecret, source] = await Promise.all([
+      invoke<boolean>("platform_credential_exists", { platform: "taobao", credentialName: "app_key" }),
+      invoke<boolean>("platform_credential_exists", { platform: "taobao", credentialName: "app_secret" }),
+      invoke<boolean>("platform_credential_exists", { platform: "taobao", credentialName: "source" }),
+    ]);
+    const count = [appKey, appSecret, source].filter(Boolean).length;
+    taobaoCredentialStatus.value = count === 3 ? "三项配置齐全" : `已配置 ${count}/3 项`;
+  } catch {
+    taobaoCredentialStatus.value = "无法读取系统凭证库";
+  }
+}
+
+async function saveTaobaoCredentials() {
+  if (!isDesktop.value || taobaoCredentialBusy.value) return;
+  const entries = [
+    ["app_key", taobaoAppKey.value.trim()],
+    ["app_secret", taobaoAppSecret.value],
+    ["source", taobaoSource.value.trim()],
+  ] as const;
+  if (entries.some(([, value]) => !value.trim())) {
+    taobaoCredentialMessage.value = "请完整填写 AppKey、AppSecret 和管理员分配的 source。";
+    return;
+  }
+
+  taobaoCredentialBusy.value = true;
+  taobaoCredentialMessage.value = "";
+  try {
+    for (const [credentialName, secret] of entries) {
+      await invoke("set_platform_credential", {
+        platform: "taobao",
+        credentialName,
+        secret,
+      });
+    }
+    taobaoAppSecret.value = "";
+    taobaoCredentialMessage.value = "凭证已保存到本机系统安全凭证库。";
+    await refreshTaobaoCredentials();
+  } catch {
+    taobaoCredentialMessage.value = "保存未完整完成。请重新检查三项配置状态后再试。";
+    await refreshTaobaoCredentials();
+  } finally {
+    taobaoCredentialBusy.value = false;
+  }
+}
 
 function clearTaobaoResult() {
   taobaoResult.value = null;
@@ -156,6 +214,7 @@ onMounted(async () => {
     appVersion.value = status.version;
     runtimeStatus.value = "桌面容器已连接";
     isDesktop.value = true;
+    await refreshTaobaoCredentials();
   } catch {
     runtimeStatus.value = "前端预览模式";
   }
@@ -405,6 +464,35 @@ onMounted(async () => {
               恢复默认
             </button>
           </div>
+        </section>
+        <section class="workspace-settings-card credential-settings-card">
+          <div class="workspace-settings-header">
+            <div>
+              <h2>淘宝开放平台凭证</h2>
+              <p>用于官方商品评价接口。请使用开放平台控制台分配的 AppKey、AppSecret 和 source。</p>
+            </div>
+            <span class="status-pill" :class="taobaoCredentialStatus === '三项配置齐全' ? 'current' : 'muted'">
+              {{ taobaoCredentialStatus }}
+            </span>
+          </div>
+          <form class="credential-form" @submit.prevent="saveTaobaoCredentials">
+            <label for="taobao-app-key">AppKey</label>
+            <input id="taobao-app-key" v-model="taobaoAppKey" autocomplete="off" placeholder="输入淘宝开放平台 AppKey" />
+            <label for="taobao-app-secret">AppSecret</label>
+            <input id="taobao-app-secret" v-model="taobaoAppSecret" type="password" autocomplete="new-password" placeholder="输入 AppSecret；保存后会清空" />
+            <label for="taobao-source">source（接口管理员分配）</label>
+            <input id="taobao-source" v-model="taobaoSource" autocomplete="off" placeholder="输入管理员分配的 source" />
+            <div class="workspace-actions">
+              <button class="back-button" type="submit" :disabled="!isDesktop || taobaoCredentialBusy">
+                {{ taobaoCredentialBusy ? "正在保存..." : "安全保存凭证" }}
+              </button>
+              <button class="secondary-button" type="button" :disabled="!isDesktop || taobaoCredentialBusy" @click="refreshTaobaoCredentials">
+                检查配置状态
+              </button>
+            </div>
+          </form>
+          <p v-if="taobaoCredentialMessage" class="workspace-message" role="status">{{ taobaoCredentialMessage }}</p>
+          <p class="taobao-connection-note">凭证只写入 Windows Credential Manager 或 macOS Keychain。界面不会读取或回显已保存的 AppSecret；当前检查仅确认三项是否存在，不代表真实 API 已连通。</p>
         </section>
       </div>
 
