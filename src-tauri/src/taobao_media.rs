@@ -653,8 +653,15 @@ mod tests {
         let workspace = tempdir().expect("workspace");
         let bytes = b"verified-media";
         let hash = sha256_hex(bytes);
-        for path in ["../outside.bin", "/tmp/outside.bin", "assets/../../outside.bin"] {
-            assert!(persist_or_reuse(workspace.path(), path, bytes, &hash).is_err(), "{path}");
+        for path in [
+            "../outside.bin",
+            "/tmp/outside.bin",
+            "assets/../../outside.bin",
+        ] {
+            assert!(
+                persist_or_reuse(workspace.path(), path, bytes, &hash).is_err(),
+                "{path}"
+            );
         }
     }
 
