@@ -483,6 +483,8 @@ pub struct SavedMediaIntegrityRecord {
 
 pub fn list_saved_media_for_integrity(
     app_data_dir: &Path,
+    item_id: Option<&str>,
+    platform: Option<&str>,
 ) -> Result<Vec<SavedMediaIntegrityRecord>, String> {
     let connection = open_database(app_data_dir)?;
     let mut statement = connection
@@ -490,12 +492,16 @@ pub fn list_saved_media_for_integrity(
             "SELECT m.id, a.id, a.relative_path, a.byte_size, a.sha256
              FROM taobao_review_media m
              JOIN media_assets a ON a.id = m.media_asset_id
+             JOIN taobao_reviews r ON r.id = m.review_id
+             JOIN source_items s ON s.id = r.source_item_id
              WHERE m.status = 'saved' AND a.integrity_status = 'verified'
+               AND (?1 IS NULL OR s.external_id = ?1)
+               AND (?2 IS NULL OR s.platform = ?2)
              ORDER BY m.id",
         )
         .map_err(|_| "无法准备归档文件完整性检查".to_string())?;
     let rows = statement
-        .query_map([], |row| {
+        .query_map(params![item_id, platform], |row| {
             Ok(SavedMediaIntegrityRecord {
                 media_id: row.get(0)?,
                 asset_id: row.get(1)?,
@@ -522,13 +528,7 @@ pub fn mark_media_integrity_failure(
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_| "无法开始归档完整性状态事务".to_string())?;
-    transaction
-        .execute(
-            "UPDATE media_assets SET integrity_status = ?1 WHERE id = ?2",
-            params![integrity_status, asset_id],
-        )
-        .map_err(|_| "无法更新素材文件完整性状态".to_string())?;
-    transaction
+    let changed = transaction
         .execute(
             "UPDATE taobao_review_media
              SET status = 'failed', error_code = ?1, updated_at = CURRENT_TIMESTAMP
@@ -544,6 +544,14 @@ pub fn mark_media_integrity_failure(
             ],
         )
         .map_err(|_| "无法恢复异常媒体记录".to_string())?;
+    if changed == 1 {
+        transaction
+            .execute(
+                "UPDATE media_assets SET integrity_status = ?1 WHERE id = ?2",
+                params![integrity_status, asset_id],
+            )
+            .map_err(|_| "无法更新素材文件完整性状态".to_string())?;
+    }
     transaction
         .commit()
         .map_err(|_| "无法提交归档完整性状态".to_string())?;
