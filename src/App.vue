@@ -27,7 +27,7 @@ type TaobaoReviewHistory = { id: number; status: string; returnedCount: number; 
 type TaobaoReviewMedia = { id: number; reviewId: number; mediaRole: string; mediaKind: string; status: string; relativePath: string | null; byteSize: number | null; mimeType: string | null; errorCode: string | null };
 type TaobaoReviewSnapshot = { reviews: TaobaoReview[]; history: TaobaoReviewHistory[]; media: TaobaoReviewMedia[]; storedCount: number };
 type TaobaoMediaDownloadResult = { mediaId: number; status: string; relativePath: string | null; byteSize: number | null; sha256: string | null; message: string };
-type TaobaoArchivedAsset = { id: number; itemId: string; mediaType: string; relativePath: string; mimeType: string | null; byteSize: number; sha256: string; rightsConfirmed: boolean; createdAt: string };
+type TaobaoArchivedAsset = { id: number; itemId: string; platform: string; mediaType: string; relativePath: string; mimeType: string | null; byteSize: number; sha256: string; rightsConfirmed: boolean; createdAt: string };
 
 type NavItem = {
   id: string;
@@ -740,7 +740,7 @@ onMounted(async () => {
             <article v-for="asset in taobaoArchivedAssets" :key="asset.id" class="asset-library-row">
               <div class="asset-library-icon">{{ asset.mediaType === 'video' ? '▶' : '▧' }}</div>
               <div class="asset-library-main">
-                <strong>{{ asset.mediaType === 'video' ? '视频素材' : '图片素材' }} · 商品 {{ asset.itemId || '未知' }}</strong>
+                <strong>{{ asset.platform === 'tmall' ? '天猫' : '淘宝' }} · {{ asset.mediaType === 'video' ? '视频素材' : '图片素材' }} · 商品 {{ asset.itemId || '未知' }}</strong>
                 <span>{{ asset.relativePath }}</span>
                 <small>{{ asset.mimeType || '类型未知' }} · {{ (asset.byteSize / 1024 / 1024).toFixed(2) }} MB · {{ asset.createdAt }}</small>
                 <code>SHA-256：{{ asset.sha256 }}</code>

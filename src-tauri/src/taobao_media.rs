@@ -65,7 +65,9 @@ fn public_ipv6(ip: Ipv6Addr) -> bool {
         || (segments[0] == 0x2001
             && ((segments[1] == 0x0002)
                 || (segments[1] & 0xfff0) == 0x0010
-                || (segments[1] & 0xfff0) == 0x0020));
+                || (segments[1] & 0xfff0) == 0x0020
+                || segments[1] == 0x0000))
+        || segments[0] == 0x2002;
     global_unicast
         && !documentation
         && !ip.is_loopback()
@@ -425,6 +427,8 @@ mod tests {
             IpAddr::V6("2001:db8::1".parse().unwrap()),
             IpAddr::V6("3fff::1".parse().unwrap()),
             IpAddr::V6("2001:2::1".parse().unwrap()),
+            IpAddr::V6("2002:7f00:1::1".parse().unwrap()),
+            IpAddr::V6("2001::1".parse().unwrap()),
         ] {
             assert!(!public_ip(ip), "{ip}");
         }

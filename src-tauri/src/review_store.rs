@@ -53,6 +53,7 @@ pub struct ReviewSnapshot {
 pub struct ArchivedMediaAsset {
     pub id: i64,
     pub item_id: String,
+    pub platform: String,
     pub media_type: String,
     pub relative_path: String,
     pub mime_type: Option<String>,
@@ -464,11 +465,11 @@ pub fn list_archived_assets(
     let connection = open_database(app_data_dir)?;
     let mut statement = connection
         .prepare(
-            "SELECT a.id, COALESCE(s.external_id, ''), a.media_type, a.relative_path,
+            "SELECT a.id, COALESCE(s.external_id, ''), a.platform, a.media_type, a.relative_path,
                     a.mime_type, a.byte_size, a.sha256, a.rights_confirmed, a.created_at
              FROM media_assets a
              LEFT JOIN source_items s ON s.id = a.source_item_id
-             WHERE a.platform = 'taobao'
+             WHERE a.platform IN ('taobao', 'tmall')
              ORDER BY a.created_at DESC, a.id DESC
              LIMIT ?1",
         )
@@ -478,13 +479,14 @@ pub fn list_archived_assets(
             Ok(ArchivedMediaAsset {
                 id: row.get(0)?,
                 item_id: row.get(1)?,
-                media_type: row.get(2)?,
-                relative_path: row.get(3)?,
-                mime_type: row.get(4)?,
-                byte_size: row.get(5)?,
-                sha256: row.get(6)?,
-                rights_confirmed: row.get::<_, i64>(7)? == 1,
-                created_at: row.get(8)?,
+                platform: row.get(2)?,
+                media_type: row.get(3)?,
+                relative_path: row.get(4)?,
+                mime_type: row.get(5)?,
+                byte_size: row.get(6)?,
+                sha256: row.get(7)?,
+                rights_confirmed: row.get::<_, i64>(8)? == 1,
+                created_at: row.get(9)?,
             })
         })
         .map_err(|_| "无法读取素材库记录".to_string())?;
@@ -594,11 +596,12 @@ pub fn finish_media_download(
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_| "无法开始媒体归档事务".to_string())?;
-    let (review_id, source_item_id, source_url): (i64, i64, String) = transaction
+    let (source_item_id, source_url, platform): (i64, String, String) = transaction
         .query_row(
-            "SELECT m.review_id, r.source_item_id, m.source_url
+            "SELECT r.source_item_id, m.source_url, s.platform
              FROM taobao_review_media m
              JOIN taobao_reviews r ON r.id = m.review_id
+             JOIN source_items s ON s.id = r.source_item_id
              WHERE m.id = ?1 AND m.status = 'downloading'",
             [media_id],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -610,9 +613,10 @@ pub fn finish_media_download(
             "INSERT INTO media_assets
              (source_item_id, platform, media_type, relative_path, original_url,
               mime_type, byte_size, sha256, rights_confirmed)
-             VALUES (?1, 'taobao', ?2, ?3, ?4, ?5, ?6, ?7, 0)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)",
             params![
                 source_item_id,
+                platform,
                 if mime_type.starts_with("video/") {
                     "video"
                 } else {
@@ -638,7 +642,6 @@ pub fn finish_media_download(
         )
         .map_err(|_| "无法关联评价媒体与素材文件".to_string())?;
 
-    let _ = review_id;
     transaction
         .commit()
         .map_err(|_| "无法提交媒体归档事务".to_string())?;
@@ -651,7 +654,7 @@ mod tests {
     use crate::local_data::apply_migrations;
     use crate::taobao_item::TaobaoItem;
     use crate::taobao_reviews::{ReviewAppend, ReviewRecord, ReviewVideo, ReviewVideoList};
-    use rusqlite::Connection;
+    use rusqlite::{Connection, params};
     use std::fs;
     use tempfile::tempdir;
 
