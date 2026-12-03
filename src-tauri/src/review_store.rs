@@ -37,6 +37,8 @@ pub struct ReviewMediaRecord {
     pub byte_size: Option<i64>,
     pub mime_type: Option<String>,
     pub error_code: Option<String>,
+    pub source_host: String,
+    pub rights_confirmed: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -62,6 +64,8 @@ pub struct ArchivedMediaAsset {
     pub rights_confirmed: bool,
     pub integrity_status: String,
     pub created_at: String,
+    pub media_role: String,
+    pub source_host: String,
 }
 
 #[derive(Debug, Clone)]
@@ -73,6 +77,7 @@ pub struct MediaDownloadSource {
     pub media_role: String,
     pub status: String,
     pub relative_path: Option<String>,
+    pub rights_confirmed: bool,
 }
 
 fn database_path(app_data_dir: &Path) -> std::path::PathBuf {
@@ -437,7 +442,8 @@ pub fn snapshot(app_data_dir: &Path, item: &TaobaoItem) -> Result<ReviewSnapshot
         let mut statement = connection
             .prepare(
                 "SELECT m.id, m.review_id, m.media_role, m.media_kind, m.status,
-                        a.relative_path, a.byte_size, a.mime_type, m.error_code
+                        a.relative_path, a.byte_size, a.mime_type, m.error_code,
+                        m.source_url, m.rights_confirmed
                  FROM taobao_review_media m
                  JOIN taobao_reviews r ON r.id = m.review_id
                  LEFT JOIN media_assets a ON a.id = m.media_asset_id
@@ -457,6 +463,11 @@ pub fn snapshot(app_data_dir: &Path, item: &TaobaoItem) -> Result<ReviewSnapshot
                     byte_size: row.get(6)?,
                     mime_type: row.get(7)?,
                     error_code: row.get(8)?,
+                    source_host: reqwest::Url::parse(&row.get::<_, String>(9)?)
+                        .ok()
+                        .and_then(|url| url.host_str().map(str::to_string))
+                        .unwrap_or_else(|| "未知来源".to_string()),
+                    rights_confirmed: row.get::<_, i64>(10)? == 1,
                 })
             })
             .map_err(|_| "无法读取评价媒体列表".to_string())?;
@@ -546,7 +557,9 @@ pub fn mark_media_integrity_failure(
     let changed = transaction
         .execute(
             "UPDATE taobao_review_media
-             SET status = 'failed', error_code = ?1, updated_at = CURRENT_TIMESTAMP
+             SET status = 'failed', error_code = ?1,
+                 rights_confirmed = 0, rights_confirmed_at = NULL,
+                 updated_at = CURRENT_TIMESTAMP
              WHERE id = ?2 AND media_asset_id = ?3 AND status = 'saved'",
             params![
                 if integrity_status == "missing" {
@@ -583,9 +596,11 @@ pub fn list_archived_assets(
     let mut statement = connection
         .prepare(
             "SELECT a.id, COALESCE(s.external_id, ''), a.platform, a.media_type, a.relative_path,
-                    a.mime_type, a.byte_size, a.sha256, a.rights_confirmed, a.integrity_status, a.created_at
+                    a.mime_type, a.byte_size, a.sha256, a.rights_confirmed, a.integrity_status,
+                    a.created_at, COALESCE(m.media_role, 'archived_media'), m.source_url
              FROM media_assets a
              LEFT JOIN source_items s ON s.id = a.source_item_id
+             LEFT JOIN taobao_review_media m ON m.media_asset_id = a.id
              WHERE a.platform IN ('taobao', 'tmall')
              ORDER BY a.created_at DESC, a.id DESC
              LIMIT ?1",
@@ -605,6 +620,12 @@ pub fn list_archived_assets(
                 rights_confirmed: row.get::<_, i64>(8)? == 1,
                 integrity_status: row.get(9)?,
                 created_at: row.get(10)?,
+                media_role: row.get(11)?,
+                source_host: row
+                    .get::<_, Option<String>>(12)?
+                    .and_then(|source| reqwest::Url::parse(&source).ok())
+                    .and_then(|url| url.host_str().map(str::to_string))
+                    .unwrap_or_else(|| "未知来源".to_string()),
             })
         })
         .map_err(|_| "无法读取素材库记录".to_string())?;
@@ -633,7 +654,7 @@ pub fn claim_media_download(
     let mut source = transaction
         .query_row(
             "SELECT m.id, s.external_id, m.source_url, m.media_kind, m.media_role,
-                    m.status, a.relative_path
+                    m.status, a.relative_path, m.rights_confirmed
              FROM taobao_review_media m
              JOIN taobao_reviews r ON r.id = m.review_id
              JOIN source_items s ON s.id = r.source_item_id
@@ -649,12 +670,17 @@ pub fn claim_media_download(
                     media_role: row.get(4)?,
                     status: row.get(5)?,
                     relative_path: row.get(6)?,
+                    rights_confirmed: row.get::<_, i64>(7)? == 1,
                 })
             },
         )
         .optional()
         .map_err(|_| "无法读取媒体下载任务".to_string())?
         .ok_or_else(|| "媒体记录不存在".to_string())?;
+
+    if !source.rights_confirmed && source.status != "saved" {
+        return Err("下载前必须先确认媒体来源及保存权限".to_string());
+    }
 
     match source.status.as_str() {
         "saved" => {}
@@ -714,22 +740,38 @@ pub fn finish_media_download(
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_| "无法开始媒体归档事务".to_string())?;
-    let (source_item_id, source_url, platform, existing_asset_id): (
-        i64,
-        String,
-        String,
-        Option<i64>,
-    ) = transaction
+    let (
+        source_item_id,
+        source_url,
+        platform,
+        existing_asset_id,
+        rights_confirmed,
+        rights_confirmed_at,
+    ): (i64, String, String, Option<i64>, i64, Option<String>) = transaction
         .query_row(
-            "SELECT r.source_item_id, m.source_url, s.platform, m.media_asset_id
+            "SELECT r.source_item_id, m.source_url, s.platform, m.media_asset_id,
+                    m.rights_confirmed, m.rights_confirmed_at
              FROM taobao_review_media m
              JOIN taobao_reviews r ON r.id = m.review_id
              JOIN source_items s ON s.id = r.source_item_id
              WHERE m.id = ?1 AND m.status = 'downloading'",
             [media_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                    row.get(5)?,
+                ))
+            },
         )
         .map_err(|_| "媒体下载状态已变化，无法完成归档".to_string())?;
+
+    if rights_confirmed != 1 || rights_confirmed_at.is_none() {
+        return Err("媒体来源及保存权限尚未确认，不能完成归档".to_string());
+    }
 
     let media_type = if mime_type.starts_with("video/") {
         "video"
@@ -744,10 +786,10 @@ pub fn finish_media_download(
                 "UPDATE media_assets
                  SET source_item_id = ?1, platform = ?2, media_type = ?3,
                      relative_path = ?4, original_url = ?5, mime_type = ?6,
-                     byte_size = ?7, sha256 = ?8, rights_confirmed = 0,
-                     rights_confirmed_at = NULL, integrity_status = 'pending',
+                     byte_size = ?7, sha256 = ?8, rights_confirmed = 1,
+                     rights_confirmed_at = ?9, integrity_status = 'pending',
                      integrity_checked_at = NULL
-                 WHERE id = ?9",
+                 WHERE id = ?10",
                 params![
                     source_item_id,
                     platform,
@@ -757,6 +799,7 @@ pub fn finish_media_download(
                     mime_type,
                     byte_size as i64,
                     sha256,
+                    rights_confirmed_at,
                     asset_id
                 ],
             )
@@ -770,8 +813,8 @@ pub fn finish_media_download(
             .execute(
                 "INSERT INTO media_assets
                  (source_item_id, platform, media_type, relative_path, original_url,
-                  mime_type, byte_size, sha256, rights_confirmed)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)",
+                  mime_type, byte_size, sha256, rights_confirmed, rights_confirmed_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9)",
                 params![
                     source_item_id,
                     platform,
@@ -780,7 +823,8 @@ pub fn finish_media_download(
                     source_url,
                     mime_type,
                     byte_size as i64,
-                    sha256
+                    sha256,
+                    rights_confirmed_at
                 ],
             )
             .map_err(|_| "无法登记素材库文件".to_string())?;
