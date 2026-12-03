@@ -1025,7 +1025,7 @@ mod tests {
                   mime_type, byte_size, sha256, rights_confirmed)
                  VALUES (
                    (SELECT id FROM source_items WHERE platform = 'taobao' AND external_id = '123'),
-                   'taobao', 'image', 'assets/taobao/123/1-old.jpg',
+                   'taobao', 'image', 'assets/taobao/123/1-new.jpg',
                    'https://img.alicdn.com/test.jpg', 'image/jpeg', 12, ?1, 1
                  )",
                 ["a".repeat(64)],
@@ -1053,7 +1053,7 @@ mod tests {
         assert_eq!(claimed.status, "downloading");
         assert_eq!(
             claimed.relative_path.as_deref(),
-            Some("assets/taobao/123/1-old.jpg")
+            Some("assets/taobao/123/1-new.jpg")
         );
 
         super::finish_media_download(
