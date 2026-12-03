@@ -178,7 +178,7 @@ mod tests {
 
     #[test]
     fn parses_main_review_append_photos_and_videos() {
-        let body = br#"{
+        let body = r#"{
             "result": {
                 "code": 200,
                 "success": true,
@@ -204,7 +204,7 @@ mod tests {
                     }
                 }]
             }
-        }"#;
+        }"#.as_bytes();
 
         let reviews = parse_review_response(body).unwrap();
         assert_eq!(reviews.len(), 1);
@@ -224,10 +224,10 @@ mod tests {
 
     #[test]
     fn accepts_empty_data_and_missing_optional_media() {
-        let body = br#"{"result":{"code":200,"data":[]}}"#;
+        let body = r#"{"result":{"code":200,"data":[]}}"#.as_bytes();
         assert!(parse_review_response(body).unwrap().is_empty());
 
-        let body = br#"{"result":{"code":200,"data":[{"review_word_content":"只有文字"}]}}"#;
+        let body = r#"{"result":{"code":200,"data":[{"review_word_content":"只有文字"}]}}"#.as_bytes();
         let reviews = parse_review_response(body).unwrap();
         assert_eq!(reviews[0].review_word_content.as_deref(), Some("只有文字"));
         assert!(reviews[0].review_pic_path_list.is_none());
@@ -235,7 +235,7 @@ mod tests {
 
     #[test]
     fn surfaces_top_level_api_errors_without_dumping_raw_payloads() {
-        let body = br#"{"error_response":{"code":15,"msg":"Forbidden","sub_msg":"source not allowed"}}"#;
+        let body = r#"{"error_response":{"code":15,"msg":"Forbidden","sub_msg":"source not allowed"}}"#.as_bytes();
         let error = parse_review_response(body).unwrap_err();
         assert!(error.contains("15"));
         assert!(error.contains("source not allowed"));
@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn rejects_non_success_result_codes() {
-        let body = br#"{"result":{"code":401,"success":false,"message":"Invalid signature"}}"#;
+        let body = r#"{"result":{"code":401,"success":false,"message":"Invalid signature"}}"#.as_bytes();
         assert!(parse_review_response(body).unwrap_err().contains("401"));
     }
 
