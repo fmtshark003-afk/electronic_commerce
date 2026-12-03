@@ -142,7 +142,6 @@ fn write_workspace_text(
     Ok(saved_path.to_string_lossy().into_owned())
 }
 
-
 #[tauri::command]
 fn validate_taobao_item_input(input: String) -> Result<taobao_item::TaobaoItem, String> {
     taobao_item::parse(&input)

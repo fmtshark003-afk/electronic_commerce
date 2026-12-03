@@ -44,7 +44,10 @@ pub fn parse(input: &str) -> Result<TaobaoItem, String> {
         });
     }
 
-    if value.chars().any(|ch| ch.is_whitespace() || ch.is_control() || ch == '\\') {
+    if value
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control() || ch == '\\')
+    {
         return Err("链接包含不支持的字符。".to_string());
     }
 
@@ -112,11 +115,27 @@ mod tests {
         let cases = [
             ("123456789012", "123456789012", "unknown"),
             (" 123456789012 ", "123456789012", "unknown"),
-            ("https://item.taobao.com/item.htm?id=123456789012&skuId=99", "123456789012", "taobao"),
-            ("http://detail.tmall.com/item.htm?id=9876543210", "9876543210", "tmall"),
+            (
+                "https://item.taobao.com/item.htm?id=123456789012&skuId=99",
+                "123456789012",
+                "taobao",
+            ),
+            (
+                "http://detail.tmall.com/item.htm?id=9876543210",
+                "9876543210",
+                "tmall",
+            ),
             ("https://detail.tmall.hk/item.htm?id=8", "8", "tmall"),
-            ("https://chaoshi.detail.tmall.com/item.htm?id=9", "9", "tmall"),
-            ("https://item.taobao.com/item.htm?skuId=2&id=9007199254740993#details", "9007199254740993", "taobao"),
+            (
+                "https://chaoshi.detail.tmall.com/item.htm?id=9",
+                "9",
+                "tmall",
+            ),
+            (
+                "https://item.taobao.com/item.htm?skuId=2&id=9007199254740993#details",
+                "9007199254740993",
+                "taobao",
+            ),
             ("9223372036854775807", "9223372036854775807", "unknown"),
         ];
         for (input, expected_id, expected_platform) in cases {
@@ -128,7 +147,16 @@ mod tests {
 
     #[test]
     fn rejects_malformed_or_out_of_range_ids() {
-        for input in ["", "0", "001", "-1", "1e3", "1.5", "１２３", "9223372036854775808"] {
+        for input in [
+            "",
+            "0",
+            "001",
+            "-1",
+            "1e3",
+            "1.5",
+            "１２３",
+            "9223372036854775808",
+        ] {
             assert!(parse(input).is_err(), "{input}");
         }
     }
