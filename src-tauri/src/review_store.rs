@@ -947,7 +947,10 @@ pub fn finish_media_download(
 
 #[cfg(test)]
 mod tests {
-    use super::{claim_media_download, confirm_archived_asset_rights, confirm_media_rights, save_success, snapshot};
+    use super::{
+        claim_media_download, confirm_archived_asset_rights, confirm_media_rights, save_success,
+        snapshot,
+    };
     use crate::local_data::apply_migrations;
     use crate::taobao_item::TaobaoItem;
     use crate::taobao_reviews::{ReviewAppend, ReviewRecord, ReviewVideo, ReviewVideoList};
@@ -1035,7 +1038,8 @@ mod tests {
         assert_eq!(assets[0].media_role, "review_image");
         confirm_archived_asset_rights(directory.path(), assets[0].id)
             .expect("confirm legacy archived asset");
-        let confirmed = super::list_archived_assets(directory.path(), 50).expect("confirmed assets");
+        let confirmed =
+            super::list_archived_assets(directory.path(), 50).expect("confirmed assets");
         assert!(confirmed[0].rights_confirmed);
         let confirmed_media: i64 = Connection::open(&db)
             .expect("database")
