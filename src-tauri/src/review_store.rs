@@ -70,11 +70,9 @@ pub struct ArchivedMediaAsset {
 
 #[derive(Debug, Clone)]
 pub struct MediaDownloadSource {
-    pub id: i64,
     pub item_id: String,
     pub source_url: String,
     pub media_kind: String,
-    pub media_role: String,
     pub status: String,
     pub relative_path: Option<String>,
     pub rights_confirmed: bool,
@@ -750,7 +748,7 @@ pub fn claim_media_download(
         .map_err(|_| "无法恢复中断的媒体下载任务".to_string())?;
     let mut source = transaction
         .query_row(
-            "SELECT m.id, s.external_id, m.source_url, m.media_kind, m.media_role,
+            "SELECT s.external_id, m.source_url, m.media_kind,
                     m.status, a.relative_path, m.rights_confirmed
              FROM taobao_review_media m
              JOIN taobao_reviews r ON r.id = m.review_id
@@ -760,14 +758,12 @@ pub fn claim_media_download(
             [media_id],
             |row| {
                 Ok(MediaDownloadSource {
-                    id: row.get(0)?,
-                    item_id: row.get(1)?,
-                    source_url: row.get(2)?,
-                    media_kind: row.get(3)?,
-                    media_role: row.get(4)?,
-                    status: row.get(5)?,
-                    relative_path: row.get(6)?,
-                    rights_confirmed: row.get::<_, i64>(7)? == 1,
+                    item_id: row.get(0)?,
+                    source_url: row.get(1)?,
+                    media_kind: row.get(2)?,
+                    status: row.get(3)?,
+                    relative_path: row.get(4)?,
+                    rights_confirmed: row.get::<_, i64>(5)? == 1,
                 })
             },
         )
@@ -1295,7 +1291,7 @@ mod tests {
 
         let item = TaobaoItem {
             item_id: "123".to_string(),
-            platform: "taobao".to_string(),
+            platform: "taobao",
         };
         save_success(
             directory.path(),
