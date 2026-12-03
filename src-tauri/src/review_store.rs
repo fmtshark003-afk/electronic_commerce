@@ -998,6 +998,14 @@ mod tests {
         let source_item_id = connection.last_insert_rowid();
         connection
             .execute(
+                "INSERT INTO taobao_reviews(source_item_id, review_fingerprint, raw_json)
+                 VALUES (?1, 'legacy-review', '{}')",
+                [source_item_id],
+            )
+            .expect("review");
+        let review_id = connection.last_insert_rowid();
+        connection
+            .execute(
                 "INSERT INTO media_assets
                  (source_item_id, platform, media_type, relative_path, original_url,
                   mime_type, byte_size, sha256, rights_confirmed)
@@ -1006,6 +1014,16 @@ mod tests {
                 params![source_item_id, "a".repeat(64)],
             )
             .expect("media asset");
+        let asset_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_review_media
+                 (review_id, media_role, media_kind, source_url, status, media_asset_id)
+                 VALUES (?1, 'review_image', 'image', 'https://img.alicdn.com/a.jpg',
+                         'saved', ?2)",
+                params![review_id, asset_id],
+            )
+            .expect("linked review media");
         drop(connection);
 
         let assets = super::list_archived_assets(directory.path(), 50).expect("asset list");
@@ -1014,11 +1032,20 @@ mod tests {
         assert_eq!(assets[0].relative_path, "assets/taobao/123/a.jpg");
         assert!(!assets[0].rights_confirmed);
         assert_eq!(assets[0].source_host, "img.alicdn.com");
-        assert_eq!(assets[0].media_role, "archived_media");
+        assert_eq!(assets[0].media_role, "review_image");
         confirm_archived_asset_rights(directory.path(), assets[0].id)
             .expect("confirm legacy archived asset");
         let confirmed = super::list_archived_assets(directory.path(), 50).expect("confirmed assets");
         assert!(confirmed[0].rights_confirmed);
+        let confirmed_media: i64 = Connection::open(&db)
+            .expect("database")
+            .query_row(
+                "SELECT rights_confirmed FROM taobao_review_media WHERE media_asset_id = ?1",
+                [assets[0].id],
+                |row| row.get(0),
+            )
+            .expect("linked media rights state");
+        assert_eq!(confirmed_media, 1);
     }
 
     #[test]
