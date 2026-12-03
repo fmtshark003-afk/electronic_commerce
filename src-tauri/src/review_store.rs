@@ -190,7 +190,11 @@ pub fn save_success(
         .map_err(|_| "无法开始评价数据事务".to_string())?;
     let source_item_id = ensure_source_item(&transaction, item, source_url)?;
 
-    let status = if reviews.is_empty() { "empty" } else { "success" };
+    let status = if reviews.is_empty() {
+        "empty"
+    } else {
+        "success"
+    };
     transaction
         .execute(
             "INSERT INTO taobao_review_queries
@@ -203,8 +207,8 @@ pub fn save_success(
 
     let mut inserted_count = 0_usize;
     for review in reviews {
-        let raw_json = serde_json::to_string(review)
-            .map_err(|_| "无法序列化评价记录".to_string())?;
+        let raw_json =
+            serde_json::to_string(review).map_err(|_| "无法序列化评价记录".to_string())?;
         let review_fingerprint = fingerprint(&raw_json);
 
         transaction
@@ -315,10 +319,7 @@ pub fn record_failure(
     Ok(())
 }
 
-pub fn snapshot(
-    app_data_dir: &Path,
-    item: &TaobaoItem,
-) -> Result<ReviewSnapshot, String> {
+pub fn snapshot(app_data_dir: &Path, item: &TaobaoItem) -> Result<ReviewSnapshot, String> {
     let connection = open_database(app_data_dir)?;
     let source_item_id: Option<i64> = connection
         .query_row(
@@ -514,7 +515,11 @@ pub fn fail_media_download(
             "UPDATE taobao_review_media
              SET status = ?1, error_code = ?2, updated_at = CURRENT_TIMESTAMP
              WHERE id = ?3 AND status = 'downloading'",
-            params![if blocked { "blocked" } else { "failed" }, error_code, media_id],
+            params![
+                if blocked { "blocked" } else { "failed" },
+                error_code,
+                media_id
+            ],
         )
         .map_err(|_| "无法记录媒体下载失败状态".to_string())?;
     Ok(())
@@ -551,7 +556,11 @@ pub fn finish_media_download(
              VALUES (?1, 'taobao', ?2, ?3, ?4, ?5, ?6, ?7, 0)",
             params![
                 source_item_id,
-                if mime_type.starts_with("video/") { "video" } else { "image" },
+                if mime_type.starts_with("video/") {
+                    "video"
+                } else {
+                    "image"
+                },
                 relative_path,
                 source_url,
                 mime_type,
@@ -653,7 +662,21 @@ mod tests {
         assert_eq!(snapshot.reviews.len(), 1);
         assert_eq!(snapshot.history.len(), 2);
         assert_eq!(snapshot.media.len(), 2);
-        assert_eq!(snapshot.media.iter().filter(|m| m.media_kind == "image").count(), 1);
-        assert_eq!(snapshot.media.iter().filter(|m| m.media_kind == "video").count(), 1);
+        assert_eq!(
+            snapshot
+                .media
+                .iter()
+                .filter(|m| m.media_kind == "image")
+                .count(),
+            1
+        );
+        assert_eq!(
+            snapshot
+                .media
+                .iter()
+                .filter(|m| m.media_kind == "video")
+                .count(),
+            1
+        );
     }
 }

@@ -28,11 +28,7 @@ struct DownloadedMedia {
 }
 
 fn allowed_media_host(host: &str) -> bool {
-    const ALLOWED_SUFFIXES: &[&str] = &[
-        "alicdn.com",
-        "taobaocdn.com",
-        "tbcdn.cn",
-    ];
+    const ALLOWED_SUFFIXES: &[&str] = &["alicdn.com", "taobaocdn.com", "tbcdn.cn"];
     ALLOWED_SUFFIXES
         .iter()
         .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
@@ -127,16 +123,10 @@ fn inspect_payload(
     let image = match mime_type {
         "image/jpeg" if bytes.starts_with(&[0xff, 0xd8, 0xff]) => Some("jpg"),
         "image/png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Some("png"),
-        "image/webp"
-            if bytes.len() >= 12
-                && bytes.starts_with(b"RIFF")
-                && &bytes[8..12] == b"WEBP" =>
-        {
+        "image/webp" if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" => {
             Some("webp")
         }
-        "image/gif" if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") => {
-            Some("gif")
-        }
+        "image/gif" if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") => Some("gif"),
         "image/avif"
             if bytes.len() >= 12
                 && &bytes[4..8] == b"ftyp"
@@ -148,11 +138,7 @@ fn inspect_payload(
     };
 
     let video = match mime_type {
-        "video/mp4"
-            if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" =>
-        {
-            Some("mp4")
-        }
+        "video/mp4" if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" => Some("mp4"),
         "video/webm" if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) => Some("webm"),
         _ => None,
     };
@@ -164,9 +150,14 @@ fn inspect_payload(
     }
 }
 
-async fn fetch_media(source_url: &str, media_kind: &str) -> Result<DownloadedMedia, (bool, String)> {
+async fn fetch_media(
+    source_url: &str,
+    media_kind: &str,
+) -> Result<DownloadedMedia, (bool, String)> {
     let url = validate_media_url(source_url).map_err(|error| (true, error))?;
-    let host = url.host_str().ok_or_else(|| (true, "媒体地址缺少主机名".to_string()))?;
+    let host = url
+        .host_str()
+        .ok_or_else(|| (true, "媒体地址缺少主机名".to_string()))?;
     let addresses = resolve_public_addresses(host)
         .await
         .map_err(|error| (true, error))?;
@@ -183,7 +174,10 @@ async fn fetch_media(source_url: &str, media_kind: &str) -> Result<DownloadedMed
 
     let mut response = client
         .get(url)
-        .header(reqwest::header::ACCEPT, "image/avif,image/webp,image/png,image/jpeg,image/gif,video/mp4,video/webm")
+        .header(
+            reqwest::header::ACCEPT,
+            "image/avif,image/webp,image/png,image/jpeg,image/gif,video/mp4,video/webm",
+        )
         .send()
         .await
         .map_err(|_| (false, "媒体下载网络请求失败".to_string()))?;
@@ -202,7 +196,14 @@ async fn fetch_media(source_url: &str, media_kind: &str) -> Result<DownloadedMed
         .headers()
         .get(CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .map(|value| value.split(';').next().unwrap_or_default().trim().to_ascii_lowercase())
+        .map(|value| {
+            value
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase()
+        })
         .ok_or_else(|| (true, "媒体服务器未提供有效 Content-Type".to_string()))?;
 
     let limit = if media_kind == "video" {
@@ -210,7 +211,10 @@ async fn fetch_media(source_url: &str, media_kind: &str) -> Result<DownloadedMed
     } else {
         MAX_IMAGE_BYTES
     };
-    if response.content_length().is_some_and(|length| length > limit as u64) {
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit as u64)
+    {
         return Err((true, "媒体文件超过允许大小限制".to_string()));
     }
 
@@ -229,8 +233,8 @@ async fn fetch_media(source_url: &str, media_kind: &str) -> Result<DownloadedMed
         return Err((false, "媒体文件为空".to_string()));
     }
 
-    let extension = inspect_payload(media_kind, &mime_type, &bytes)
-        .map_err(|error| (true, error))?;
+    let extension =
+        inspect_payload(media_kind, &mime_type, &bytes).map_err(|error| (true, error))?;
     Ok(DownloadedMedia {
         bytes,
         mime_type,
@@ -258,14 +262,21 @@ pub async fn download_review_media(
     let downloaded = match fetch_media(&source.source_url, &source.media_kind).await {
         Ok(media) => media,
         Err((blocked, message)) => {
-            let error_code = if blocked { "media_policy_blocked" } else { "media_download_failed" };
+            let error_code = if blocked {
+                "media_policy_blocked"
+            } else {
+                "media_download_failed"
+            };
             let _ = review_store::fail_media_download(app_data_dir, media_id, blocked, error_code);
             return Err(message);
         }
     };
 
     let digest = Sha256::digest(&downloaded.bytes);
-    let sha256 = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let sha256 = digest
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
     let relative_path = format!(
         "assets/taobao/{}/{}-{}.{}",
         source.item_id,
@@ -363,7 +374,9 @@ mod tests {
     #[test]
     fn accepts_global_unicast_addresses() {
         assert!(public_ip(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))));
-        assert!(public_ip(IpAddr::V6("2606:4700:4700::1111".parse().unwrap())));
+        assert!(public_ip(IpAddr::V6(
+            "2606:4700:4700::1111".parse().unwrap()
+        )));
     }
 
     #[test]
