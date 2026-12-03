@@ -79,6 +79,12 @@ fn public_ipv6(ip: Ipv6Addr) -> bool {
     }
     let segments = ip.segments();
     let global_unicast = (segments[0] & 0xe000) == 0x2000;
+    // IANA registers 2001::/23 as IETF protocol-assignment space and marks
+    // the aggregate as not globally reachable by default. Although a few
+    // more-specific allocations are globally reachable, a Taobao media CDN
+    // should never need protocol-anycast/transition addresses, so reject the
+    // whole aggregate conservatively rather than trying to maintain exceptions.
+    let ietf_protocol_assignments = segments[0] == 0x2001 && segments[1] <= 0x01ff;
     let documentation = (segments[0] == 0x2001 && segments[1] == 0x0db8)
         || (segments[0] == 0x3fff && (segments[1] & 0xf000) == 0)
         || (segments[0] == 0x2001
@@ -88,6 +94,7 @@ fn public_ipv6(ip: Ipv6Addr) -> bool {
                 || segments[1] == 0x0000))
         || segments[0] == 0x2002;
     global_unicast
+        && !ietf_protocol_assignments
         && !documentation
         && !ip.is_loopback()
         && !ip.is_unspecified()
@@ -612,6 +619,11 @@ mod tests {
             IpAddr::V6("2001:2::1".parse().unwrap()),
             IpAddr::V6("2002:7f00:1::1".parse().unwrap()),
             IpAddr::V6("2001::1".parse().unwrap()),
+            // The entire IANA 2001::/23 IETF protocol-assignment aggregate
+            // is rejected, not just the 2001:0::/32 Teredo sub-prefix.
+            IpAddr::V6("2001:100::1".parse().unwrap()),
+            IpAddr::V6("2001:1ff::1".parse().unwrap()),
+            IpAddr::V6("2001:1::dead".parse().unwrap()),
         ] {
             assert!(!public_ip(ip), "{ip}");
         }
