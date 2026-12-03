@@ -203,6 +203,19 @@ pub(crate) fn apply_migrations(connection: &mut Connection) -> rusqlite::Result<
             [4_i64],
         )?;
         transaction.commit()?;
+        current_version = 4;
+    }
+
+    if current_version < 5 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(include_str!(
+            "../migrations/0005_review_media_rights_confirmation.sql"
+        ))?;
+        transaction.execute(
+            "INSERT INTO schema_migrations(version) VALUES (?1)",
+            [5_i64],
+        )?;
+        transaction.commit()?;
     }
 
     Ok(())
