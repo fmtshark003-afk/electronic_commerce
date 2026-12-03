@@ -213,7 +213,7 @@ pub fn encode_form(params: &BTreeMap<String, String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        SignMethod, build_review_request, canonical_payload, encode_form, hmac_md5, hex_upper,
+        SignMethod, build_review_request, canonical_payload, encode_form, hex_upper, hmac_md5,
         sign_params,
     };
     use md5::{Digest, Md5};
