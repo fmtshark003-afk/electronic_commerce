@@ -115,6 +115,10 @@ fn validate_media_url(raw_url: &str) -> Result<reqwest::Url, String> {
     Ok(url)
 }
 
+fn is_webp_payload(bytes: &[u8]) -> bool {
+    bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP"
+}
+
 fn inspect_payload(
     media_kind: &str,
     mime_type: &str,
@@ -123,9 +127,7 @@ fn inspect_payload(
     let image = match mime_type {
         "image/jpeg" if bytes.starts_with(&[0xff, 0xd8, 0xff]) => Some("jpg"),
         "image/png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Some("png"),
-        "image/webp" if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" => {
-            Some("webp")
-        }
+        "image/webp" if is_webp_payload(bytes) => Some("webp"),
         "image/gif" if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") => Some("gif"),
         "image/avif"
             if bytes.len() >= 12
