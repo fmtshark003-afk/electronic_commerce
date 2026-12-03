@@ -385,6 +385,7 @@ mod tests {
         allowed_media_host, inspect_payload, persist_or_reuse, public_ip, sha256_hex,
         validate_media_url,
     };
+    use crate::file_store;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use tempfile::tempdir;
 
