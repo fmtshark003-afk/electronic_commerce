@@ -325,7 +325,7 @@ fn set_private_file(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_migrations, ensure_workspace_directories, initialize_at, resolve_workspace_directory,
+        apply_migrations, initialize_at, resolve_workspace_directory,
     };
     use rusqlite::Connection;
     use std::fs;
@@ -642,6 +642,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn custom_workspace_setup_does_not_change_root_directory_permissions() {
+        use super::ensure_workspace_directories;
         use std::os::unix::fs::PermissionsExt;
 
         let directory = tempdir().expect("custom workspace");
