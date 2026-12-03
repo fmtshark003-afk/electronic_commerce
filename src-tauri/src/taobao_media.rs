@@ -84,14 +84,19 @@ fn public_ip(ip: IpAddr) -> bool {
     }
 }
 
-async fn resolve_public_addresses(host: &str) -> Result<Vec<SocketAddr>, String> {
+async fn resolve_public_addresses(
+    host: &str,
+) -> Result<Vec<SocketAddr>, (bool, String)> {
     let resolved = tokio::time::timeout(Duration::from_secs(8), lookup_host((host, 443)))
         .await
-        .map_err(|_| "媒体域名 DNS 解析超时".to_string())?
-        .map_err(|_| "媒体域名 DNS 解析失败".to_string())?;
+        .map_err(|_| (false, "媒体域名 DNS 解析超时".to_string()))?
+        .map_err(|_| (false, "媒体域名 DNS 解析失败".to_string()))?;
     let addresses = resolved.collect::<Vec<_>>();
-    if addresses.is_empty() || addresses.iter().any(|address| !public_ip(address.ip())) {
-        return Err("媒体域名解析到非公网地址，已阻止下载".to_string());
+    if addresses.is_empty() {
+        return Err((false, "媒体域名 DNS 没有返回地址".to_string()));
+    }
+    if addresses.iter().any(|address| !public_ip(address.ip())) {
+        return Err((true, "媒体域名解析到非公网地址，已阻止下载".to_string()));
     }
     Ok(addresses
         .into_iter()
@@ -212,9 +217,7 @@ async fn fetch_media(
     let host = url
         .host_str()
         .ok_or_else(|| (true, "媒体地址缺少主机名".to_string()))?;
-    let addresses = resolve_public_addresses(host)
-        .await
-        .map_err(|error| (true, error))?;
+    let addresses = resolve_public_addresses(host).await?;
 
     let client = reqwest::Client::builder()
         .https_only(true)
