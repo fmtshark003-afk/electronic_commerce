@@ -695,8 +695,8 @@ name = "electronic-commerce-workbench"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "keyring",
  "hmac",
+ "keyring",
  "md-5",
  "reqwest",
  "rusqlite",
@@ -1257,6 +1257,15 @@ dependencies = [
  "log",
  "markup5ever",
  "memchr",
+]
+
+[[package]]
+name = "hmac"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
+dependencies = [
+ "digest",
 ]
 
 [[package]]
