@@ -1376,4 +1376,98 @@ mod tests {
             1
         );
     }
+
+    #[test]
+    fn database_failure_during_archive_completion_rolls_back_and_remains_retryable() {
+        let directory = tempdir().expect("app data directory");
+        fs::create_dir_all(directory.path().join("database")).expect("database dir");
+        let db = directory.path().join("database/workbench.sqlite");
+        let mut connection = Connection::open(&db).expect("database");
+        apply_migrations(&mut connection).expect("migrations");
+        drop(connection);
+
+        let item = TaobaoItem {
+            item_id: "123".to_string(),
+            platform: "taobao",
+        };
+        save_success(
+            directory.path(),
+            &item,
+            "https://item.taobao.com/item.htm?id=123",
+            &[test_review("database-failure")],
+        )
+        .expect("save review");
+
+        let media_id: i64 = Connection::open(&db)
+            .expect("database")
+            .query_row("SELECT MIN(id) FROM taobao_review_media", [], |row| row.get(0))
+            .expect("media id");
+
+        confirm_media_rights(directory.path(), media_id).expect("confirm media rights");
+        let claimed = claim_media_download(directory.path(), media_id).expect("claim download");
+        assert_eq!(claimed.status, "downloading");
+
+        let connection = Connection::open(&db).expect("database");
+        connection
+            .execute_batch(
+                "CREATE TRIGGER reject_media_asset_insert
+                 BEFORE INSERT ON media_assets
+                 BEGIN
+                   SELECT RAISE(ABORT, 'injected media asset write failure');
+                 END;",
+            )
+            .expect("install failure-injection trigger");
+        drop(connection);
+
+        let result = super::finish_media_download(
+            directory.path(),
+            media_id,
+            "assets/taobao/123/1-test.jpg",
+            "image/jpeg",
+            24,
+            &"b".repeat(64),
+        );
+        assert!(result.is_err(), "injected database failure must abort archive completion");
+
+        let connection = Connection::open(&db).expect("database");
+        let (status, asset_id, asset_count): (String, Option<i64>, i64) = connection
+            .query_row(
+                "SELECT status, media_asset_id,
+                        (SELECT COUNT(*) FROM media_assets)
+                 FROM taobao_review_media
+                 WHERE id = ?1",
+                [media_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("read rolled-back state");
+        assert_eq!(status, "downloading");
+        assert!(asset_id.is_none(), "failed transaction must not link an asset");
+        assert_eq!(asset_count, 0, "failed transaction must not leave an asset row");
+        drop(connection);
+
+        super::fail_media_download(
+            directory.path(),
+            media_id,
+            false,
+            "media_database_commit_failed",
+        )
+        .expect("mark failed archive as retryable");
+
+        let connection = Connection::open(&db).expect("database");
+        let (status, error_code, asset_id, asset_count): (String, Option<String>, Option<i64>, i64) =
+            connection
+                .query_row(
+                    "SELECT status, error_code, media_asset_id,
+                            (SELECT COUNT(*) FROM media_assets)
+                     FROM taobao_review_media
+                     WHERE id = ?1",
+                    [media_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .expect("read retryable state");
+        assert_eq!(status, "failed");
+        assert_eq!(error_code.as_deref(), Some("media_database_commit_failed"));
+        assert!(asset_id.is_none());
+        assert_eq!(asset_count, 0);
+    }
 }
