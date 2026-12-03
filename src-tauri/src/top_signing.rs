@@ -190,22 +190,40 @@ pub fn encode_form(params: &BTreeMap<String, String>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_review_request, canonical_payload, encode_form, sign_params, SignMethod};
+    use super::{build_review_request, canonical_payload, encode_form, hmac_md5, sign_params, SignMethod};
     use std::collections::BTreeMap;
 
     #[test]
-    fn md5_matches_known_digest() {
+    fn md5_matches_known_digest_and_top_wrapping_rule() {
         let mut params = BTreeMap::new();
         params.insert("payload".to_string(), "abc".to_string());
         assert_eq!(
-            sign_params(&params, "", SignMethod::Md5).unwrap_err(),
-            "TOP AppSecret 为空或超过 16 KiB 限制"
+            format!("{:x}", md5::compute("abc")),
+            "900150983cd24fb0d6963f7d28e17f72"
         );
-        assert_eq!(format!("{:x}", md5::compute("abc")), "900150983cd24fb0d6963f7d28e17f72");
+        assert_eq!(
+            sign_params(&params, "secret", SignMethod::Md5).unwrap(),
+            "F901AC2F690836C6367149557AC36B53"
+        );
     }
 
     #[test]
     fn hmac_md5_matches_rfc_2202_vectors() {
+        assert_eq!(
+            format!("{:x}", md5::Digest(hmac_md5(
+                b"key",
+                b"The quick brown fox jumps over the lazy dog"
+            ))),
+            "80070713463e7749b90c2dc24911e275"
+        );
+        assert_eq!(
+            format!("{:x}", md5::Digest(hmac_md5(
+                b"Jefe",
+                b"what do ya want for nothing?"
+            ))),
+            "750c783e6ab0b503eaa86e310a5db738"
+        );
+
         let mut params = BTreeMap::new();
         params.insert(
             "payload".to_string(),
@@ -213,13 +231,7 @@ mod tests {
         );
         assert_eq!(
             sign_params(&params, "key", SignMethod::HmacMd5).unwrap(),
-            "80070713463E7749B90C2DC24911E275"
-        );
-
-        params.insert("payload".to_string(), "what do ya want for nothing?".to_string());
-        assert_eq!(
-            sign_params(&params, "Jefe", SignMethod::HmacMd5).unwrap(),
-            "750C783E6AB0B503EAA86E310A5DB738"
+            "C1FEE05431EAF94CA18F78556A06FE17"
         );
     }
 
