@@ -18,9 +18,10 @@ type LocalDataStatus = {
   workspaceWarning: string | null;
 };
 
-type TaobaoReviewVideo = { url?: string; conver_url?: string; height?: string; width?: string };
-type TaobaoReviewAppend = { appended_word_content?: string; interval_day?: string; review_pic_path_list?: string[]; video_list?: TaobaoReviewVideo[] };
-type TaobaoReview = { item_id?: string; sku_text?: string; review_word_content?: string; user_nick?: string; head_pic_url?: string; review_date?: string; review_pic_path_list?: string[]; append?: TaobaoReviewAppend; video_list?: TaobaoReviewVideo[] };
+type TaobaoReviewVideo = { url?: string | null; conver_url?: string | null; height?: string | null; width?: string | null };
+type TaobaoReviewVideoList = { video?: TaobaoReviewVideo[] | null } | null;
+type TaobaoReviewAppend = { appended_word_content?: string | null; interval_day?: string | null; review_pic_path_list?: string[] | null; video_list?: TaobaoReviewVideoList };
+type TaobaoReview = { item_id?: string | null; sku_text?: string | null; review_word_content?: string | null; user_nick?: string | null; head_pic_url?: string | null; review_date?: string | null; review_pic_path_list?: string[] | null; append?: TaobaoReviewAppend | null; video_list?: TaobaoReviewVideoList };
 
 type NavItem = {
   id: string;
@@ -485,13 +486,13 @@ onMounted(async () => {
               <p v-if="review.sku_text" class="review-sku">规格：{{ review.sku_text }}</p>
               <p class="review-content">{{ review.review_word_content || "未提供文字评价" }}</p>
               <div class="review-media-counts">
-                主评图片 {{ review.review_pic_path_list?.length ?? 0 }} 张 · 视频 {{ review.video_list?.length ?? 0 }} 个
+                主评图片 {{ review.review_pic_path_list?.length ?? 0 }} 张 · 视频 {{ review.video_list?.video?.length ?? 0 }} 个
               </div>
               <div v-if="review.append" class="review-append">
                 <strong>追加评价 <span v-if="review.append.interval_day">（{{ review.append.interval_day }} 天后）</span></strong>
                 <p>{{ review.append.appended_word_content || "未提供追评文字" }}</p>
                 <div class="review-media-counts">
-                  追评图片 {{ review.append.review_pic_path_list?.length ?? 0 }} 张 · 视频 {{ review.append.video_list?.length ?? 0 }} 个
+                  追评图片 {{ review.append.review_pic_path_list?.length ?? 0 }} 张 · 视频 {{ review.append.video_list?.video?.length ?? 0 }} 个
                 </div>
               </div>
             </article>

@@ -18,7 +18,7 @@ pub struct ReviewRecord {
     pub review_date: Option<String>,
     pub review_pic_path_list: Option<Vec<String>>,
     pub append: Option<ReviewAppend>,
-    pub video_list: Option<Vec<ReviewVideo>>,
+    pub video_list: Option<ReviewVideoList>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,7 +26,12 @@ pub struct ReviewAppend {
     pub appended_word_content: Option<String>,
     pub interval_day: Option<String>,
     pub review_pic_path_list: Option<Vec<String>>,
-    pub video_list: Option<Vec<ReviewVideo>>,
+    pub video_list: Option<ReviewVideoList>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReviewVideoList {
+    pub video: Option<Vec<ReviewVideo>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,8 +44,13 @@ pub struct ReviewVideo {
 
 #[derive(Debug, Deserialize)]
 struct TopEnvelope {
-    result: Option<TopResult>,
+    pc_seo_review_query_response: Option<TopApiResponse>,
     error_response: Option<TopError>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TopApiResponse {
+    result: Option<TopResult>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -48,7 +58,12 @@ struct TopResult {
     code: Option<Value>,
     success: Option<bool>,
     message: Option<String>,
-    data: Option<Vec<ReviewRecord>>,
+    data: Option<TopData>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TopData {
+    seo_review_result: Option<Vec<ReviewRecord>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -74,14 +89,15 @@ fn value_as_code(value: &Value) -> Option<String> {
     }
 }
 
-/// Parses the documented JSON response envelope without making a network request.
+/// Parses the official TOP JSON response envelope:
+/// pc_seo_review_query_response.result.data.seo_review_result.
 pub fn parse_review_response(body: &[u8]) -> Result<Vec<ReviewRecord>, String> {
     if body.is_empty() || body.len() > MAX_RESPONSE_BYTES {
         return Err("淘宝接口响应为空或超过 10 MiB 限制".to_string());
     }
 
-    let envelope: TopEnvelope =
-        serde_json::from_slice(body).map_err(|_| "淘宝接口返回的数据格式无法识别".to_string())?;
+    let envelope: TopEnvelope = serde_json::from_slice(body)
+        .map_err(|_| "淘宝接口返回的数据格式无法识别".to_string())?;
 
     if let Some(error) = envelope.error_response {
         let code = error
@@ -98,7 +114,10 @@ pub fn parse_review_response(body: &[u8]) -> Result<Vec<ReviewRecord>, String> {
         return Err(format!("淘宝接口错误 {code}: {message}"));
     }
 
-    let result = envelope
+    let api_response = envelope
+        .pc_seo_review_query_response
+        .ok_or_else(|| "淘宝接口未返回 pc_seo_review_query_response 数据".to_string())?;
+    let result = api_response
         .result
         .ok_or_else(|| "淘宝接口未返回 result 数据".to_string())?;
 
@@ -119,7 +138,10 @@ pub fn parse_review_response(body: &[u8]) -> Result<Vec<ReviewRecord>, String> {
         ));
     }
 
-    Ok(result.data.unwrap_or_default())
+    Ok(result
+        .data
+        .and_then(|data| data.seo_review_result)
+        .unwrap_or_default())
 }
 
 pub async fn fetch_reviews(item_input: &str) -> Result<Vec<ReviewRecord>, String> {
@@ -181,41 +203,56 @@ mod tests {
     use super::parse_review_response;
 
     #[test]
-    fn parses_main_review_append_photos_and_videos() {
+    fn parses_official_wrapped_main_review_append_photos_and_videos() {
         let body = r#"{
-            "result": {
-                "code": 200,
-                "success": true,
-                "message": "OK",
-                "data": [{
-                    "item_id": "123456789",
-                    "sku_text": "蓝色 M",
-                    "review_word_content": "做工不错",
-                    "user_nick": "买家",
-                    "review_date": "2026-12-01",
-                    "review_pic_path_list": ["https://img.example/review.jpg"],
-                    "video_list": [{
-                        "url": "https://video.example/review.mp4",
-                        "conver_url": "https://img.example/cover.jpg",
-                        "height": "1080",
-                        "width": "720"
-                    }],
-                    "append": {
-                        "appended_word_content": "使用一周后仍然满意",
-                        "interval_day": "7",
-                        "review_pic_path_list": ["https://img.example/append.jpg"],
-                        "video_list": []
+            "pc_seo_review_query_response": {
+                "result": {
+                    "code": 200,
+                    "success": true,
+                    "message": "OK",
+                    "data": {
+                        "seo_review_result": [{
+                            "item_id": "123456789",
+                            "sku_text": "蓝色 M",
+                            "review_word_content": "做工不错",
+                            "user_nick": "买家",
+                            "review_date": "2026-12-01",
+                            "review_pic_path_list": ["https://img.example/review.jpg"],
+                            "video_list": {
+                                "video": [{
+                                    "url": "https://video.example/review.mp4",
+                                    "conver_url": "https://img.example/cover.jpg",
+                                    "height": "1080",
+                                    "width": "720"
+                                }]
+                            },
+                            "append": {
+                                "appended_word_content": "使用一周后仍然满意",
+                                "interval_day": "7",
+                                "review_pic_path_list": ["https://img.example/append.jpg"],
+                                "video_list": {"video": []}
+                            }
+                        }]
                     }
-                }]
+                }
             }
-        }"#
-        .as_bytes();
+        }"#;
 
-        let reviews = parse_review_response(body).unwrap();
+        let reviews = parse_review_response(body.as_bytes()).unwrap();
         assert_eq!(reviews.len(), 1);
         assert_eq!(reviews[0].item_id.as_deref(), Some("123456789"));
         assert_eq!(reviews[0].review_pic_path_list.as_ref().unwrap().len(), 1);
-        assert_eq!(reviews[0].video_list.as_ref().unwrap().len(), 1);
+        assert_eq!(
+            reviews[0]
+                .video_list
+                .as_ref()
+                .unwrap()
+                .video
+                .as_ref()
+                .unwrap()
+                .len(),
+            1
+        );
         assert_eq!(
             reviews[0]
                 .append
@@ -229,32 +266,27 @@ mod tests {
 
     #[test]
     fn accepts_empty_data_and_missing_optional_media() {
-        let body = r#"{"result":{"code":200,"data":[]}}"#;
-        let body = body.as_bytes();
-        assert!(parse_review_response(body).unwrap().is_empty());
+        let body = r#"{"pc_seo_review_query_response":{"result":{"code":200,"data":{"seo_review_result":[]}}}}"#;
+        assert!(parse_review_response(body.as_bytes()).unwrap().is_empty());
 
-        let body =
-            r#"{"result":{"code":200,"data":[{"review_word_content":"只有文字"}]}"#.as_bytes();
-        let reviews = parse_review_response(body).unwrap();
+        let body = r#"{"pc_seo_review_query_response":{"result":{"code":200,"data":{"seo_review_result":[{"review_word_content":"只有文字"}]}}}}"#;
+        let reviews = parse_review_response(body.as_bytes()).unwrap();
         assert_eq!(reviews[0].review_word_content.as_deref(), Some("只有文字"));
         assert!(reviews[0].review_pic_path_list.is_none());
     }
 
     #[test]
     fn surfaces_top_level_api_errors_without_dumping_raw_payloads() {
-        let body =
-            r#"{"error_response":{"code":15,"msg":"Forbidden","sub_msg":"source not allowed"}}"#;
-        let body = body.as_bytes();
-        let error = parse_review_response(body).unwrap_err();
+        let body = r#"{"error_response":{"code":15,"msg":"Forbidden","sub_msg":"source not allowed"}}"#;
+        let error = parse_review_response(body.as_bytes()).unwrap_err();
         assert!(error.contains("15"));
         assert!(error.contains("source not allowed"));
     }
 
     #[test]
     fn rejects_non_success_result_codes() {
-        let body = r#"{"result":{"code":401,"success":false,"message":"Invalid signature"}}"#;
-        let body = body.as_bytes();
-        assert!(parse_review_response(body).unwrap_err().contains("401"));
+        let body = r#"{"pc_seo_review_query_response":{"result":{"code":401,"success":false,"message":"Invalid signature"}}}"#;
+        assert!(parse_review_response(body.as_bytes()).unwrap_err().contains("401"));
     }
 
     #[test]
