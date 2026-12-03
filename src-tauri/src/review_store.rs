@@ -1,0 +1,649 @@
+use crate::taobao_item::TaobaoItem;
+use crate::taobao_reviews::{ReviewRecord, ReviewVideoList};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewQuerySummary {
+    pub query_id: i64,
+    pub returned_count: usize,
+    pub inserted_count: usize,
+    pub stored_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewQueryHistory {
+    pub id: i64,
+    pub status: String,
+    pub returned_count: usize,
+    pub inserted_count: usize,
+    pub error_message: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewMediaRecord {
+    pub id: i64,
+    pub review_id: i64,
+    pub media_role: String,
+    pub media_kind: String,
+    pub status: String,
+    pub relative_path: Option<String>,
+    pub byte_size: Option<i64>,
+    pub mime_type: Option<String>,
+    pub error_code: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewSnapshot {
+    pub reviews: Vec<ReviewRecord>,
+    pub history: Vec<ReviewQueryHistory>,
+    pub media: Vec<ReviewMediaRecord>,
+    pub stored_count: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct MediaDownloadSource {
+    pub id: i64,
+    pub item_id: String,
+    pub source_url: String,
+    pub media_kind: String,
+    pub media_role: String,
+    pub status: String,
+    pub relative_path: Option<String>,
+}
+
+fn database_path(app_data_dir: &Path) -> std::path::PathBuf {
+    app_data_dir.join("database").join("workbench.sqlite")
+}
+
+fn open_database(app_data_dir: &Path) -> Result<Connection, String> {
+    let connection = Connection::open(database_path(app_data_dir))
+        .map_err(|_| "无法打开本地评价数据库".to_string())?;
+    connection
+        .pragma_update(None, "foreign_keys", "ON")
+        .map_err(|_| "无法启用本地数据库外键约束".to_string())?;
+    Ok(connection)
+}
+
+fn ensure_source_item(
+    transaction: &Transaction<'_>,
+    item: &TaobaoItem,
+    source_url: &str,
+) -> Result<i64, String> {
+    let existing: Option<i64> = transaction
+        .query_row(
+            "SELECT id FROM source_items
+             WHERE platform = ?1 AND external_id = ?2
+             ORDER BY id LIMIT 1",
+            params![item.platform, item.item_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|_| "无法读取商品本地记录".to_string())?;
+
+    if let Some(id) = existing {
+        transaction
+            .execute(
+                "UPDATE source_items
+                 SET source_url = ?1, updated_at = CURRENT_TIMESTAMP
+                 WHERE id = ?2",
+                params![source_url, id],
+            )
+            .map_err(|_| "无法更新商品本地记录".to_string())?;
+        return Ok(id);
+    }
+
+    transaction
+        .execute(
+            "INSERT INTO source_items(platform, external_id, source_url)
+             VALUES (?1, ?2, ?3)",
+            params![item.platform, item.item_id, source_url],
+        )
+        .map_err(|_| "无法创建商品本地记录".to_string())?;
+    Ok(transaction.last_insert_rowid())
+}
+
+fn fingerprint(raw_json: &str) -> String {
+    let digest = Sha256::digest(raw_json.as_bytes());
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn insert_media_candidate(
+    transaction: &Transaction<'_>,
+    review_id: i64,
+    role: &str,
+    kind: &str,
+    url: &str,
+) -> Result<(), String> {
+    if url.trim().is_empty() || url.len() > 4096 {
+        return Ok(());
+    }
+    transaction
+        .execute(
+            "INSERT OR IGNORE INTO taobao_review_media
+             (review_id, media_role, media_kind, source_url)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![review_id, role, kind, url],
+        )
+        .map_err(|_| "无法登记评价媒体资源".to_string())?;
+    Ok(())
+}
+
+fn insert_review_media(
+    transaction: &Transaction<'_>,
+    review_id: i64,
+    review: &ReviewRecord,
+) -> Result<(), String> {
+    if let Some(images) = &review.review_pic_path_list {
+        for url in images {
+            insert_media_candidate(transaction, review_id, "review_image", "image", url)?;
+        }
+    }
+    if let Some(videos) = &review.video_list {
+        insert_video_candidates(transaction, review_id, "review_video", videos)?;
+    }
+    if let Some(append) = &review.append {
+        if let Some(images) = &append.review_pic_path_list {
+            for url in images {
+                insert_media_candidate(transaction, review_id, "append_image", "image", url)?;
+            }
+        }
+        if let Some(videos) = &append.video_list {
+            insert_video_candidates(transaction, review_id, "append_video", videos)?;
+        }
+    }
+    Ok(())
+}
+
+fn insert_video_candidates(
+    transaction: &Transaction<'_>,
+    review_id: i64,
+    role: &str,
+    videos: &ReviewVideoList,
+) -> Result<(), String> {
+    if let Some(videos) = &videos.video {
+        for video in videos {
+            if let Some(url) = &video.url {
+                insert_media_candidate(transaction, review_id, role, "video", url)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn save_success(
+    app_data_dir: &Path,
+    item: &TaobaoItem,
+    source_url: &str,
+    reviews: &[ReviewRecord],
+) -> Result<ReviewQuerySummary, String> {
+    let mut connection = open_database(app_data_dir)?;
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| "无法开始评价数据事务".to_string())?;
+    let source_item_id = ensure_source_item(&transaction, item, source_url)?;
+
+    let status = if reviews.is_empty() { "empty" } else { "success" };
+    transaction
+        .execute(
+            "INSERT INTO taobao_review_queries
+             (source_item_id, status, returned_count, inserted_count)
+             VALUES (?1, ?2, ?3, 0)",
+            params![source_item_id, status, reviews.len() as i64],
+        )
+        .map_err(|_| "无法记录评价查询历史".to_string())?;
+    let query_id = transaction.last_insert_rowid();
+
+    let mut inserted_count = 0_usize;
+    for review in reviews {
+        let raw_json = serde_json::to_string(review)
+            .map_err(|_| "无法序列化评价记录".to_string())?;
+        let review_fingerprint = fingerprint(&raw_json);
+
+        transaction
+            .execute(
+                "INSERT OR IGNORE INTO taobao_reviews
+                 (source_item_id, review_fingerprint, user_nick, sku_text,
+                  review_word_content, review_date, raw_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    source_item_id,
+                    review_fingerprint,
+                    review.user_nick,
+                    review.sku_text,
+                    review.review_word_content,
+                    review.review_date,
+                    raw_json
+                ],
+            )
+            .map_err(|_| "无法保存评价记录".to_string())?;
+
+        if transaction.changes() == 1 {
+            inserted_count += 1;
+        } else {
+            transaction
+                .execute(
+                    "UPDATE taobao_reviews
+                     SET user_nick = ?1, sku_text = ?2, review_word_content = ?3,
+                         review_date = ?4, raw_json = ?5, last_seen_at = CURRENT_TIMESTAMP
+                     WHERE source_item_id = ?6 AND review_fingerprint = ?7",
+                    params![
+                        review.user_nick,
+                        review.sku_text,
+                        review.review_word_content,
+                        review.review_date,
+                        raw_json,
+                        source_item_id,
+                        review_fingerprint
+                    ],
+                )
+                .map_err(|_| "无法更新评价记录".to_string())?;
+        }
+
+        let review_id: i64 = transaction
+            .query_row(
+                "SELECT id FROM taobao_reviews
+                 WHERE source_item_id = ?1 AND review_fingerprint = ?2",
+                params![source_item_id, review_fingerprint],
+                |row| row.get(0),
+            )
+            .map_err(|_| "无法读取已保存的评价记录".to_string())?;
+        insert_review_media(&transaction, review_id, review)?;
+    }
+
+    let stored_count: i64 = transaction
+        .query_row(
+            "SELECT COUNT(*) FROM taobao_reviews WHERE source_item_id = ?1",
+            [source_item_id],
+            |row| row.get(0),
+        )
+        .map_err(|_| "无法统计本地评价记录".to_string())?;
+
+    transaction
+        .execute(
+            "UPDATE taobao_review_queries
+             SET inserted_count = ?1 WHERE id = ?2",
+            params![inserted_count as i64, query_id],
+        )
+        .map_err(|_| "无法更新评价查询统计".to_string())?;
+    transaction
+        .commit()
+        .map_err(|_| "无法提交评价数据事务".to_string())?;
+
+    Ok(ReviewQuerySummary {
+        query_id,
+        returned_count: reviews.len(),
+        inserted_count,
+        stored_count: stored_count as usize,
+    })
+}
+
+pub fn record_failure(
+    app_data_dir: &Path,
+    item: &TaobaoItem,
+    source_url: &str,
+    error_message: &str,
+) -> Result<(), String> {
+    let mut connection = open_database(app_data_dir)?;
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| "无法开始评价失败记录事务".to_string())?;
+    let source_item_id = ensure_source_item(&transaction, item, source_url)?;
+    let safe_message: String = error_message
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(512)
+        .collect();
+    transaction
+        .execute(
+            "INSERT INTO taobao_review_queries
+             (source_item_id, status, error_message)
+             VALUES (?1, 'failed', ?2)",
+            params![source_item_id, safe_message],
+        )
+        .map_err(|_| "无法保存评价失败记录".to_string())?;
+    transaction
+        .commit()
+        .map_err(|_| "无法提交评价失败记录".to_string())?;
+    Ok(())
+}
+
+pub fn snapshot(
+    app_data_dir: &Path,
+    item: &TaobaoItem,
+) -> Result<ReviewSnapshot, String> {
+    let connection = open_database(app_data_dir)?;
+    let source_item_id: Option<i64> = connection
+        .query_row(
+            "SELECT id FROM source_items
+             WHERE platform = ?1 AND external_id = ?2
+             ORDER BY id LIMIT 1",
+            params![item.platform, item.item_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|_| "无法读取商品评价历史".to_string())?;
+
+    let Some(source_item_id) = source_item_id else {
+        return Ok(ReviewSnapshot {
+            reviews: Vec::new(),
+            history: Vec::new(),
+            media: Vec::new(),
+            stored_count: 0,
+        });
+    };
+
+    let stored_count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM taobao_reviews WHERE source_item_id = ?1",
+            [source_item_id],
+            |row| row.get(0),
+        )
+        .map_err(|_| "无法统计商品评价历史".to_string())?;
+
+    let reviews_json = {
+        let mut statement = connection
+            .prepare(
+                "SELECT raw_json FROM taobao_reviews
+                 WHERE source_item_id = ?1
+                 ORDER BY last_seen_at DESC, id DESC LIMIT 200",
+            )
+            .map_err(|_| "无法准备评价历史查询".to_string())?;
+        let rows = statement
+            .query_map([source_item_id], |row| row.get::<_, String>(0))
+            .map_err(|_| "无法读取评价历史".to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "无法读取评价历史".to_string())?
+    };
+    let reviews = reviews_json
+        .into_iter()
+        .map(|raw| {
+            serde_json::from_str::<ReviewRecord>(&raw)
+                .map_err(|_| "本地评价记录格式损坏，请检查数据库备份".to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let history = {
+        let mut statement = connection
+            .prepare(
+                "SELECT id, status, returned_count, inserted_count, error_message, created_at
+                 FROM taobao_review_queries
+                 WHERE source_item_id = ?1
+                 ORDER BY id DESC LIMIT 20",
+            )
+            .map_err(|_| "无法准备评价查询历史".to_string())?;
+        let rows = statement
+            .query_map([source_item_id], |row| {
+                Ok(ReviewQueryHistory {
+                    id: row.get(0)?,
+                    status: row.get(1)?,
+                    returned_count: row.get::<_, i64>(2)? as usize,
+                    inserted_count: row.get::<_, i64>(3)? as usize,
+                    error_message: row.get(4)?,
+                    created_at: row.get(5)?,
+                })
+            })
+            .map_err(|_| "无法读取评价查询历史".to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "无法读取评价查询历史".to_string())?
+    };
+
+    let media = {
+        let mut statement = connection
+            .prepare(
+                "SELECT m.id, m.review_id, m.media_role, m.media_kind, m.status,
+                        a.relative_path, a.byte_size, a.mime_type, m.error_code
+                 FROM taobao_review_media m
+                 JOIN taobao_reviews r ON r.id = m.review_id
+                 LEFT JOIN media_assets a ON a.id = m.media_asset_id
+                 WHERE r.source_item_id = ?1
+                 ORDER BY m.id DESC LIMIT 500",
+            )
+            .map_err(|_| "无法准备评价媒体列表".to_string())?;
+        let rows = statement
+            .query_map([source_item_id], |row| {
+                Ok(ReviewMediaRecord {
+                    id: row.get(0)?,
+                    review_id: row.get(1)?,
+                    media_role: row.get(2)?,
+                    media_kind: row.get(3)?,
+                    status: row.get(4)?,
+                    relative_path: row.get(5)?,
+                    byte_size: row.get(6)?,
+                    mime_type: row.get(7)?,
+                    error_code: row.get(8)?,
+                })
+            })
+            .map_err(|_| "无法读取评价媒体列表".to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "无法读取评价媒体列表".to_string())?
+    };
+
+    Ok(ReviewSnapshot {
+        reviews,
+        history,
+        media,
+        stored_count: stored_count as usize,
+    })
+}
+
+pub fn claim_media_download(
+    app_data_dir: &Path,
+    media_id: i64,
+) -> Result<MediaDownloadSource, String> {
+    let mut connection = open_database(app_data_dir)?;
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| "无法开始媒体下载事务".to_string())?;
+    let mut source = transaction
+        .query_row(
+            "SELECT m.id, s.external_id, m.source_url, m.media_kind, m.media_role,
+                    m.status, a.relative_path
+             FROM taobao_review_media m
+             JOIN taobao_reviews r ON r.id = m.review_id
+             JOIN source_items s ON s.id = r.source_item_id
+             LEFT JOIN media_assets a ON a.id = m.media_asset_id
+             WHERE m.id = ?1",
+            [media_id],
+            |row| {
+                Ok(MediaDownloadSource {
+                    id: row.get(0)?,
+                    item_id: row.get(1)?,
+                    source_url: row.get(2)?,
+                    media_kind: row.get(3)?,
+                    media_role: row.get(4)?,
+                    status: row.get(5)?,
+                    relative_path: row.get(6)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|_| "无法读取媒体下载任务".to_string())?
+        .ok_or_else(|| "媒体记录不存在".to_string())?;
+
+    match source.status.as_str() {
+        "saved" => {}
+        "downloading" => return Err("该媒体正在下载，请勿重复提交".to_string()),
+        "blocked" => return Err("该媒体地址未通过安全校验，已禁止下载".to_string()),
+        _ => {
+            transaction
+                .execute(
+                    "UPDATE taobao_review_media
+                     SET status = 'downloading', error_code = NULL,
+                         updated_at = CURRENT_TIMESTAMP
+                     WHERE id = ?1 AND status IN ('pending', 'failed')",
+                    [media_id],
+                )
+                .map_err(|_| "无法启动媒体下载任务".to_string())?;
+            source.status = "downloading".to_string();
+        }
+    }
+
+    transaction
+        .commit()
+        .map_err(|_| "无法提交媒体下载状态".to_string())?;
+    Ok(source)
+}
+
+pub fn fail_media_download(
+    app_data_dir: &Path,
+    media_id: i64,
+    blocked: bool,
+    error_code: &str,
+) -> Result<(), String> {
+    let connection = open_database(app_data_dir)?;
+    connection
+        .execute(
+            "UPDATE taobao_review_media
+             SET status = ?1, error_code = ?2, updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?3 AND status = 'downloading'",
+            params![if blocked { "blocked" } else { "failed" }, error_code, media_id],
+        )
+        .map_err(|_| "无法记录媒体下载失败状态".to_string())?;
+    Ok(())
+}
+
+pub fn finish_media_download(
+    app_data_dir: &Path,
+    media_id: i64,
+    relative_path: &str,
+    mime_type: &str,
+    byte_size: usize,
+    sha256: &str,
+) -> Result<(), String> {
+    let mut connection = open_database(app_data_dir)?;
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| "无法开始媒体归档事务".to_string())?;
+    let (review_id, source_item_id, source_url): (i64, i64, String) = transaction
+        .query_row(
+            "SELECT m.review_id, r.source_item_id, m.source_url
+             FROM taobao_review_media m
+             JOIN taobao_reviews r ON r.id = m.review_id
+             WHERE m.id = ?1 AND m.status = 'downloading'",
+            [media_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .map_err(|_| "媒体下载状态已变化，无法完成归档".to_string())?;
+
+    transaction
+        .execute(
+            "INSERT INTO media_assets
+             (source_item_id, platform, media_type, relative_path, original_url,
+              mime_type, byte_size, sha256, rights_confirmed)
+             VALUES (?1, 'taobao', ?2, ?3, ?4, ?5, ?6, ?7, 0)",
+            params![
+                source_item_id,
+                if mime_type.starts_with("video/") { "video" } else { "image" },
+                relative_path,
+                source_url,
+                mime_type,
+                byte_size as i64,
+                sha256
+            ],
+        )
+        .map_err(|_| "无法登记素材库文件".to_string())?;
+    let media_asset_id = transaction.last_insert_rowid();
+
+    transaction
+        .execute(
+            "UPDATE taobao_review_media
+             SET status = 'saved', media_asset_id = ?1, error_code = NULL,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?2",
+            params![media_asset_id, media_id],
+        )
+        .map_err(|_| "无法关联评价媒体与素材文件".to_string())?;
+
+    let _ = review_id;
+    transaction
+        .commit()
+        .map_err(|_| "无法提交媒体归档事务".to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{save_success, snapshot};
+    use crate::local_data::apply_migrations;
+    use crate::taobao_item::TaobaoItem;
+    use crate::taobao_reviews::{ReviewAppend, ReviewRecord, ReviewVideo, ReviewVideoList};
+    use rusqlite::Connection;
+    use std::fs;
+    use tempfile::tempdir;
+
+    fn test_review(content: &str) -> ReviewRecord {
+        ReviewRecord {
+            item_id: Some("123".to_string()),
+            sku_text: Some("蓝色 M".to_string()),
+            review_word_content: Some(content.to_string()),
+            user_nick: Some("测试买家".to_string()),
+            head_pic_url: None,
+            review_date: Some("2026-12-03".to_string()),
+            review_pic_path_list: Some(vec!["https://img.alicdn.com/test.jpg".to_string()]),
+            append: Some(ReviewAppend {
+                appended_word_content: Some("追评".to_string()),
+                interval_day: Some("7".to_string()),
+                review_pic_path_list: None,
+                video_list: None,
+            }),
+            video_list: Some(ReviewVideoList {
+                video: Some(vec![ReviewVideo {
+                    url: Some("https://video.alicdn.com/test.mp4".to_string()),
+                    conver_url: None,
+                    height: Some("720".to_string()),
+                    width: Some("1280".to_string()),
+                }]),
+            }),
+        }
+    }
+
+    #[test]
+    fn saves_deduplicates_and_reloads_review_history_and_media() {
+        let directory = tempdir().expect("app data directory");
+        fs::create_dir_all(directory.path().join("database")).expect("database dir");
+        let db = directory.path().join("database/workbench.sqlite");
+        let mut connection = Connection::open(&db).expect("database");
+        apply_migrations(&mut connection).expect("migrations");
+        drop(connection);
+
+        let item = TaobaoItem {
+            item_id: "123".to_string(),
+            platform: "taobao",
+        };
+        let first = save_success(
+            directory.path(),
+            &item,
+            "https://item.taobao.com/item.htm?id=123",
+            &[test_review("good")],
+        )
+        .expect("save first query");
+        assert_eq!(first.returned_count, 1);
+        assert_eq!(first.inserted_count, 1);
+        assert_eq!(first.stored_count, 1);
+
+        let second = save_success(
+            directory.path(),
+            &item,
+            "https://item.taobao.com/item.htm?id=123",
+            &[test_review("good")],
+        )
+        .expect("save duplicate query");
+        assert_eq!(second.inserted_count, 0);
+        assert_eq!(second.stored_count, 1);
+
+        let snapshot = snapshot(directory.path(), &item).expect("snapshot");
+        assert_eq!(snapshot.reviews.len(), 1);
+        assert_eq!(snapshot.history.len(), 2);
+        assert_eq!(snapshot.media.len(), 2);
+        assert_eq!(snapshot.media.iter().filter(|m| m.media_kind == "image").count(), 1);
+        assert_eq!(snapshot.media.iter().filter(|m| m.media_kind == "video").count(), 1);
+    }
+}

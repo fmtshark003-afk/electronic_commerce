@@ -1,0 +1,384 @@
+use crate::file_store;
+use crate::review_store;
+use reqwest::header::CONTENT_TYPE;
+use sha2::{Digest, Sha256};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::Path;
+use std::time::Duration;
+use tokio::net::lookup_host;
+
+const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+const MAX_VIDEO_BYTES: usize = 60 * 1024 * 1024;
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaDownloadResult {
+    pub media_id: i64,
+    pub status: String,
+    pub relative_path: Option<String>,
+    pub byte_size: Option<usize>,
+    pub sha256: Option<String>,
+    pub message: String,
+}
+
+struct DownloadedMedia {
+    bytes: Vec<u8>,
+    mime_type: String,
+    extension: &'static str,
+}
+
+fn allowed_media_host(host: &str) -> bool {
+    const ALLOWED_SUFFIXES: &[&str] = &[
+        "alicdn.com",
+        "taobaocdn.com",
+        "tbcdn.cn",
+    ];
+    ALLOWED_SUFFIXES
+        .iter()
+        .any(|suffix| host == *suffix || host.ends_with(&format!(".{suffix}")))
+        || matches!(host, "cloud.video.taobao.com" | "video.taobao.com")
+}
+
+fn public_ipv4(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    !ip.is_private()
+        && !ip.is_loopback()
+        && !ip.is_link_local()
+        && !ip.is_broadcast()
+        && !ip.is_multicast()
+        && !ip.is_unspecified()
+        && a != 0
+        && !(a == 100 && (64..=127).contains(&b))
+        && !(a == 192 && b == 0 && c == 0)
+        && !(a == 192 && b == 0 && c == 2)
+        && !(a == 192 && b == 88 && c == 99)
+        && !(a == 198 && (18..=19).contains(&b))
+        && !(a == 198 && b == 51 && c == 100)
+        && !(a == 203 && b == 0 && c == 113)
+        && a < 240
+}
+
+fn public_ipv6(ip: Ipv6Addr) -> bool {
+    if let Some(mapped) = ip.to_ipv4_mapped() {
+        return public_ipv4(mapped);
+    }
+    let segments = ip.segments();
+    let global_unicast = (segments[0] & 0xe000) == 0x2000;
+    let documentation = segments[0] == 0x2001 && segments[1] == 0x0db8;
+    global_unicast
+        && !documentation
+        && !ip.is_loopback()
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
+        && !ip.is_unique_local()
+        && !ip.is_unicast_link_local()
+}
+
+fn public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => public_ipv4(ip),
+        IpAddr::V6(ip) => public_ipv6(ip),
+    }
+}
+
+async fn resolve_public_addresses(host: &str) -> Result<Vec<SocketAddr>, String> {
+    let addresses = lookup_host((host, 443))
+        .await
+        .map_err(|_| "媒体域名 DNS 解析失败".to_string())?
+        .collect::<Vec<_>>();
+    if addresses.is_empty() || addresses.iter().any(|address| !public_ip(address.ip())) {
+        return Err("媒体域名解析到非公网地址，已阻止下载".to_string());
+    }
+    Ok(addresses
+        .into_iter()
+        .map(|address| SocketAddr::new(address.ip(), 0))
+        .collect())
+}
+
+fn validate_media_url(raw_url: &str) -> Result<reqwest::Url, String> {
+    if raw_url.len() > 4096 {
+        return Err("媒体地址超过长度限制".to_string());
+    }
+    let url = reqwest::Url::parse(raw_url).map_err(|_| "媒体地址格式无效".to_string())?;
+    if url.scheme() != "https"
+        || url.username() != ""
+        || url.password().is_some()
+        || url.port().is_some_and(|port| port != 443)
+        || url.fragment().is_some()
+    {
+        return Err("媒体地址必须是无凭证的 HTTPS 443 地址".to_string());
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| "媒体地址缺少主机名".to_string())?
+        .to_ascii_lowercase();
+    if !allowed_media_host(&host) {
+        return Err("媒体地址域名不在淘宝官方 CDN 允许列表中".to_string());
+    }
+    Ok(url)
+}
+
+fn inspect_payload(
+    media_kind: &str,
+    mime_type: &str,
+    bytes: &[u8],
+) -> Result<&'static str, String> {
+    let image = match mime_type {
+        "image/jpeg" if bytes.starts_with(&[0xff, 0xd8, 0xff]) => Some("jpg"),
+        "image/png" if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => Some("png"),
+        "image/webp"
+            if bytes.len() >= 12
+                && bytes.starts_with(b"RIFF")
+                && &bytes[8..12] == b"WEBP" =>
+        {
+            Some("webp")
+        }
+        "image/gif" if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") => {
+            Some("gif")
+        }
+        "image/avif"
+            if bytes.len() >= 12
+                && &bytes[4..8] == b"ftyp"
+                && (&bytes[8..12] == b"avif" || &bytes[8..12] == b"avis") =>
+        {
+            Some("avif")
+        }
+        _ => None,
+    };
+
+    let video = match mime_type {
+        "video/mp4"
+            if bytes.len() >= 12 && &bytes[4..8] == b"ftyp" =>
+        {
+            Some("mp4")
+        }
+        "video/webm" if bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) => Some("webm"),
+        _ => None,
+    };
+
+    match media_kind {
+        "image" => image.ok_or_else(|| "媒体内容不是受支持的真实图片格式".to_string()),
+        "video" => video.ok_or_else(|| "媒体内容不是受支持的视频格式".to_string()),
+        _ => Err("媒体类型无效".to_string()),
+    }
+}
+
+async fn fetch_media(source_url: &str, media_kind: &str) -> Result<DownloadedMedia, (bool, String)> {
+    let url = validate_media_url(source_url).map_err(|error| (true, error))?;
+    let host = url.host_str().ok_or_else(|| (true, "媒体地址缺少主机名".to_string()))?;
+    let addresses = resolve_public_addresses(host)
+        .await
+        .map_err(|error| (true, error))?;
+
+    let client = reqwest::Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .timeout(Duration::from_secs(45))
+        .connect_timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(host, &addresses)
+        .build()
+        .map_err(|_| (false, "无法初始化媒体下载客户端".to_string()))?;
+
+    let mut response = client
+        .get(url)
+        .header(reqwest::header::ACCEPT, "image/avif,image/webp,image/png,image/jpeg,image/gif,video/mp4,video/webm")
+        .send()
+        .await
+        .map_err(|_| (false, "媒体下载网络请求失败".to_string()))?;
+
+    if response.status().is_redirection() {
+        return Err((true, "媒体服务器返回重定向，已阻止跳转".to_string()));
+    }
+    if !response.status().is_success() {
+        return Err((
+            false,
+            format!("媒体服务器返回 HTTP {}", response.status().as_u16()),
+        ));
+    }
+
+    let mime_type = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(';').next().unwrap_or_default().trim().to_ascii_lowercase())
+        .ok_or_else(|| (true, "媒体服务器未提供有效 Content-Type".to_string()))?;
+
+    let limit = if media_kind == "video" {
+        MAX_VIDEO_BYTES
+    } else {
+        MAX_IMAGE_BYTES
+    };
+    if response.content_length().is_some_and(|length| length > limit as u64) {
+        return Err((true, "媒体文件超过允许大小限制".to_string()));
+    }
+
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| (false, "读取媒体文件失败".to_string()))?
+    {
+        if bytes.len() + chunk.len() > limit {
+            return Err((true, "媒体文件超过允许大小限制".to_string()));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.is_empty() {
+        return Err((false, "媒体文件为空".to_string()));
+    }
+
+    let extension = inspect_payload(media_kind, &mime_type, &bytes)
+        .map_err(|error| (true, error))?;
+    Ok(DownloadedMedia {
+        bytes,
+        mime_type,
+        extension,
+    })
+}
+
+pub async fn download_review_media(
+    app_data_dir: &Path,
+    workspace_dir: &Path,
+    media_id: i64,
+) -> Result<MediaDownloadResult, String> {
+    let source = review_store::claim_media_download(app_data_dir, media_id)?;
+    if source.status == "saved" {
+        return Ok(MediaDownloadResult {
+            media_id,
+            status: "saved".to_string(),
+            relative_path: source.relative_path,
+            byte_size: None,
+            sha256: None,
+            message: "该媒体已经归档，无需重复下载".to_string(),
+        });
+    }
+
+    let downloaded = match fetch_media(&source.source_url, &source.media_kind).await {
+        Ok(media) => media,
+        Err((blocked, message)) => {
+            let error_code = if blocked { "media_policy_blocked" } else { "media_download_failed" };
+            let _ = review_store::fail_media_download(app_data_dir, media_id, blocked, error_code);
+            return Err(message);
+        }
+    };
+
+    let digest = Sha256::digest(&downloaded.bytes);
+    let sha256 = digest.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let relative_path = format!(
+        "assets/taobao/{}/{}-{}.{}",
+        source.item_id,
+        media_id,
+        &sha256[..16],
+        downloaded.extension
+    );
+
+    let saved_path = file_store::atomic_write(workspace_dir, &relative_path, &downloaded.bytes)
+        .map_err(|error| {
+            let _ = review_store::fail_media_download(
+                app_data_dir,
+                media_id,
+                false,
+                "media_local_write_failed",
+            );
+            error
+        })?;
+
+    if let Err(error) = review_store::finish_media_download(
+        app_data_dir,
+        media_id,
+        &relative_path,
+        &downloaded.mime_type,
+        downloaded.bytes.len(),
+        &sha256,
+    ) {
+        let _ = std::fs::remove_file(&saved_path);
+        let _ = review_store::fail_media_download(
+            app_data_dir,
+            media_id,
+            false,
+            "media_database_commit_failed",
+        );
+        return Err(error);
+    }
+
+    Ok(MediaDownloadResult {
+        media_id,
+        status: "saved".to_string(),
+        relative_path: Some(relative_path),
+        byte_size: Some(downloaded.bytes.len()),
+        sha256: Some(sha256),
+        message: "媒体已安全下载并归档到本地素材目录".to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{allowed_media_host, inspect_payload, public_ip, validate_media_url};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    #[test]
+    fn only_allows_known_taobao_cdn_hosts() {
+        assert!(allowed_media_host("img.alicdn.com"));
+        assert!(allowed_media_host("video.alicdn.com"));
+        assert!(allowed_media_host("sub.tbcdn.cn"));
+        assert!(!allowed_media_host("example.com"));
+        assert!(!allowed_media_host("alicdn.com.evil.example"));
+    }
+
+    #[test]
+    fn rejects_unsafe_media_url_shapes() {
+        for url in [
+            "http://img.alicdn.com/a.jpg",
+            "https://user@img.alicdn.com/a.jpg",
+            "https://img.alicdn.com:8443/a.jpg",
+            "https://127.0.0.1/a.jpg",
+            "https://example.com/a.jpg",
+        ] {
+            assert!(validate_media_url(url).is_err(), "{url}");
+        }
+    }
+
+    #[test]
+    fn blocks_private_and_reserved_ip_ranges() {
+        for ip in [
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)),
+            IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
+            IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)),
+            IpAddr::V4(Ipv4Addr::new(203, 0, 113, 1)),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+            IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+            IpAddr::V6("fc00::1".parse().unwrap()),
+            IpAddr::V6("fe80::1".parse().unwrap()),
+            IpAddr::V6("2001:db8::1".parse().unwrap()),
+        ] {
+            assert!(!public_ip(ip), "{ip}");
+        }
+    }
+
+    #[test]
+    fn accepts_global_unicast_addresses() {
+        assert!(public_ip(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1))));
+        assert!(public_ip(IpAddr::V6("2606:4700:4700::1111".parse().unwrap())));
+    }
+
+    #[test]
+    fn validates_image_and_video_magic_bytes() {
+        assert_eq!(
+            inspect_payload("image", "image/png", b"\x89PNG\r\n\x1a\nmore").unwrap(),
+            "png"
+        );
+        assert_eq!(
+            inspect_payload("image", "image/jpeg", &[0xff, 0xd8, 0xff, 0x00]).unwrap(),
+            "jpg"
+        );
+        assert_eq!(
+            inspect_payload("video", "video/mp4", b"\x00\x00\x00\x18ftypisom").unwrap(),
+            "mp4"
+        );
+        assert!(inspect_payload("image", "image/svg+xml", b"<svg/>").is_err());
+    }
+}
