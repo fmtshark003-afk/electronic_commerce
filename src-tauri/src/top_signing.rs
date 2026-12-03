@@ -3,7 +3,7 @@ use md5::Digest;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-pub const TOP_GATEWAY_URL: &str = "https://eco.taobao.com/router/rest";
+pub const TOP_GATEWAY_URL: &str = "https://gw.api.taobao.com/router/rest";
 const MAX_SECRET_BYTES: usize = 16 * 1024;
 const MAX_CANONICAL_BYTES: usize = 1024 * 1024;
 

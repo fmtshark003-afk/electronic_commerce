@@ -18,6 +18,10 @@ type LocalDataStatus = {
   workspaceWarning: string | null;
 };
 
+type TaobaoReviewVideo = { url?: string; conver_url?: string; height?: string; width?: string };
+type TaobaoReviewAppend = { appended_word_content?: string; interval_day?: string; review_pic_path_list?: string[]; video_list?: TaobaoReviewVideo[] };
+type TaobaoReview = { item_id?: string; sku_text?: string; review_word_content?: string; user_nick?: string; head_pic_url?: string; review_date?: string; review_pic_path_list?: string[]; append?: TaobaoReviewAppend; video_list?: TaobaoReviewVideo[] };
+
 type NavItem = {
   id: string;
   label: string;
@@ -55,6 +59,10 @@ const taobaoSource = ref("");
 const taobaoCredentialStatus = ref("尚未检查");
 const taobaoCredentialMessage = ref("");
 const taobaoCredentialBusy = ref(false);
+const taobaoReviews = ref<TaobaoReview[]>([]);
+const taobaoQueryBusy = ref(false);
+const taobaoQueryMessage = ref("");
+const taobaoQueryError = ref("");
 
 
 async function refreshTaobaoCredentials() {
@@ -111,6 +119,9 @@ async function saveTaobaoCredentials() {
 function clearTaobaoResult() {
   taobaoResult.value = null;
   taobaoError.value = "";
+  taobaoReviews.value = [];
+  taobaoQueryMessage.value = "";
+  taobaoQueryError.value = "";
 }
 
 async function recognizeTaobaoItem() {
@@ -121,6 +132,34 @@ async function recognizeTaobaoItem() {
       : parseTaobaoItem(taobaoInput.value);
   } catch (error) {
     taobaoError.value = error instanceof Error ? error.message : "无法识别商品链接";
+  }
+}
+
+
+async function queryTaobaoReviews() {
+  if (!isDesktop.value || taobaoQueryBusy.value) return;
+  taobaoQueryError.value = "";
+  taobaoQueryMessage.value = "";
+  if (!taobaoResult.value) {
+    await recognizeTaobaoItem();
+    if (!taobaoResult.value) return;
+  }
+
+  taobaoQueryBusy.value = true;
+  try {
+    const reviews = await invoke<TaobaoReview[]>("fetch_taobao_reviews", {
+      itemInput: taobaoInput.value,
+    });
+    taobaoReviews.value = reviews;
+    taobaoQueryMessage.value = reviews.length
+      ? `查询成功，返回 ${reviews.length} 条评价。`
+      : "接口调用成功，但当前商品没有返回评价。";
+  } catch (error) {
+    taobaoQueryError.value = error instanceof Error
+      ? error.message
+      : "评价查询失败，请检查凭证、source 和网络后重试。";
+  } finally {
+    taobaoQueryBusy.value = false;
   }
 }
 
@@ -136,7 +175,7 @@ const pageDescriptions: Record<string, { title: string; description: string; sta
   },
   taobao: {
     title: "淘宝评价",
-    description: "输入商品链接，查询评价与追评，并将有权保存的素材归档到本机。",
+    description: "通过淘宝开放平台查询商品评价、追评及媒体信息。",
     status: "P1 · 首个真实 POC",
   },
   assets: {
@@ -408,7 +447,7 @@ onMounted(async () => {
       <div v-else-if="selected === 'taobao'" class="page-content subpage-content">
         <div class="subpage-heading">
           <h1>淘宝评价</h1>
-          <p>输入淘宝或天猫商品详情链接，识别商品 ID。</p>
+          <p>输入淘宝或天猫商品详情链接，先识别商品，再调用官方接口查询评价。</p>
         </div>
         <section class="workspace-settings-card">
           <form class="taobao-input-form" @submit.prevent="recognizeTaobaoItem">
@@ -428,7 +467,34 @@ onMounted(async () => {
             <code>{{ taobaoResult.itemId }}</code>
             <span>{{ taobaoResult.platform === 'taobao' ? '淘宝' : taobaoResult.platform === 'tmall' ? '天猫' : '平台待确认' }}</span>
           </div>
-          <p class="taobao-connection-note">当前仅执行本地识别，不访问商品网页、不查询真实评价。官方接口接入完成后开放查询。</p>
+          <div class="workspace-actions review-query-actions">
+            <button class="back-button" type="button" :disabled="!isDesktop || !taobaoResult || taobaoQueryBusy" @click="queryTaobaoReviews">
+              {{ taobaoQueryBusy ? "正在查询..." : "查询商品评价" }}
+            </button>
+          </div>
+          <p v-if="taobaoQueryMessage" class="workspace-message" role="status">{{ taobaoQueryMessage }}</p>
+          <p v-if="taobaoQueryError" class="workspace-warning" role="alert">{{ taobaoQueryError }}</p>
+          <div v-if="taobaoReviews.length" class="review-results" aria-live="polite">
+            <article v-for="(review, index) in taobaoReviews" :key="`${review.item_id || taobaoResult?.itemId}-${index}`" class="review-card">
+              <header class="review-card-header">
+                <strong>{{ review.user_nick || "匿名用户" }}</strong>
+                <span>{{ review.review_date || "时间未提供" }}</span>
+              </header>
+              <p v-if="review.sku_text" class="review-sku">规格：{{ review.sku_text }}</p>
+              <p class="review-content">{{ review.review_word_content || "未提供文字评价" }}</p>
+              <div class="review-media-counts">
+                主评图片 {{ review.review_pic_path_list?.length ?? 0 }} 张 · 视频 {{ review.video_list?.length ?? 0 }} 个
+              </div>
+              <div v-if="review.append" class="review-append">
+                <strong>追加评价 <span v-if="review.append.interval_day">（{{ review.append.interval_day }} 天后）</span></strong>
+                <p>{{ review.append.appended_word_content || "未提供追评文字" }}</p>
+                <div class="review-media-counts">
+                  追评图片 {{ review.append.review_pic_path_list?.length ?? 0 }} 张 · 视频 {{ review.append.video_list?.length ?? 0 }} 个
+                </div>
+              </div>
+            </article>
+          </div>
+          <p class="taobao-connection-note">目前已接入官方评价查询并展示主评、追评和媒体数量；图片/视频下载及本地归档将在下一阶段完成，不会自动抓取或转存媒体。</p>
         </section>
       </div>
 

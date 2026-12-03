@@ -697,6 +697,7 @@ dependencies = [
  "chrono",
  "keyring",
  "md5",
+ "reqwest",
  "rusqlite",
  "serde",
  "serde_json",

@@ -175,3 +175,12 @@ button { font: inherit; }
 .credential-form input { width: 100%; padding: 12px 14px; border: 1px solid #dedff0; border-radius: 9px; background: #fff; color: var(--ink); font: inherit; font-size: 14px; }
 .credential-form input:focus { outline: 2px solid #8279ed; outline-offset: 2px; }
 .credential-settings-card { margin-top: 18px; }
+
+.review-query-actions { margin-top: 14px; }
+.review-results { display: grid; gap: 12px; margin-top: 18px; }
+.review-card { padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.review-card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+.review-card-header span, .review-sku, .review-media-counts { color: var(--muted); font-size: 12px; }
+.review-content { margin: 12px 0; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-append { margin-top: 14px; padding: 12px; border-radius: 9px; background: #f8f8fc; }
+.review-append p { margin: 8px 0; line-height: 1.6; white-space: pre-wrap; }
