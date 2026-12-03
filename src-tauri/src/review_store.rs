@@ -60,6 +60,7 @@ pub struct ArchivedMediaAsset {
     pub byte_size: i64,
     pub sha256: String,
     pub rights_confirmed: bool,
+    pub integrity_status: String,
     pub created_at: String,
 }
 
@@ -471,6 +472,84 @@ pub fn snapshot(app_data_dir: &Path, item: &TaobaoItem) -> Result<ReviewSnapshot
     })
 }
 
+#[derive(Debug, Clone)]
+pub struct SavedMediaIntegrityRecord {
+    pub media_id: i64,
+    pub asset_id: i64,
+    pub relative_path: String,
+    pub byte_size: i64,
+    pub sha256: String,
+}
+
+pub fn list_saved_media_for_integrity(
+    app_data_dir: &Path,
+) -> Result<Vec<SavedMediaIntegrityRecord>, String> {
+    let connection = open_database(app_data_dir)?;
+    let mut statement = connection
+        .prepare(
+            "SELECT m.id, a.id, a.relative_path, a.byte_size, a.sha256
+             FROM taobao_review_media m
+             JOIN media_assets a ON a.id = m.media_asset_id
+             WHERE m.status = 'saved' AND a.integrity_status = 'verified'
+             ORDER BY m.id",
+        )
+        .map_err(|_| "无法准备归档文件完整性检查".to_string())?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(SavedMediaIntegrityRecord {
+                media_id: row.get(0)?,
+                asset_id: row.get(1)?,
+                relative_path: row.get(2)?,
+                byte_size: row.get(3)?,
+                sha256: row.get(4)?,
+            })
+        })
+        .map_err(|_| "无法读取待检查的归档文件".to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "无法读取待检查的归档文件".to_string())
+}
+
+pub fn mark_media_integrity_failure(
+    app_data_dir: &Path,
+    media_id: i64,
+    asset_id: i64,
+    integrity_status: &str,
+) -> Result<(), String> {
+    if !matches!(integrity_status, "missing" | "corrupt") {
+        return Err("归档文件完整性状态无效".to_string());
+    }
+    let mut connection = open_database(app_data_dir)?;
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| "无法开始归档完整性状态事务".to_string())?;
+    transaction
+        .execute(
+            "UPDATE media_assets SET integrity_status = ?1 WHERE id = ?2",
+            params![integrity_status, asset_id],
+        )
+        .map_err(|_| "无法更新素材文件完整性状态".to_string())?;
+    transaction
+        .execute(
+            "UPDATE taobao_review_media
+             SET status = 'failed', error_code = ?1, updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?2 AND media_asset_id = ?3 AND status = 'saved'",
+            params![
+                if integrity_status == "missing" {
+                    "media_file_missing"
+                } else {
+                    "media_file_corrupt"
+                },
+                media_id,
+                asset_id
+            ],
+        )
+        .map_err(|_| "无法恢复异常媒体记录".to_string())?;
+    transaction
+        .commit()
+        .map_err(|_| "无法提交归档完整性状态".to_string())?;
+    Ok(())
+}
+
 pub fn list_archived_assets(
     app_data_dir: &Path,
     limit: usize,
@@ -479,7 +558,7 @@ pub fn list_archived_assets(
     let mut statement = connection
         .prepare(
             "SELECT a.id, COALESCE(s.external_id, ''), a.platform, a.media_type, a.relative_path,
-                    a.mime_type, a.byte_size, a.sha256, a.rights_confirmed, a.created_at
+                    a.mime_type, a.byte_size, a.sha256, a.rights_confirmed, a.integrity_status, a.created_at
              FROM media_assets a
              LEFT JOIN source_items s ON s.id = a.source_item_id
              WHERE a.platform IN ('taobao', 'tmall')
@@ -499,7 +578,8 @@ pub fn list_archived_assets(
                 byte_size: row.get(6)?,
                 sha256: row.get(7)?,
                 rights_confirmed: row.get::<_, i64>(8)? == 1,
-                created_at: row.get(9)?,
+                integrity_status: row.get(9)?,
+                created_at: row.get(10)?,
             })
         })
         .map_err(|_| "无法读取素材库记录".to_string())?;
