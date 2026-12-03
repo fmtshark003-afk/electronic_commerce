@@ -181,6 +181,17 @@ fn apply_migrations(connection: &mut Connection) -> rusqlite::Result<()> {
             [2_i64],
         )?;
         transaction.commit()?;
+        current_version = 2;
+    }
+
+    if current_version < 3 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(include_str!("../migrations/0003_taobao_review_history.sql"))?;
+        transaction.execute(
+            "INSERT INTO schema_migrations(version) VALUES (?1)",
+            [3_i64],
+        )?;
+        transaction.commit()?;
     }
 
     Ok(())
@@ -302,7 +313,7 @@ mod tests {
         let status = initialize_at(directory.path()).expect("initialize local data");
 
         assert!(status.database_ready);
-        assert_eq!(status.schema_version, 2);
+        assert_eq!(status.schema_version, 3);
         assert!(directory.path().join("database/workbench.sqlite").exists());
         assert!(directory.path().join("workspace/assets").is_dir());
         assert!(directory.path().join("workspace/exports").is_dir());
@@ -320,7 +331,7 @@ mod tests {
                 row.get::<_, i64>(0)
             })
             .expect("schema version");
-        assert_eq!(version, 2);
+        assert_eq!(version, 3);
 
         let table_count = connection
             .query_row(
@@ -334,13 +345,16 @@ mod tests {
                      'publish_jobs',
                      'plugin_registry',
                      'audit_events',
-                     'app_settings'
+                     'app_settings',
+                     'taobao_review_queries',
+                     'taobao_reviews',
+                     'taobao_review_media'
                    )",
                 [],
                 |row| row.get::<_, i64>(0),
             )
             .expect("table count");
-        assert_eq!(table_count, 8);
+        assert_eq!(table_count, 11);
     }
 
     #[cfg(unix)]

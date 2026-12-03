@@ -22,6 +22,11 @@ type TaobaoReviewVideo = { url?: string | null; conver_url?: string | null; heig
 type TaobaoReviewVideoList = { video?: TaobaoReviewVideo[] | null } | null;
 type TaobaoReviewAppend = { appended_word_content?: string | null; interval_day?: string | null; review_pic_path_list?: string[] | null; video_list?: TaobaoReviewVideoList };
 type TaobaoReview = { item_id?: string | null; sku_text?: string | null; review_word_content?: string | null; user_nick?: string | null; head_pic_url?: string | null; review_date?: string | null; review_pic_path_list?: string[] | null; append?: TaobaoReviewAppend | null; video_list?: TaobaoReviewVideoList };
+type TaobaoReviewQuerySummary = { queryId: number; returnedCount: number; insertedCount: number; storedCount: number };
+type TaobaoReviewHistory = { id: number; status: string; returnedCount: number; insertedCount: number; errorMessage: string | null; createdAt: string };
+type TaobaoReviewMedia = { id: number; reviewId: number; mediaRole: string; mediaKind: string; status: string; relativePath: string | null; byteSize: number | null; mimeType: string | null; errorCode: string | null };
+type TaobaoReviewSnapshot = { reviews: TaobaoReview[]; history: TaobaoReviewHistory[]; media: TaobaoReviewMedia[]; storedCount: number };
+type TaobaoMediaDownloadResult = { mediaId: number; status: string; relativePath: string | null; byteSize: number | null; sha256: string | null; message: string };
 
 type NavItem = {
   id: string;
@@ -61,6 +66,10 @@ const taobaoCredentialStatus = ref("尚未检查");
 const taobaoCredentialMessage = ref("");
 const taobaoCredentialBusy = ref(false);
 const taobaoReviews = ref<TaobaoReview[]>([]);
+const taobaoReviewHistory = ref<TaobaoReviewHistory[]>([]);
+const taobaoReviewMedia = ref<TaobaoReviewMedia[]>([]);
+const taobaoStoredCount = ref(0);
+const taobaoMediaBusyId = ref<number | null>(null);
 const taobaoQueryBusy = ref(false);
 const taobaoQueryMessage = ref("");
 const taobaoQueryError = ref("");
@@ -121,8 +130,73 @@ function clearTaobaoResult() {
   taobaoResult.value = null;
   taobaoError.value = "";
   taobaoReviews.value = [];
+  taobaoReviewHistory.value = [];
+  taobaoReviewMedia.value = [];
+  taobaoStoredCount.value = 0;
   taobaoQueryMessage.value = "";
   taobaoQueryError.value = "";
+}
+
+async function loadTaobaoReviewSnapshot() {
+  if (!isDesktop.value || !taobaoResult.value) return;
+  try {
+    const snapshot = await invoke<TaobaoReviewSnapshot>("get_taobao_review_snapshot", {
+      itemInput: taobaoInput.value,
+    });
+    taobaoReviews.value = snapshot.reviews;
+    taobaoReviewHistory.value = snapshot.history;
+    taobaoReviewMedia.value = snapshot.media;
+    taobaoStoredCount.value = snapshot.storedCount;
+  } catch (error) {
+    taobaoQueryError.value = error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "无法读取本地评价历史。";
+  }
+}
+
+function mediaRoleLabel(role: string) {
+  const labels: Record<string, string> = {
+    review_image: "主评图片",
+    append_image: "追评图片",
+    review_video: "主评视频",
+    append_video: "追评视频",
+  };
+  return labels[role] ?? "评价媒体";
+}
+
+function mediaStatusLabel(status: string) {
+  const labels: Record<string, string> = {
+    pending: "待下载",
+    downloading: "下载中",
+    saved: "已归档",
+    failed: "下载失败",
+    blocked: "安全策略阻止",
+  };
+  return labels[status] ?? status;
+}
+
+async function downloadTaobaoMedia(mediaId: number) {
+  if (!isDesktop.value || taobaoMediaBusyId.value !== null) return;
+  taobaoMediaBusyId.value = mediaId;
+  taobaoQueryError.value = "";
+  try {
+    const result = await invoke<TaobaoMediaDownloadResult>("download_taobao_review_media", {
+      mediaId,
+    });
+    taobaoQueryMessage.value = result.message;
+    await loadTaobaoReviewSnapshot();
+  } catch (error) {
+    taobaoQueryError.value = error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "媒体下载失败，请稍后重试。";
+    await loadTaobaoReviewSnapshot();
+  } finally {
+    taobaoMediaBusyId.value = null;
+  }
 }
 
 async function recognizeTaobaoItem() {
@@ -131,6 +205,9 @@ async function recognizeTaobaoItem() {
     taobaoResult.value = isDesktop.value
       ? await invoke<TaobaoItem>("validate_taobao_item_input", { input: taobaoInput.value })
       : parseTaobaoItem(taobaoInput.value);
+    if (taobaoResult.value && isDesktop.value) {
+      await loadTaobaoReviewSnapshot();
+    }
   } catch (error) {
     taobaoError.value = error instanceof Error ? error.message : typeof error === "string" ? error : "无法识别商品链接";
   }
@@ -148,13 +225,13 @@ async function queryTaobaoReviews() {
 
   taobaoQueryBusy.value = true;
   try {
-    const reviews = await invoke<TaobaoReview[]>("fetch_taobao_reviews", {
+    const summary = await invoke<TaobaoReviewQuerySummary>("fetch_taobao_reviews", {
       itemInput: taobaoInput.value,
     });
-    taobaoReviews.value = reviews;
-    taobaoQueryMessage.value = reviews.length
-      ? `查询成功，返回 ${reviews.length} 条评价。`
-      : "接口调用成功，但当前商品没有返回评价。";
+    await loadTaobaoReviewSnapshot();
+    taobaoQueryMessage.value = summary.returnedCount
+      ? `查询成功：返回 ${summary.returnedCount} 条，新增 ${summary.insertedCount} 条，本地累计 ${summary.storedCount} 条。`
+      : "接口调用成功，但当前商品没有返回评价。查询记录已保存。";
   } catch (error) {
     taobaoQueryError.value = error instanceof Error
       ? error.message
@@ -477,6 +554,23 @@ onMounted(async () => {
           </div>
           <p v-if="taobaoQueryMessage" class="workspace-message" role="status">{{ taobaoQueryMessage }}</p>
           <p v-if="taobaoQueryError" class="workspace-warning" role="alert">{{ taobaoQueryError }}</p>
+          <section v-if="taobaoReviewHistory.length" class="review-history-section">
+            <div class="review-section-heading">
+              <div>
+                <h2>本地查询历史</h2>
+                <p>共保存 {{ taobaoStoredCount }} 条去重评价，最近保留 20 次查询记录。</p>
+              </div>
+              <button class="secondary-button" type="button" @click="loadTaobaoReviewSnapshot">刷新历史</button>
+            </div>
+            <div class="review-history-list">
+              <div v-for="entry in taobaoReviewHistory" :key="entry.id" class="review-history-row">
+                <span class="review-history-status" :class="entry.status">{{ entry.status === 'failed' ? '失败' : entry.status === 'empty' ? '无评价' : '成功' }}</span>
+                <span class="review-history-time">{{ entry.createdAt }}</span>
+                <span>返回 {{ entry.returnedCount }} 条 · 新增 {{ entry.insertedCount }} 条</span>
+                <span v-if="entry.errorMessage" class="review-history-error">{{ entry.errorMessage }}</span>
+              </div>
+            </div>
+          </section>
           <div v-if="taobaoReviews.length" class="review-results" aria-live="polite">
             <article v-for="(review, index) in taobaoReviews" :key="`${review.item_id || taobaoResult?.itemId}-${index}`" class="review-card">
               <header class="review-card-header">
@@ -497,7 +591,36 @@ onMounted(async () => {
               </div>
             </article>
           </div>
-          <p class="taobao-connection-note">目前已接入官方评价查询并展示主评、追评和媒体数量；图片/视频下载及本地归档将在下一阶段完成，不会自动抓取或转存媒体。</p>
+          <section v-if="taobaoReviewMedia.length" class="review-media-section">
+            <div class="review-section-heading">
+              <div>
+                <h2>评价媒体归档</h2>
+                <p>仅下载通过域名、DNS、公网地址、HTTPS、文件类型和大小校验的媒体。不会自动发布。</p>
+              </div>
+              <span class="status-pill muted">{{ taobaoReviewMedia.filter(media => media.status === 'saved').length }} / {{ taobaoReviewMedia.length }} 已归档</span>
+            </div>
+            <div class="review-media-list">
+              <div v-for="media in taobaoReviewMedia" :key="media.id" class="review-media-row">
+                <div class="review-media-copy">
+                  <strong>{{ mediaRoleLabel(media.mediaRole) }} · {{ media.mediaKind === 'video' ? '视频' : '图片' }}</strong>
+                  <span>{{ mediaStatusLabel(media.status) }}<template v-if="media.relativePath"> · {{ media.relativePath }}</template></span>
+                  <small v-if="media.byteSize">{{ (media.byteSize / 1024 / 1024).toFixed(2) }} MB · {{ media.mimeType }}</small>
+                  <small v-if="media.errorCode" class="review-history-error">{{ media.errorCode }}</small>
+                </div>
+                <button
+                  v-if="media.status !== 'saved' && media.status !== 'blocked'"
+                  class="secondary-button"
+                  type="button"
+                  :disabled="taobaoMediaBusyId !== null || media.status === 'downloading'"
+                  @click="downloadTaobaoMedia(media.id)"
+                >
+                  {{ taobaoMediaBusyId === media.id || media.status === 'downloading' ? '处理中...' : media.status === 'failed' ? '重试下载' : '下载并归档' }}
+                </button>
+                <span v-else class="review-media-complete">{{ media.status === 'saved' ? '已保存' : '已拦截' }}</span>
+              </div>
+            </div>
+          </section>
+          <p class="taobao-connection-note">评价记录已保存到本地 SQLite。媒体默认只登记，不自动下载；你可以逐项下载，文件会写入当前素材目录并保留 SHA-256 校验值。素材版权状态默认未确认。</p>
         </section>
       </div>
 
