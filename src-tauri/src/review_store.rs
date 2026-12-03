@@ -1090,8 +1090,16 @@ mod tests {
         assert_eq!(rights_confirmed, 0);
         assert_eq!(integrity_status, "pending");
         let snapshot = super::snapshot(directory.path(), &item).expect("snapshot");
-        assert_eq!(snapshot.media[0].status, "saved");
-        assert_eq!(snapshot.media[0].relative_path.as_deref(), Some("assets/taobao/123/1-new.jpg"));
+        let retried_media = snapshot
+            .media
+            .iter()
+            .find(|media| media.id == media_id)
+            .expect("retried media row");
+        assert_eq!(retried_media.status, "saved");
+        assert_eq!(
+            retried_media.relative_path.as_deref(),
+            Some("assets/taobao/123/1-new.jpg")
+        );
     }
 
     #[test]
