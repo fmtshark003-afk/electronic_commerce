@@ -192,6 +192,17 @@ pub(crate) fn apply_migrations(connection: &mut Connection) -> rusqlite::Result<
             [3_i64],
         )?;
         transaction.commit()?;
+        current_version = 3;
+    }
+
+    if current_version < 4 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(include_str!("../migrations/0004_media_asset_integrity.sql"))?;
+        transaction.execute(
+            "INSERT INTO schema_migrations(version) VALUES (?1)",
+            [4_i64],
+        )?;
+        transaction.commit()?;
     }
 
     Ok(())
@@ -313,7 +324,7 @@ mod tests {
         let status = initialize_at(directory.path()).expect("initialize local data");
 
         assert!(status.database_ready);
-        assert_eq!(status.schema_version, 3);
+        assert_eq!(status.schema_version, 4);
         assert!(directory.path().join("database/workbench.sqlite").exists());
         assert!(directory.path().join("workspace/assets").is_dir());
         assert!(directory.path().join("workspace/exports").is_dir());
@@ -331,7 +342,7 @@ mod tests {
                 row.get::<_, i64>(0)
             })
             .expect("schema version");
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
 
         let table_count = connection
             .query_row(
@@ -415,7 +426,7 @@ mod tests {
 
         assert_eq!(existing_item, "existing-123");
         assert_eq!(existing_setting, "light");
-        assert_eq!(version, 3);
+        assert_eq!(version, 4);
     }
 
     #[cfg(unix)]
