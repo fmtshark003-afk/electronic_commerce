@@ -63,7 +63,7 @@ fn atomic_write_inner(
     let target = canonical_parent.join(file_name);
 
     match fs::symlink_metadata(&target) {
-        Ok(metadata) if !replace_existing => {
+        Ok(_) if !replace_existing => {
             return Err("目标文件已存在，为避免覆盖已拒绝写入".to_string());
         }
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
