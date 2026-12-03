@@ -324,9 +324,7 @@ fn set_private_file(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        apply_migrations, initialize_at, resolve_workspace_directory,
-    };
+    use super::{apply_migrations, initialize_at, resolve_workspace_directory};
     use rusqlite::Connection;
     use std::fs;
     use tempfile::tempdir;
