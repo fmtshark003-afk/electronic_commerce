@@ -494,7 +494,7 @@ pub fn list_saved_media_for_integrity(
              JOIN media_assets a ON a.id = m.media_asset_id
              JOIN taobao_reviews r ON r.id = m.review_id
              JOIN source_items s ON s.id = r.source_item_id
-             WHERE m.status = 'saved' AND a.integrity_status = 'verified'
+             WHERE m.status = 'saved' AND a.integrity_status IN ('pending', 'verified')
                AND (a.integrity_checked_at IS NULL
                     OR a.integrity_checked_at < datetime('now', '-1 day'))
                AND (?1 IS NULL OR s.external_id = ?1)
@@ -526,7 +526,7 @@ pub fn mark_media_integrity_verified(
         .execute(
             "UPDATE media_assets
              SET integrity_checked_at = CURRENT_TIMESTAMP
-             WHERE id = ?1 AND integrity_status = 'verified'",
+             WHERE id = ?1 AND integrity_status IN ('pending', 'verified')",
             [asset_id],
         )
         .map_err(|_| "无法记录素材文件完整性检查时间".to_string())?;
