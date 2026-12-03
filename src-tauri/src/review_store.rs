@@ -517,10 +517,7 @@ pub fn list_saved_media_for_integrity(
         .map_err(|_| "无法读取待检查的归档文件".to_string())
 }
 
-pub fn mark_media_integrity_verified(
-    app_data_dir: &Path,
-    asset_id: i64,
-) -> Result<(), String> {
+pub fn mark_media_integrity_verified(app_data_dir: &Path, asset_id: i64) -> Result<(), String> {
     let connection = open_database(app_data_dir)?;
     connection
         .execute(
@@ -936,13 +933,8 @@ mod tests {
         let media_id = connection.last_insert_rowid();
         drop(connection);
 
-        super::mark_media_integrity_failure(
-            directory.path(),
-            media_id,
-            asset_id,
-            "missing",
-        )
-        .expect("mark missing asset");
+        super::mark_media_integrity_failure(directory.path(), media_id, asset_id, "missing")
+            .expect("mark missing asset");
 
         let assets = super::list_archived_assets(directory.path(), 20).expect("assets");
         assert_eq!(assets.len(), 1);
@@ -955,7 +947,10 @@ mod tests {
         let snapshot = snapshot(directory.path(), &item).expect("snapshot");
         assert_eq!(snapshot.media.len(), 1);
         assert_eq!(snapshot.media[0].status, "failed");
-        assert_eq!(snapshot.media[0].error_code.as_deref(), Some("media_file_missing"));
+        assert_eq!(
+            snapshot.media[0].error_code.as_deref(),
+            Some("media_file_missing")
+        );
     }
 
     #[test]
