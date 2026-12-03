@@ -859,6 +859,78 @@ mod tests {
     }
 
     #[test]
+    fn records_missing_archive_integrity_and_restores_media_to_retryable_state() {
+        let directory = tempdir().expect("app data directory");
+        fs::create_dir_all(directory.path().join("database")).expect("database dir");
+        let db = directory.path().join("database/workbench.sqlite");
+        let mut connection = Connection::open(&db).expect("database");
+        apply_migrations(&mut connection).expect("migrations");
+        connection
+            .pragma_update(None, "foreign_keys", "ON")
+            .expect("foreign keys");
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', '123', 'https://item.taobao.com/item.htm?id=123')",
+                [],
+            )
+            .expect("source item");
+        let source_item_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_reviews
+                 (source_item_id, review_fingerprint, raw_json)
+                 VALUES (?1, 'review-fingerprint', '{}')",
+                [source_item_id],
+            )
+            .expect("review");
+        let review_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO media_assets
+                 (source_item_id, platform, media_type, relative_path, original_url,
+                  mime_type, byte_size, sha256, rights_confirmed)
+                 VALUES (?1, 'taobao', 'image', 'assets/taobao/123/7.jpg',
+                         'https://img.alicdn.com/a.jpg', 'image/jpeg', 12, ?2, 0)",
+                params![source_item_id, "a".repeat(64)],
+            )
+            .expect("asset");
+        let asset_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_review_media
+                 (review_id, media_role, media_kind, source_url, status, media_asset_id)
+                 VALUES (?1, 'review_image', 'image', 'https://img.alicdn.com/a.jpg',
+                         'saved', ?2)",
+                params![review_id, asset_id],
+            )
+            .expect("review media");
+        let media_id = connection.last_insert_rowid();
+        drop(connection);
+
+        super::mark_media_integrity_failure(
+            directory.path(),
+            media_id,
+            asset_id,
+            "missing",
+        )
+        .expect("mark missing asset");
+
+        let assets = super::list_archived_assets(directory.path(), 20).expect("assets");
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].integrity_status, "missing");
+
+        let item = TaobaoItem {
+            item_id: "123".to_string(),
+            platform: "taobao",
+        };
+        let snapshot = snapshot(directory.path(), &item).expect("snapshot");
+        assert_eq!(snapshot.media.len(), 1);
+        assert_eq!(snapshot.media[0].status, "failed");
+        assert_eq!(snapshot.media[0].error_code.as_deref(), Some("media_file_missing"));
+    }
+
+    #[test]
     fn saves_deduplicates_and_reloads_review_history_and_media() {
         let directory = tempdir().expect("app data directory");
         fs::create_dir_all(directory.path().join("database")).expect("database dir");
