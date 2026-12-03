@@ -45,7 +45,6 @@ pub fn set(platform: &str, credential_name: &str, secret: &mut String) -> Result
     result
 }
 
-
 /// Executes an operation with a secret loaded from the native credential store.
 /// The secret is zeroized on drop and is never returned to the frontend.
 pub fn with_secret<T>(
