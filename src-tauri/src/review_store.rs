@@ -598,7 +598,7 @@ pub fn list_archived_assets(
         .prepare(
             "SELECT a.id, COALESCE(s.external_id, ''), a.platform, a.media_type, a.relative_path,
                     a.mime_type, a.byte_size, a.sha256, a.rights_confirmed, a.integrity_status,
-                    a.created_at, COALESCE(m.media_role, 'archived_media'), m.source_url
+                    a.created_at, COALESCE(m.media_role, 'archived_media'), COALESCE(m.source_url, a.original_url)
              FROM media_assets a
              LEFT JOIN source_items s ON s.id = a.source_item_id
              LEFT JOIN taobao_review_media m ON m.media_asset_id = a.id
@@ -924,7 +924,7 @@ pub fn finish_media_download(
 
 #[cfg(test)]
 mod tests {
-    use super::{save_success, snapshot};
+    use super::{claim_media_download, confirm_archived_asset_rights, confirm_media_rights, save_success, snapshot};
     use crate::local_data::apply_migrations;
     use crate::taobao_item::TaobaoItem;
     use crate::taobao_reviews::{ReviewAppend, ReviewRecord, ReviewVideo, ReviewVideoList};
@@ -990,6 +990,12 @@ mod tests {
         assert_eq!(assets[0].item_id, "123");
         assert_eq!(assets[0].relative_path, "assets/taobao/123/a.jpg");
         assert!(!assets[0].rights_confirmed);
+        assert_eq!(assets[0].source_host, "img.alicdn.com");
+        assert_eq!(assets[0].media_role, "archived_media");
+        confirm_archived_asset_rights(directory.path(), assets[0].id)
+            .expect("confirm legacy archived asset");
+        let confirmed = super::list_archived_assets(directory.path(), 50).expect("confirmed assets");
+        assert!(confirmed[0].rights_confirmed);
     }
 
     #[test]
@@ -1168,7 +1174,9 @@ mod tests {
 
         super::mark_media_integrity_failure(directory.path(), media_id, asset_id, "missing")
             .expect("mark missing asset");
-        let claimed = super::claim_media_download(directory.path(), media_id).expect("claim retry");
+        assert!(claim_media_download(directory.path(), media_id).is_err());
+        confirm_media_rights(directory.path(), media_id).expect("reconfirm rights before retry");
+        let claimed = claim_media_download(directory.path(), media_id).expect("claim retry");
         assert_eq!(claimed.status, "downloading");
         assert_eq!(
             claimed.relative_path.as_deref(),
@@ -1207,7 +1215,7 @@ mod tests {
             .expect("reloaded archive state");
         assert_eq!(asset_count, 1);
         assert_eq!(linked_asset_id, asset_id);
-        assert_eq!(rights_confirmed, 0);
+        assert_eq!(rights_confirmed, 1);
         assert_eq!(integrity_status, "pending");
         let snapshot = super::snapshot(directory.path(), &item).expect("snapshot");
         let retried_media = snapshot
@@ -1216,10 +1224,52 @@ mod tests {
             .find(|media| media.id == media_id)
             .expect("retried media row");
         assert_eq!(retried_media.status, "saved");
+        assert!(retried_media.rights_confirmed);
         assert_eq!(
             retried_media.relative_path.as_deref(),
             Some("assets/taobao/123/1-new.jpg")
         );
+    }
+
+    #[test]
+    fn media_download_requires_explicit_source_and_rights_confirmation() {
+        let directory = tempdir().expect("app data directory");
+        fs::create_dir_all(directory.path().join("database")).expect("database dir");
+        let db = directory.path().join("database/workbench.sqlite");
+        let mut connection = Connection::open(&db).expect("database");
+        apply_migrations(&mut connection).expect("migrations");
+        drop(connection);
+
+        let item = TaobaoItem {
+            item_id: "123".to_string(),
+            platform: "taobao".to_string(),
+        };
+        save_success(
+            directory.path(),
+            &item,
+            "https://item.taobao.com/item.htm?id=123",
+            &[test_review("rights-gate")],
+        )
+        .expect("save review");
+
+        let before = snapshot(directory.path(), &item).expect("snapshot before confirmation");
+        let media = before.media.first().expect("media candidate");
+        assert!(!media.rights_confirmed);
+        assert!(media.source_host.ends_with("alicdn.com"));
+        assert!(claim_media_download(directory.path(), media.id).is_err());
+
+        confirm_media_rights(directory.path(), media.id).expect("confirm source and rights");
+        let after = snapshot(directory.path(), &item).expect("snapshot after confirmation");
+        let confirmed = after
+            .media
+            .iter()
+            .find(|candidate| candidate.id == media.id)
+            .expect("confirmed media");
+        assert!(confirmed.rights_confirmed);
+
+        let claimed = claim_media_download(directory.path(), media.id).expect("claim download");
+        assert_eq!(claimed.status, "downloading");
+        assert!(claimed.rights_confirmed);
     }
 
     #[test]
