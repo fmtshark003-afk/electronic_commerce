@@ -112,8 +112,12 @@ fn validate_timestamp(timestamp: &str) -> Result<(), String> {
     let hour = timestamp[11..13].parse::<u32>().unwrap_or(99);
     let minute = timestamp[14..16].parse::<u32>().unwrap_or(99);
     let second = timestamp[17..19].parse::<u32>().unwrap_or(99);
-    if year == 0 || !(1..=12).contains(&month) || !(1..=31).contains(&day)
-        || hour > 23 || minute > 59 || second > 59
+    if year == 0
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
     {
         return Err("时间戳日期或时间超出有效范围".to_string());
     }
@@ -145,8 +149,8 @@ pub fn build_review_request(
         item_id: &item.item_id,
         source,
     };
-    let request_json = serde_json::to_string(&request)
-        .map_err(|_| "无法生成 TOP 评价请求参数".to_string())?;
+    let request_json =
+        serde_json::to_string(&request).map_err(|_| "无法生成 TOP 评价请求参数".to_string())?;
 
     let mut params = BTreeMap::new();
     params.insert("app_key".to_string(), app_key.to_string());
@@ -190,7 +194,7 @@ pub fn encode_form(params: &BTreeMap<String, String>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_review_request, canonical_payload, encode_form, hmac_md5, sign_params, SignMethod};
+    use super::{SignMethod, build_review_request, canonical_payload, encode_form, hmac_md5, sign_params};
     use std::collections::BTreeMap;
 
     #[test]
@@ -277,22 +281,28 @@ mod tests {
 
     #[test]
     fn rejects_invalid_request_metadata() {
-        assert!(build_review_request(
-            "12345678", "secret", "123", "source", "2026-99-99 25:61:61"
-        ).is_err());
-        assert!(build_review_request(
-            "12345678", "secret", "0", "source", "2026-12-03 09:44:00"
-        ).is_err());
-        assert!(build_review_request(
-            "12345678", "secret", "123", " ", "2026-12-03 09:44:00"
-        ).is_err());
+        assert!(
+            build_review_request("12345678", "secret", "123", "source", "2026-99-99 25:61:61")
+                .is_err()
+        );
+        assert!(
+            build_review_request("12345678", "secret", "0", "source", "2026-12-03 09:44:00")
+                .is_err()
+        );
+        assert!(
+            build_review_request("12345678", "secret", "123", " ", "2026-12-03 09:44:00")
+                .is_err()
+        );
     }
 
     #[test]
     fn form_encoding_preserves_utf8_and_escapes_json() {
         let mut params = BTreeMap::new();
         params.insert("format".to_string(), "json".to_string());
-        params.insert("req".to_string(), r#"{"item_id":"123","source":"测试"}"#.to_string());
+        params.insert(
+            "req".to_string(),
+            r#"{"item_id":"123","source":"测试"}"#.to_string(),
+        );
         let body = encode_form(&params);
         assert!(body.starts_with("format=json&req="));
         assert!(body.contains("%7B%22item_id%22%3A%22123%22"));
