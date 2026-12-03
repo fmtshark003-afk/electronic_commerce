@@ -3,7 +3,7 @@
 Candidate base: `work/g5-archive-fault-injection` at `d2afdba97594898476ccf1a407a661a3cb5524d3`  
 Combined validation branch: `work/g5-g3-combined-acceptance`
 
-This branch brings the G3 installer smoke tests onto the current G4/G5 application candidate. The earlier G3 3/3 pass on the separate R5 baseline branch is retained as historical evidence only; it does not substitute for this combined candidate run.
+This branch brings the G3 installer smoke tests onto the current G4/G5 application candidate. The earlier G3 3/3 pass was on PR #9's P1.1 candidate at `3d16d570b19db9a18845f0744963de9936c0daa3`; it validates that earlier P1.1 code, but it does not validate the later G4/G5 hardening changes and does not substitute for this combined candidate run.
 
 ## Automated validation (GitHub-hosted runners)
 
