@@ -55,10 +55,12 @@ function clearTaobaoResult() {
   taobaoError.value = "";
 }
 
-function recognizeTaobaoItem() {
+async function recognizeTaobaoItem() {
   clearTaobaoResult();
   try {
-    taobaoResult.value = parseTaobaoItem(taobaoInput.value);
+    taobaoResult.value = isDesktop.value
+      ? await invoke<TaobaoItem>("validate_taobao_item_input", { input: taobaoInput.value })
+      : parseTaobaoItem(taobaoInput.value);
   } catch (error) {
     taobaoError.value = error instanceof Error ? error.message : "无法识别商品链接";
   }

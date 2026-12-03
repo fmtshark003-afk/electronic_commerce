@@ -2,6 +2,7 @@ mod credential_store;
 mod file_store;
 mod local_data;
 mod logging;
+mod taobao_item;
 
 use serde::Serialize;
 use std::path::Path;
@@ -141,6 +142,12 @@ fn write_workspace_text(
     Ok(saved_path.to_string_lossy().into_owned())
 }
 
+
+#[tauri::command]
+fn validate_taobao_item_input(input: String) -> Result<taobao_item::TaobaoItem, String> {
+    taobao_item::parse(&input)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -162,7 +169,8 @@ pub fn run() {
             set_platform_credential,
             platform_credential_exists,
             delete_platform_credential,
-            write_workspace_text
+            write_workspace_text,
+            validate_taobao_item_input
         ])
         .run(tauri::generate_context!())
         .expect("failed to run the desktop application");
