@@ -76,7 +76,8 @@ jobs:
           @($msi + $exe) | ForEach-Object {
             if ($_.Length -eq 0) { throw 'Empty installer' }
             $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
+            $relativePath = "$($_.Directory.Name)/$($_.Name)"
+            "$hash  $relativePath"
           } | Set-Content -Encoding utf8 "$root/SHA256SUMS.txt"
 
       - name: Bundle macOS application
