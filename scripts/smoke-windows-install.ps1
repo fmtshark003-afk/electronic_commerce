@@ -50,8 +50,33 @@ function Start-And-CheckWorkbench {
     param([string]$Executable, [string]$Label)
     Write-Host "Launching $Label from $Executable"
     $process = Start-Process -FilePath $Executable -WorkingDirectory (Split-Path -Parent $Executable) -PassThru
-    Start-Sleep -Seconds 8
-    if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) { throw "$Label exited before the launch smoke-test window elapsed" }
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline) {
+        if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) {
+            throw "$Label exited during startup (PID $($process.Id), exit code $($process.ExitCode))"
+        }
+        if (Test-Path -LiteralPath $databasePath) { break }
+        Start-Sleep -Seconds 1
+    }
+    if (-not (Test-Path -LiteralPath $databasePath)) {
+        $running = Get-Process -Id $process.Id -ErrorAction SilentlyContinue |
+            Select-Object Id, ProcessName, Path, MainWindowHandle, StartTime
+        Write-Host "Expected app-data directory: $appDataDir"
+        Write-Host "APPDATA=$env:APPDATA; LOCALAPPDATA=$env:LOCALAPPDATA"
+        Write-Host "Launched process metadata: $($running | ConvertTo-Json -Compress)"
+        $discovered = @(
+            Get-ChildItem -Path $env:APPDATA, $env:LOCALAPPDATA -Filter "workbench.sqlite" -File -Recurse -ErrorAction SilentlyContinue |
+            Select-Object -First 5 -ExpandProperty FullName
+        )
+        Write-Host "Discovered SQLite candidates: $($discovered -join '; ')"
+        $recentEvents = @(
+            Get-WinEvent -FilterHashtable @{ LogName = "Application"; StartTime = (Get-Date).AddMinutes(-3) } -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -match "Application Error|\.NET Runtime|Windows Error Reporting" } |
+            Select-Object -First 10 TimeCreated, ProviderName, Id, LevelDisplayName, Message
+        )
+        if ($recentEvents.Count -gt 0) { Write-Host "Recent application events: $($recentEvents | ConvertTo-Json -Depth 4 -Compress)" }
+        throw "$Label stayed alive but did not initialize SQLite within 30 seconds"
+    }
     Assert-FirstLaunchData
     Stop-Process -Id $process.Id -Force
     $process.WaitForExit(5000) | Out-Null
