@@ -31,7 +31,10 @@ CREATE INDEX IF NOT EXISTS idx_taobao_reviews_item_last_seen
 CREATE TABLE IF NOT EXISTS taobao_review_media (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     review_id INTEGER NOT NULL REFERENCES taobao_reviews(id) ON DELETE CASCADE,
-    media_role TEXT NOT NULL CHECK(media_role IN ('review_image', 'append_image', 'review_video', 'append_video')),
+    media_role TEXT NOT NULL CHECK(media_role IN (
+            'review_image', 'append_image', 'review_video', 'append_video',
+            'review_video_cover', 'append_video_cover'
+        )),
     media_kind TEXT NOT NULL CHECK(media_kind IN ('image', 'video')),
     source_url TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending'

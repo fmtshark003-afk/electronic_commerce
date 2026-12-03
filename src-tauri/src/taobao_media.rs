@@ -60,7 +60,12 @@ fn public_ipv6(ip: Ipv6Addr) -> bool {
     }
     let segments = ip.segments();
     let global_unicast = (segments[0] & 0xe000) == 0x2000;
-    let documentation = segments[0] == 0x2001 && segments[1] == 0x0db8;
+    let documentation = (segments[0] == 0x2001 && segments[1] == 0x0db8)
+        || (segments[0] == 0x3fff && (segments[1] & 0xf000) == 0)
+        || (segments[0] == 0x2001
+            && ((segments[1] == 0x0002)
+                || (segments[1] & 0xfff0) == 0x0010
+                || (segments[1] & 0xfff0) == 0x0020));
     global_unicast
         && !documentation
         && !ip.is_loopback()
@@ -117,6 +122,51 @@ fn validate_media_url(raw_url: &str) -> Result<reqwest::Url, String> {
 
 fn is_webp_payload(bytes: &[u8]) -> bool {
     bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP"
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>()
+}
+
+fn persist_or_reuse(
+    workspace_root: &Path,
+    relative_path: &str,
+    bytes: &[u8],
+    expected_sha256: &str,
+) -> Result<(std::path::PathBuf, bool), String> {
+    let canonical_root = std::fs::canonicalize(workspace_root)
+        .map_err(|_| "无法解析素材保存目录".to_string())?;
+    let target = canonical_root.join(relative_path);
+
+    match std::fs::symlink_metadata(&target) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.is_file() {
+                return Err("素材目标已存在但不是普通文件，拒绝覆盖".to_string());
+            }
+            let parent = target
+                .parent()
+                .ok_or_else(|| "素材目标目录无效".to_string())?;
+            let canonical_parent = std::fs::canonicalize(parent)
+                .map_err(|_| "无法解析已存在的素材目录".to_string())?;
+            if !canonical_parent.starts_with(&canonical_root) {
+                return Err("已存在的素材目标超出工作目录范围".to_string());
+            }
+            let existing = std::fs::read(&target)
+                .map_err(|_| "无法校验已存在的素材文件".to_string())?;
+            if sha256_hex(&existing) != expected_sha256 {
+                return Err("同名素材文件的 SHA-256 不匹配，拒绝覆盖".to_string());
+            }
+            Ok((target, false))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let saved = file_store::atomic_write(workspace_root, relative_path, bytes)?;
+            Ok((saved, true))
+        }
+        Err(_) => Err("无法检查素材目标文件".to_string()),
+    }
 }
 
 fn inspect_payload(
@@ -274,11 +324,7 @@ pub async fn download_review_media(
         }
     };
 
-    let digest = Sha256::digest(&downloaded.bytes);
-    let sha256 = digest
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let sha256 = sha256_hex(&downloaded.bytes);
     let relative_path = format!(
         "assets/taobao/{}/{}-{}.{}",
         source.item_id,
@@ -287,16 +333,19 @@ pub async fn download_review_media(
         downloaded.extension
     );
 
-    let saved_path = file_store::atomic_write(workspace_dir, &relative_path, &downloaded.bytes)
-        .map_err(|error| {
-            let _ = review_store::fail_media_download(
-                app_data_dir,
-                media_id,
-                false,
-                "media_local_write_failed",
-            );
-            error
-        })?;
+    let (saved_path, created_file) =
+        match persist_or_reuse(workspace_dir, &relative_path, &downloaded.bytes, &sha256) {
+            Ok(result) => result,
+            Err(error) => {
+                let _ = review_store::fail_media_download(
+                    app_data_dir,
+                    media_id,
+                    false,
+                    "media_local_write_failed",
+                );
+                return Err(error);
+            }
+        };
 
     if let Err(error) = review_store::finish_media_download(
         app_data_dir,
@@ -306,7 +355,9 @@ pub async fn download_review_media(
         downloaded.bytes.len(),
         &sha256,
     ) {
-        let _ = std::fs::remove_file(&saved_path);
+        if created_file {
+            let _ = std::fs::remove_file(&saved_path);
+        }
         let _ = review_store::fail_media_download(
             app_data_dir,
             media_id,
@@ -328,8 +379,12 @@ pub async fn download_review_media(
 
 #[cfg(test)]
 mod tests {
-    use super::{allowed_media_host, inspect_payload, public_ip, validate_media_url};
+    use super::{
+        allowed_media_host, inspect_payload, persist_or_reuse, public_ip, sha256_hex,
+        validate_media_url,
+    };
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    use tempfile::tempdir;
 
     #[test]
     fn only_allows_known_taobao_cdn_hosts() {
@@ -368,6 +423,8 @@ mod tests {
             IpAddr::V6("fc00::1".parse().unwrap()),
             IpAddr::V6("fe80::1".parse().unwrap()),
             IpAddr::V6("2001:db8::1".parse().unwrap()),
+            IpAddr::V6("3fff::1".parse().unwrap()),
+            IpAddr::V6("2001:2::1".parse().unwrap()),
         ] {
             assert!(!public_ip(ip), "{ip}");
         }
@@ -379,6 +436,36 @@ mod tests {
         assert!(public_ip(IpAddr::V6(
             "2606:4700:4700::1111".parse().unwrap()
         )));
+    }
+
+    #[test]
+    fn reuses_only_existing_files_with_matching_hashes() {
+        let workspace = tempdir().expect("workspace");
+        let bytes = b"verified-media";
+        let hash = sha256_hex(bytes);
+        let relative = "assets/taobao/123/7-file.bin";
+        let first = file_store::atomic_write(workspace.path(), relative, bytes)
+            .expect("initial atomic write");
+        let (reused, created) =
+            persist_or_reuse(workspace.path(), relative, bytes, &hash).expect("reuse");
+        assert!(!created);
+        assert_eq!(first, reused);
+        assert!(persist_or_reuse(workspace.path(), relative, b"tampered", &hash).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_to_reuse_a_file_reached_through_a_symlinked_parent() {
+        use std::os::unix::fs::symlink;
+
+        let workspace = tempdir().expect("workspace");
+        let outside = tempdir().expect("outside");
+        symlink(outside.path(), workspace.path().join("assets")).expect("symlink");
+        let bytes = b"verified-media";
+        let hash = sha256_hex(bytes);
+        assert!(
+            persist_or_reuse(workspace.path(), "assets/taobao/123/7.bin", bytes, &hash).is_err()
+        );
     }
 
     #[test]

@@ -162,6 +162,8 @@ function mediaRoleLabel(role: string) {
     append_image: "追评图片",
     review_video: "主评视频",
     append_video: "追评视频",
+    review_video_cover: "主评视频封面",
+    append_video_cover: "追评视频封面",
   };
   return labels[role] ?? "评价媒体";
 }

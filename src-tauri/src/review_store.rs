@@ -169,9 +169,17 @@ fn insert_video_candidates(
     videos: &ReviewVideoList,
 ) -> Result<(), String> {
     if let Some(videos) = &videos.video {
+        let cover_role = if role == "review_video" {
+            "review_video_cover"
+        } else {
+            "append_video_cover"
+        };
         for video in videos {
             if let Some(url) = &video.url {
                 insert_media_candidate(transaction, review_id, role, "video", url)?;
+            }
+            if let Some(url) = &video.conver_url {
+                insert_media_candidate(transaction, review_id, cover_role, "image", url)?;
             }
         }
     }
@@ -616,7 +624,7 @@ mod tests {
             video_list: Some(ReviewVideoList {
                 video: Some(vec![ReviewVideo {
                     url: Some("https://video.alicdn.com/test.mp4".to_string()),
-                    conver_url: None,
+                    conver_url: Some("https://img.alicdn.com/cover.jpg".to_string()),
                     height: Some("720".to_string()),
                     width: Some("1280".to_string()),
                 }]),
@@ -661,14 +669,14 @@ mod tests {
         let snapshot = snapshot(directory.path(), &item).expect("snapshot");
         assert_eq!(snapshot.reviews.len(), 1);
         assert_eq!(snapshot.history.len(), 2);
-        assert_eq!(snapshot.media.len(), 2);
+        assert_eq!(snapshot.media.len(), 3);
         assert_eq!(
             snapshot
                 .media
                 .iter()
                 .filter(|m| m.media_kind == "image")
                 .count(),
-            1
+            2
         );
         assert_eq!(
             snapshot
