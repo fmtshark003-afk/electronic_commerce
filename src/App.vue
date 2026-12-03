@@ -100,6 +100,11 @@ function selectPage(pageId: string) {
   selected.value = pageId;
   if (pageId === "assets") {
     void loadTaobaoArchivedAssets();
+  } else if (pageId === "taobao" && taobaoResult.value) {
+    // The assets page reconciles files against SQLite. Refresh the selected
+    // item's snapshot when returning so newly detected missing/corrupt media
+    // becomes retryable immediately instead of leaving a stale "saved" row.
+    void loadTaobaoReviewSnapshot();
   }
 }
 
@@ -491,7 +496,7 @@ onMounted(async () => {
               <span class="card-link">进入选品 <b>→</b></span>
             </button>
 
-            <button class="workflow-card featured" type="button" @click="selected = 'taobao'">
+            <button class="workflow-card featured" type="button" @click="selectPage('taobao')">
               <div class="workflow-icon taobao-icon">▤</div>
               <div class="workflow-meta"><span>02 / 评价素材</span><span class="status-pill current">当前优先</span></div>
               <h3>淘宝评价</h3>
