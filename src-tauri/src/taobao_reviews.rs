@@ -180,7 +180,10 @@ fn http_status_error(status: reqwest::StatusCode) -> String {
             "淘宝开放平台请求频率受限（HTTP 429），请降低请求频率并稍后重试".to_string()
         }
         reqwest::StatusCode::SERVICE_UNAVAILABLE | reqwest::StatusCode::GATEWAY_TIMEOUT => {
-            format!("淘宝开放平台暂时不可用（HTTP {}），请稍后重试", status.as_u16())
+            format!(
+                "淘宝开放平台暂时不可用（HTTP {}），请稍后重试",
+                status.as_u16()
+            )
         }
         _ => format!("淘宝开放平台 HTTP 请求失败（状态码 {}）", status.as_u16()),
     }
@@ -240,9 +243,7 @@ pub async fn fetch_reviews(item_input: &str) -> Result<Vec<ReviewRecord>, String
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        MAX_RESPONSE_BYTES, TopQueryPermit, http_status_error, parse_review_response,
-    };
+    use super::{MAX_RESPONSE_BYTES, TopQueryPermit, http_status_error, parse_review_response};
     use reqwest::StatusCode;
 
     #[test]
