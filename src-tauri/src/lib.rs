@@ -215,6 +215,8 @@ fn list_taobao_media_assets(
     taobao_media::reconcile_archived_media(
         Path::new(&local.app_data_dir),
         Path::new(&local.workspace_dir),
+        None,
+        None,
     )?;
     review_store::list_archived_assets(Path::new(&local.app_data_dir), 500)
 }
@@ -230,6 +232,8 @@ fn get_taobao_review_snapshot(
     taobao_media::reconcile_archived_media(
         Path::new(&local.app_data_dir),
         Path::new(&local.workspace_dir),
+        Some(&item.item_id),
+        Some(&item.platform),
     )?;
     review_store::snapshot(Path::new(&local.app_data_dir), &item)
 }
