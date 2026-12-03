@@ -375,10 +375,7 @@ mod tests {
             .execute_batch(include_str!("../migrations/0002_app_settings.sql"))
             .expect("v2 schema");
         connection
-            .execute(
-                "INSERT INTO schema_migrations(version) VALUES (1), (2)",
-                [],
-            )
+            .execute("INSERT INTO schema_migrations(version) VALUES (1), (2)", [])
             .expect("v1/v2 migration records");
         connection
             .execute(
@@ -411,7 +408,9 @@ mod tests {
             )
             .expect("existing setting preserved");
         let version: i64 = connection
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row.get(0))
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
             .expect("schema version");
 
         assert_eq!(existing_item, "existing-123");
