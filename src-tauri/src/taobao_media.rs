@@ -137,8 +137,8 @@ fn persist_or_reuse(
     bytes: &[u8],
     expected_sha256: &str,
 ) -> Result<(std::path::PathBuf, bool), String> {
-    let canonical_root = std::fs::canonicalize(workspace_root)
-        .map_err(|_| "无法解析素材保存目录".to_string())?;
+    let canonical_root =
+        std::fs::canonicalize(workspace_root).map_err(|_| "无法解析素材保存目录".to_string())?;
     let target = canonical_root.join(relative_path);
 
     match std::fs::symlink_metadata(&target) {
@@ -154,8 +154,8 @@ fn persist_or_reuse(
             if !canonical_parent.starts_with(&canonical_root) {
                 return Err("已存在的素材目标超出工作目录范围".to_string());
             }
-            let existing = std::fs::read(&target)
-                .map_err(|_| "无法校验已存在的素材文件".to_string())?;
+            let existing =
+                std::fs::read(&target).map_err(|_| "无法校验已存在的素材文件".to_string())?;
             if sha256_hex(&existing) != expected_sha256 {
                 return Err("同名素材文件的 SHA-256 不匹配，拒绝覆盖".to_string());
             }
