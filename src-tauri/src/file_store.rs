@@ -10,6 +10,23 @@ pub fn atomic_write(
     relative_path: &str,
     contents: &[u8],
 ) -> Result<PathBuf, String> {
+    atomic_write_inner(workspace_root, relative_path, contents, false)
+}
+
+pub fn atomic_replace(
+    workspace_root: &Path,
+    relative_path: &str,
+    contents: &[u8],
+) -> Result<PathBuf, String> {
+    atomic_write_inner(workspace_root, relative_path, contents, true)
+}
+
+fn atomic_write_inner(
+    workspace_root: &Path,
+    relative_path: &str,
+    contents: &[u8],
+    replace_existing: bool,
+) -> Result<PathBuf, String> {
     if relative_path.trim().is_empty()
         || relative_path.contains('\\')
         || relative_path.contains(':')
@@ -46,7 +63,13 @@ pub fn atomic_write(
     let target = canonical_parent.join(file_name);
 
     match fs::symlink_metadata(&target) {
-        Ok(_) => return Err("目标文件已存在，为避免覆盖已拒绝写入".to_string()),
+        Ok(_) if !replace_existing => {
+            return Err("目标文件已存在，为避免覆盖已拒绝写入".to_string());
+        }
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            return Err("目标文件不是普通文件，拒绝替换".to_string());
+        }
+        Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return Err("无法检查目标文件".to_string()),
     }
@@ -61,9 +84,15 @@ pub fn atomic_write(
         .sync_all()
         .map_err(|_| "无法完成临时文件落盘".to_string())?;
 
-    temporary
-        .persist_noclobber(&target)
-        .map_err(|_| "无法原子提交文件，目标可能已存在".to_string())?;
+    if replace_existing {
+        temporary
+            .persist(&target)
+            .map_err(|_| "无法原子替换目标文件".to_string())?;
+    } else {
+        temporary
+            .persist_noclobber(&target)
+            .map_err(|_| "无法原子提交文件，目标可能已存在".to_string())?;
+    }
 
     Ok(target)
 }
@@ -144,6 +173,41 @@ mod tests {
 
         assert!(atomic_write(directory.path(), "exports/result.txt", b"second").is_err());
         assert_eq!(fs::read(&path).expect("read unchanged result"), b"first");
+    }
+
+    #[test]
+    fn atomically_replaces_an_existing_regular_file_only_when_explicitly_requested() {
+        let directory = tempdir().expect("temporary workspace");
+        let path = atomic_write(directory.path(), "assets/media.bin", b"corrupt")
+            .expect("write original file");
+
+        assert!(atomic_write(directory.path(), "assets/media.bin", b"new").is_err());
+        assert_eq!(fs::read(&path).expect("read unchanged file"), b"corrupt");
+
+        super::atomic_replace(directory.path(), "assets/media.bin", b"repaired")
+            .expect("replace corrupt file");
+        assert_eq!(fs::read(&path).expect("read repaired file"), b"repaired");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_replace_refuses_to_follow_a_symlink_target() {
+        use std::os::unix::fs::symlink;
+
+        let workspace = tempdir().expect("workspace");
+        let outside = tempdir().expect("outside");
+        fs::write(outside.path().join("secret.bin"), b"outside").expect("outside file");
+        symlink(
+            outside.path().join("secret.bin"),
+            workspace.path().join("link.bin"),
+        )
+        .expect("symlink target");
+
+        assert!(super::atomic_replace(workspace.path(), "link.bin", b"replacement").is_err());
+        assert_eq!(
+            fs::read(outside.path().join("secret.bin")).expect("read outside file"),
+            b"outside"
+        );
     }
 
     #[test]

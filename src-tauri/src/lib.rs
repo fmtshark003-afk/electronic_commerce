@@ -2,7 +2,9 @@ mod credential_store;
 mod file_store;
 mod local_data;
 mod logging;
+mod review_store;
 mod taobao_item;
+mod taobao_media;
 mod taobao_reviews;
 mod top_signing;
 
@@ -149,18 +151,161 @@ fn validate_taobao_item_input(input: String) -> Result<taobao_item::TaobaoItem, 
     taobao_item::parse(&input)
 }
 
+fn normalize_taobao_platform(item: &mut taobao_item::TaobaoItem) {
+    if item.platform == "unknown" {
+        item.platform = "taobao";
+    }
+}
+
+fn canonical_taobao_item_url(item: &taobao_item::TaobaoItem) -> String {
+    let host = if item.platform == "tmall" {
+        "detail.tmall.com"
+    } else {
+        "item.taobao.com"
+    };
+    format!("https://{host}/item.htm?id={}", item.item_id)
+}
+
 #[tauri::command]
 async fn fetch_taobao_reviews(
+    app: tauri::AppHandle,
     item_input: String,
-) -> Result<Vec<taobao_reviews::ReviewRecord>, String> {
+) -> Result<review_store::ReviewQuerySummary, String> {
+    let mut item = taobao_item::parse(&item_input)?;
+    normalize_taobao_platform(&mut item);
+    let source_url = canonical_taobao_item_url(&item);
+    let local = local_data::initialize(&app)?;
     let result = taobao_reviews::fetch_reviews(&item_input).await;
+
+    match result {
+        Ok(reviews) => {
+            let saved = review_store::save_success(
+                Path::new(&local.app_data_dir),
+                &item,
+                &source_url,
+                &reviews,
+            )?;
+            logging::record("INFO", "taobao_review_query", "taobao", "success", None);
+            Ok(saved)
+        }
+        Err(error) => {
+            let _ = review_store::record_failure(
+                Path::new(&local.app_data_dir),
+                &item,
+                &source_url,
+                &error,
+            );
+            logging::record(
+                "WARN",
+                "taobao_review_query",
+                "taobao",
+                "failed",
+                Some("taobao_review_query_error"),
+            );
+            Err(error)
+        }
+    }
+}
+
+#[tauri::command]
+fn list_taobao_media_assets(
+    app: tauri::AppHandle,
+) -> Result<Vec<review_store::ArchivedMediaAsset>, String> {
+    let local = local_data::initialize(&app)?;
+    taobao_media::reconcile_archived_media(
+        Path::new(&local.app_data_dir),
+        Path::new(&local.workspace_dir),
+        None,
+        None,
+    )?;
+    review_store::list_archived_assets(Path::new(&local.app_data_dir), 500)
+}
+
+#[tauri::command]
+fn get_taobao_review_snapshot(
+    app: tauri::AppHandle,
+    item_input: String,
+) -> Result<review_store::ReviewSnapshot, String> {
+    let mut item = taobao_item::parse(&item_input)?;
+    normalize_taobao_platform(&mut item);
+    let local = local_data::initialize(&app)?;
+    taobao_media::reconcile_archived_media(
+        Path::new(&local.app_data_dir),
+        Path::new(&local.workspace_dir),
+        Some(&item.item_id),
+        Some(&item.platform),
+    )?;
+    review_store::snapshot(Path::new(&local.app_data_dir), &item)
+}
+
+#[tauri::command]
+async fn download_taobao_review_media(
+    app: tauri::AppHandle,
+    media_id: i64,
+) -> Result<taobao_media::MediaDownloadResult, String> {
+    if media_id <= 0 {
+        return Err("媒体记录编号无效".to_string());
+    }
+    let local = local_data::initialize(&app)?;
+    let result = taobao_media::download_review_media(
+        Path::new(&local.app_data_dir),
+        Path::new(&local.workspace_dir),
+        media_id,
+    )
+    .await;
     logging::record(
         if result.is_ok() { "INFO" } else { "WARN" },
-        "taobao_review_query",
+        "taobao_review_media_download",
         "taobao",
         if result.is_ok() { "success" } else { "failed" },
         if result.is_err() {
-            Some("taobao_review_query_error")
+            Some("taobao_review_media_error")
+        } else {
+            None
+        },
+    );
+    result
+}
+
+#[tauri::command]
+fn confirm_taobao_review_media_rights(app: tauri::AppHandle, media_id: i64) -> Result<(), String> {
+    if media_id <= 0 {
+        return Err("媒体记录编号无效".to_string());
+    }
+    let local = local_data::initialize(&app)?;
+    let result = review_store::confirm_media_rights(Path::new(&local.app_data_dir), media_id);
+    logging::record(
+        if result.is_ok() { "INFO" } else { "WARN" },
+        "taobao_review_media_rights_confirmation",
+        "taobao",
+        if result.is_ok() { "success" } else { "failed" },
+        if result.is_err() {
+            Some("taobao_media_rights_confirmation_error")
+        } else {
+            None
+        },
+    );
+    result
+}
+
+#[tauri::command]
+fn confirm_taobao_archived_asset_rights(
+    app: tauri::AppHandle,
+    asset_id: i64,
+) -> Result<(), String> {
+    if asset_id <= 0 {
+        return Err("素材记录编号无效".to_string());
+    }
+    let local = local_data::initialize(&app)?;
+    let result =
+        review_store::confirm_archived_asset_rights(Path::new(&local.app_data_dir), asset_id);
+    logging::record(
+        if result.is_ok() { "INFO" } else { "WARN" },
+        "taobao_archived_asset_rights_confirmation",
+        "taobao",
+        if result.is_ok() { "success" } else { "failed" },
+        if result.is_err() {
+            Some("taobao_asset_rights_confirmation_error")
         } else {
             None
         },
@@ -191,7 +336,12 @@ pub fn run() {
             delete_platform_credential,
             write_workspace_text,
             validate_taobao_item_input,
-            fetch_taobao_reviews
+            fetch_taobao_reviews,
+            list_taobao_media_assets,
+            get_taobao_review_snapshot,
+            confirm_taobao_review_media_rights,
+            confirm_taobao_archived_asset_rights,
+            download_taobao_review_media
         ])
         .run(tauri::generate_context!())
         .expect("failed to run the desktop application");

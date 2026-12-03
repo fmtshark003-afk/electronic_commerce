@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build check (${{ matrix.os }})
@@ -73,11 +77,22 @@ jobs:
           $msi = @(Get-ChildItem "$root/msi" -Filter '*.msi' -File)
           $exe = @(Get-ChildItem "$root/nsis" -Filter '*.exe' -File)
           if ($msi.Count -ne 1 -or $exe.Count -ne 1) { throw 'Expected exactly one MSI and one NSIS installer' }
-          @($msi + $exe) | ForEach-Object {
-            if ($_.Length -eq 0) { throw 'Empty installer' }
-            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
-            "$hash  $($_.Name)"
-          } | Set-Content -Encoding utf8 "$root/SHA256SUMS.txt"
+          $entries = @(
+            [pscustomobject]@{ File = $msi[0]; RelativePath = "msi/$($msi[0].Name)" },
+            [pscustomobject]@{ File = $exe[0]; RelativePath = "nsis/$($exe[0].Name)" }
+          )
+          $manifestLines = foreach ($entry in $entries) {
+            if ($entry.File.Length -eq 0) { throw 'Empty installer' }
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $entry.File.FullName).Hash.ToLowerInvariant()
+            "$hash  $($entry.RelativePath)"
+          }
+          $manifestLines | Set-Content -Encoding utf8 "$root/SHA256SUMS.txt"
+          foreach ($entry in $entries) {
+            $line = $manifestLines | Where-Object { $_.EndsWith("  $($entry.RelativePath)") }
+            $expected = $line.Substring(0, 64)
+            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $entry.File.FullName).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) { throw "Checksum mismatch: $($entry.RelativePath)" }
+          }
 
       - name: Bundle macOS application
         if: runner.os == 'macOS'

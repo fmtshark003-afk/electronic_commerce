@@ -18,4 +18,5 @@ dmg="$root/dmg/CommerceWorkbench-${version}-${arch}-qa.dmg"
 hdiutil create -ov -format UDZO -volname 'Commerce Workbench QA' -srcfolder "$stage" "$dmg"
 hdiutil verify "$dmg"
 test -s "$dmg"
-(cd "$root/dmg" && shasum -a 256 "$(basename "$dmg")") > "$root/SHA256SUMS.txt"
+(cd "$root" && shasum -a 256 "dmg/$(basename "$dmg")") > "$root/SHA256SUMS.txt"
+(cd "$root" && shasum -a 256 -c SHA256SUMS.txt)

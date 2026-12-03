@@ -22,6 +22,12 @@ type TaobaoReviewVideo = { url?: string | null; conver_url?: string | null; heig
 type TaobaoReviewVideoList = { video?: TaobaoReviewVideo[] | null } | null;
 type TaobaoReviewAppend = { appended_word_content?: string | null; interval_day?: string | null; review_pic_path_list?: string[] | null; video_list?: TaobaoReviewVideoList };
 type TaobaoReview = { item_id?: string | null; sku_text?: string | null; review_word_content?: string | null; user_nick?: string | null; head_pic_url?: string | null; review_date?: string | null; review_pic_path_list?: string[] | null; append?: TaobaoReviewAppend | null; video_list?: TaobaoReviewVideoList };
+type TaobaoReviewQuerySummary = { queryId: number; returnedCount: number; insertedCount: number; storedCount: number };
+type TaobaoReviewHistory = { id: number; status: string; returnedCount: number; insertedCount: number; errorMessage: string | null; createdAt: string };
+type TaobaoReviewMedia = { id: number; reviewId: number; mediaRole: string; mediaKind: string; status: string; relativePath: string | null; byteSize: number | null; mimeType: string | null; errorCode: string | null; sourceHost: string; rightsConfirmed: boolean };
+type TaobaoReviewSnapshot = { reviews: TaobaoReview[]; history: TaobaoReviewHistory[]; media: TaobaoReviewMedia[]; storedCount: number };
+type TaobaoMediaDownloadResult = { mediaId: number; status: string; relativePath: string | null; byteSize: number | null; sha256: string | null; message: string };
+type TaobaoArchivedAsset = { id: number; itemId: string; platform: string; mediaType: string; relativePath: string; mimeType: string | null; byteSize: number; sha256: string; rightsConfirmed: boolean; integrityStatus: "pending" | "verified" | "missing" | "corrupt"; createdAt: string; mediaRole: string; sourceHost: string };
 
 type NavItem = {
   id: string;
@@ -61,10 +67,106 @@ const taobaoCredentialStatus = ref("尚未检查");
 const taobaoCredentialMessage = ref("");
 const taobaoCredentialBusy = ref(false);
 const taobaoReviews = ref<TaobaoReview[]>([]);
+const taobaoReviewHistory = ref<TaobaoReviewHistory[]>([]);
+const taobaoReviewMedia = ref<TaobaoReviewMedia[]>([]);
+const taobaoStoredCount = ref(0);
+const taobaoMediaBusyId = ref<number | null>(null);
+const taobaoArchivedAssets = ref<TaobaoArchivedAsset[]>([]);
+const taobaoAssetsBusy = ref(false);
+const taobaoAssetsError = ref("");
 const taobaoQueryBusy = ref(false);
 const taobaoQueryMessage = ref("");
 const taobaoQueryError = ref("");
+const pendingRightsMedia = ref<TaobaoReviewMedia | null>(null);
+const pendingRightsAsset = ref<TaobaoArchivedAsset | null>(null);
+const rightsConfirmChecked = ref(false);
+const rightsConfirmBusy = ref(false);
+const rightsConfirmError = ref("");
 
+function requestTaobaoMediaDownload(media: TaobaoReviewMedia) {
+  if (media.rightsConfirmed) {
+    void downloadTaobaoMedia(media.id);
+    return;
+  }
+  pendingRightsAsset.value = null;
+  pendingRightsMedia.value = media;
+  rightsConfirmChecked.value = false;
+  rightsConfirmError.value = "";
+}
+
+function requestArchivedAssetRightsConfirmation(asset: TaobaoArchivedAsset) {
+  pendingRightsMedia.value = null;
+  pendingRightsAsset.value = asset;
+  rightsConfirmChecked.value = false;
+  rightsConfirmError.value = "";
+}
+
+function closeRightsConfirmation() {
+  if (rightsConfirmBusy.value) return;
+  pendingRightsMedia.value = null;
+  pendingRightsAsset.value = null;
+  rightsConfirmChecked.value = false;
+  rightsConfirmError.value = "";
+}
+
+async function confirmRightsAndContinue() {
+  if (!rightsConfirmChecked.value || rightsConfirmBusy.value) return;
+  rightsConfirmBusy.value = true;
+  rightsConfirmError.value = "";
+  try {
+    if (pendingRightsMedia.value) {
+      const mediaId = pendingRightsMedia.value.id;
+      await invoke("confirm_taobao_review_media_rights", { mediaId });
+      pendingRightsMedia.value = null;
+      rightsConfirmChecked.value = false;
+      await loadTaobaoReviewSnapshot();
+      await downloadTaobaoMedia(mediaId);
+    } else if (pendingRightsAsset.value) {
+      const assetId = pendingRightsAsset.value.id;
+      await invoke("confirm_taobao_archived_asset_rights", { assetId });
+      pendingRightsAsset.value = null;
+      rightsConfirmChecked.value = false;
+      await loadTaobaoArchivedAssets();
+    }
+  } catch (error) {
+    rightsConfirmError.value = error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "保存权限确认失败，请重试。";
+  } finally {
+    rightsConfirmBusy.value = false;
+  }
+}
+
+async function loadTaobaoArchivedAssets() {
+  if (!isDesktop.value || taobaoAssetsBusy.value) return;
+  taobaoAssetsBusy.value = true;
+  taobaoAssetsError.value = "";
+  try {
+    taobaoArchivedAssets.value = await invoke<TaobaoArchivedAsset[]>("list_taobao_media_assets");
+  } catch (error) {
+    taobaoAssetsError.value = error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "无法读取本地素材库。";
+  } finally {
+    taobaoAssetsBusy.value = false;
+  }
+}
+
+function selectPage(pageId: string) {
+  selected.value = pageId;
+  if (pageId === "assets") {
+    void loadTaobaoArchivedAssets();
+  } else if (pageId === "taobao" && taobaoResult.value) {
+    // The assets page reconciles files against SQLite. Refresh the selected
+    // item's snapshot when returning so newly detected missing/corrupt media
+    // becomes retryable immediately instead of leaving a stale "saved" row.
+    void loadTaobaoReviewSnapshot();
+  }
+}
 
 async function refreshTaobaoCredentials() {
   if (!isDesktop.value) {
@@ -121,8 +223,76 @@ function clearTaobaoResult() {
   taobaoResult.value = null;
   taobaoError.value = "";
   taobaoReviews.value = [];
+  taobaoReviewHistory.value = [];
+  taobaoReviewMedia.value = [];
+  taobaoStoredCount.value = 0;
   taobaoQueryMessage.value = "";
   taobaoQueryError.value = "";
+}
+
+async function loadTaobaoReviewSnapshot() {
+  if (!isDesktop.value || !taobaoResult.value) return;
+  try {
+    const snapshot = await invoke<TaobaoReviewSnapshot>("get_taobao_review_snapshot", {
+      itemInput: taobaoInput.value,
+    });
+    taobaoReviews.value = snapshot.reviews;
+    taobaoReviewHistory.value = snapshot.history;
+    taobaoReviewMedia.value = snapshot.media;
+    taobaoStoredCount.value = snapshot.storedCount;
+  } catch (error) {
+    taobaoQueryError.value = error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "无法读取本地评价历史。";
+  }
+}
+
+function mediaRoleLabel(role: string) {
+  const labels: Record<string, string> = {
+    review_image: "主评图片",
+    append_image: "追评图片",
+    review_video: "主评视频",
+    append_video: "追评视频",
+    review_video_cover: "主评视频封面",
+    append_video_cover: "追评视频封面",
+  };
+  return labels[role] ?? "评价媒体";
+}
+
+function mediaStatusLabel(status: string) {
+  const labels: Record<string, string> = {
+    pending: "待下载",
+    downloading: "下载中",
+    saved: "已归档",
+    failed: "下载失败",
+    blocked: "安全策略阻止",
+  };
+  return labels[status] ?? status;
+}
+
+async function downloadTaobaoMedia(mediaId: number) {
+  if (!isDesktop.value || taobaoMediaBusyId.value !== null) return;
+  taobaoMediaBusyId.value = mediaId;
+  taobaoQueryError.value = "";
+  try {
+    const result = await invoke<TaobaoMediaDownloadResult>("download_taobao_review_media", {
+      mediaId,
+    });
+    taobaoQueryMessage.value = result.message;
+    await loadTaobaoReviewSnapshot();
+    await loadTaobaoArchivedAssets();
+  } catch (error) {
+    taobaoQueryError.value = error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "媒体下载失败，请稍后重试。";
+    await loadTaobaoReviewSnapshot();
+  } finally {
+    taobaoMediaBusyId.value = null;
+  }
 }
 
 async function recognizeTaobaoItem() {
@@ -131,6 +301,9 @@ async function recognizeTaobaoItem() {
     taobaoResult.value = isDesktop.value
       ? await invoke<TaobaoItem>("validate_taobao_item_input", { input: taobaoInput.value })
       : parseTaobaoItem(taobaoInput.value);
+    if (taobaoResult.value && isDesktop.value) {
+      await loadTaobaoReviewSnapshot();
+    }
   } catch (error) {
     taobaoError.value = error instanceof Error ? error.message : typeof error === "string" ? error : "无法识别商品链接";
   }
@@ -148,19 +321,20 @@ async function queryTaobaoReviews() {
 
   taobaoQueryBusy.value = true;
   try {
-    const reviews = await invoke<TaobaoReview[]>("fetch_taobao_reviews", {
+    const summary = await invoke<TaobaoReviewQuerySummary>("fetch_taobao_reviews", {
       itemInput: taobaoInput.value,
     });
-    taobaoReviews.value = reviews;
-    taobaoQueryMessage.value = reviews.length
-      ? `查询成功，返回 ${reviews.length} 条评价。`
-      : "接口调用成功，但当前商品没有返回评价。";
+    await loadTaobaoReviewSnapshot();
+    taobaoQueryMessage.value = summary.returnedCount
+      ? `查询成功：返回 ${summary.returnedCount} 条，新增 ${summary.insertedCount} 条，本地累计 ${summary.storedCount} 条。`
+      : "接口调用成功，但当前商品没有返回评价。查询记录已保存。";
   } catch (error) {
     taobaoQueryError.value = error instanceof Error
       ? error.message
       : typeof error === "string"
         ? error
         : "评价查询失败，请检查凭证、source 和网络后重试。";
+    await loadTaobaoReviewSnapshot();
   } finally {
     taobaoQueryBusy.value = false;
   }
@@ -183,8 +357,8 @@ const pageDescriptions: Record<string, { title: string; description: string; sta
   },
   assets: {
     title: "本地素材库",
-    description: "统一管理本机素材、来源、文件校验信息和授权记录。",
-    status: "基础能力待实现",
+    description: "淘宝评价媒体已可归档到本机；统一素材筛选、预览和授权管理继续建设中。",
+    status: "P1.1 · 媒体归档已接入",
   },
   tasks: {
     title: "采集任务",
@@ -297,7 +471,7 @@ onMounted(async () => {
             class="nav-item"
             :class="{ active: selected === item.id }"
             type="button"
-            @click="selected = item.id"
+            @click="selectPage(item.id)"
           >
             <span class="nav-icon" aria-hidden="true">
               {{ navIcons[item.id] }}
@@ -382,7 +556,7 @@ onMounted(async () => {
               <span class="card-link">进入选品 <b>→</b></span>
             </button>
 
-            <button class="workflow-card featured" type="button" @click="selected = 'taobao'">
+            <button class="workflow-card featured" type="button" @click="selectPage('taobao')">
               <div class="workflow-icon taobao-icon">▤</div>
               <div class="workflow-meta"><span>02 / 评价素材</span><span class="status-pill current">当前优先</span></div>
               <h3>淘宝评价</h3>
@@ -390,7 +564,7 @@ onMounted(async () => {
               <span class="card-link">查看 POC <b>→</b></span>
             </button>
 
-            <button class="workflow-card" type="button" @click="selected = 'assets'">
+            <button class="workflow-card" type="button" @click="selectPage('assets')">
               <div class="workflow-icon assets-icon">▧</div>
               <div class="workflow-meta"><span>03 / 资产管理</span><span class="status-pill muted">准备中</span></div>
               <h3>本地素材库</h3>
@@ -477,6 +651,23 @@ onMounted(async () => {
           </div>
           <p v-if="taobaoQueryMessage" class="workspace-message" role="status">{{ taobaoQueryMessage }}</p>
           <p v-if="taobaoQueryError" class="workspace-warning" role="alert">{{ taobaoQueryError }}</p>
+          <section v-if="taobaoReviewHistory.length" class="review-history-section">
+            <div class="review-section-heading">
+              <div>
+                <h2>本地查询历史</h2>
+                <p>共保存 {{ taobaoStoredCount }} 条去重评价，最近保留 20 次查询记录。</p>
+              </div>
+              <button class="secondary-button" type="button" @click="loadTaobaoReviewSnapshot">刷新历史</button>
+            </div>
+            <div class="review-history-list">
+              <div v-for="entry in taobaoReviewHistory" :key="entry.id" class="review-history-row">
+                <span class="review-history-status" :class="entry.status">{{ entry.status === 'failed' ? '失败' : entry.status === 'empty' ? '无评价' : '成功' }}</span>
+                <span class="review-history-time">{{ entry.createdAt }}</span>
+                <span>返回 {{ entry.returnedCount }} 条 · 新增 {{ entry.insertedCount }} 条</span>
+                <span v-if="entry.errorMessage" class="review-history-error">{{ entry.errorMessage }}</span>
+              </div>
+            </div>
+          </section>
           <div v-if="taobaoReviews.length" class="review-results" aria-live="polite">
             <article v-for="(review, index) in taobaoReviews" :key="`${review.item_id || taobaoResult?.itemId}-${index}`" class="review-card">
               <header class="review-card-header">
@@ -497,7 +688,37 @@ onMounted(async () => {
               </div>
             </article>
           </div>
-          <p class="taobao-connection-note">目前已接入官方评价查询并展示主评、追评和媒体数量；图片/视频下载及本地归档将在下一阶段完成，不会自动抓取或转存媒体。</p>
+          <section v-if="taobaoReviewMedia.length" class="review-media-section">
+            <div class="review-section-heading">
+              <div>
+                <h2>评价媒体归档</h2>
+                <p>仅下载通过域名、DNS、公网地址、HTTPS、文件类型和大小校验的媒体。不会自动发布。</p>
+              </div>
+              <span class="status-pill muted">{{ taobaoReviewMedia.filter(media => media.status === 'saved').length }} / {{ taobaoReviewMedia.length }} 已归档</span>
+            </div>
+            <div class="review-media-list">
+              <div v-for="media in taobaoReviewMedia" :key="media.id" class="review-media-row">
+                <div class="review-media-copy">
+                  <strong>{{ mediaRoleLabel(media.mediaRole) }} · {{ media.mediaKind === 'video' ? '视频' : '图片' }}</strong>
+                  <span>{{ mediaStatusLabel(media.status) }}<template v-if="media.relativePath"> · {{ media.relativePath }}</template></span>
+                  <small>来源：{{ media.sourceHost }} · {{ media.rightsConfirmed ? '保存权限已确认' : '下载前需确认来源及保存权限' }}</small>
+                  <small v-if="media.byteSize">{{ (media.byteSize / 1024 / 1024).toFixed(2) }} MB · {{ media.mimeType }}</small>
+                  <small v-if="media.errorCode" class="review-history-error">{{ media.errorCode }}</small>
+                </div>
+                <button
+                  v-if="media.status !== 'saved' && media.status !== 'blocked'"
+                  class="secondary-button"
+                  type="button"
+                  :disabled="taobaoMediaBusyId !== null || media.status === 'downloading'"
+                  @click="requestTaobaoMediaDownload(media)"
+                >
+                  {{ taobaoMediaBusyId === media.id || media.status === 'downloading' ? '处理中...' : media.status === 'failed' ? '重试下载' : '下载并归档' }}
+                </button>
+                <span v-else class="review-media-complete">{{ media.status === 'saved' ? '已保存' : '已拦截' }}</span>
+              </div>
+            </div>
+          </section>
+          <p class="taobao-connection-note">评价记录已保存到本地 SQLite。媒体默认只登记，不自动下载；你可以逐项下载，文件会写入当前素材目录并保留 SHA-256 校验值。素材版权状态默认未确认。</p>
         </section>
       </div>
 
@@ -565,6 +786,56 @@ onMounted(async () => {
         </section>
       </div>
 
+      <div v-else-if="selected === 'assets'" class="page-content subpage-content">
+        <div class="subpage-heading">
+          <h1>本地素材库</h1>
+          <p>查看已归档的淘宝评价媒体。所有素材的版权确认状态单独记录，未确认素材不会自动发布。</p>
+        </div>
+        <section class="workspace-settings-card asset-library-card">
+          <div class="review-section-heading">
+            <div>
+              <h2>已归档素材</h2>
+              <p>{{ taobaoArchivedAssets.length }} 个淘宝媒体文件 · 保存于当前工作空间</p>
+            </div>
+            <button class="secondary-button" type="button" :disabled="taobaoAssetsBusy" @click="loadTaobaoArchivedAssets">
+              {{ taobaoAssetsBusy ? "正在刷新..." : "刷新素材库" }}
+            </button>
+          </div>
+          <p v-if="taobaoAssetsError" class="workspace-warning" role="alert">{{ taobaoAssetsError }}</p>
+          <div v-if="taobaoArchivedAssets.length" class="asset-library-list">
+            <article v-for="asset in taobaoArchivedAssets" :key="asset.id" class="asset-library-row">
+              <div class="asset-library-icon">{{ asset.mediaType === 'video' ? '▶' : '▧' }}</div>
+              <div class="asset-library-main">
+                <strong>{{ asset.platform === 'tmall' ? '天猫' : '淘宝' }} · {{ asset.mediaType === 'video' ? '视频素材' : '图片素材' }} · 商品 {{ asset.itemId || '未知' }}</strong>
+                <span>{{ asset.relativePath }}</span>
+                <small>{{ asset.mimeType || '类型未知' }} · {{ (asset.byteSize / 1024 / 1024).toFixed(2) }} MB · {{ asset.createdAt }}</small>
+                <code>SHA-256：{{ asset.sha256 }}</code>
+              </div>
+              <div class="asset-library-status">
+                <span class="rights-pill" :class="asset.rightsConfirmed ? 'confirmed' : 'unconfirmed'">
+                  {{ asset.rightsConfirmed ? '保存权限已确认' : '保存权限待确认' }}
+                </span>
+                <button
+                  v-if="!asset.rightsConfirmed && asset.integrityStatus !== 'missing' && asset.integrityStatus !== 'corrupt'"
+                  class="secondary-button asset-rights-button"
+                  type="button"
+                  @click="requestArchivedAssetRightsConfirmation(asset)"
+                >确认保存权限</button>
+                <span class="integrity-pill" :class="asset.integrityStatus">
+                  {{ asset.integrityStatus === 'pending' ? '待校验' : asset.integrityStatus === 'verified' ? '文件完整' : asset.integrityStatus === 'missing' ? '文件缺失' : '文件损坏' }}
+                </span>
+              </div>
+            </article>
+          </div>
+          <div v-else-if="!taobaoAssetsBusy" class="asset-library-empty">
+            <span>▧</span>
+            <strong>还没有归档素材</strong>
+            <p>先到「淘宝评价」识别商品并查询评价，再选择需要保存的图片或视频。</p>
+            <button class="back-button" type="button" @click="selectPage('taobao')">前往淘宝评价</button>
+          </div>
+        </section>
+      </div>
+
       <div v-else class="page-content subpage-content">
         <div class="subpage-heading">
           <div class="eyebrow">WORKSPACE MODULE</div>
@@ -580,5 +851,47 @@ onMounted(async () => {
         </div>
       </div>
     </main>
+    <div
+      v-if="pendingRightsMedia || pendingRightsAsset"
+      class="rights-confirm-backdrop"
+      role="presentation"
+      @click.self="closeRightsConfirmation"
+    >
+      <section class="rights-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="rights-confirm-title">
+        <div class="rights-confirm-eyebrow">SOURCE &amp; RIGHTS CHECK</div>
+        <h2 id="rights-confirm-title">确认素材来源与保存权限</h2>
+        <p class="rights-confirm-intro">下载或确认已有素材前，请核实来源和你对该内容的合法保存依据。</p>
+        <dl class="rights-confirm-details">
+          <div>
+            <dt>平台</dt>
+            <dd>{{ pendingRightsAsset?.platform === 'tmall' || taobaoResult?.platform === 'tmall' ? '天猫' : '淘宝' }}</dd>
+          </div>
+          <div>
+            <dt>商品 ID</dt>
+            <dd>{{ taobaoResult?.itemId || pendingRightsAsset?.itemId || '本地历史素材' }}</dd>
+          </div>
+          <div>
+            <dt>素材类型</dt>
+            <dd>{{ pendingRightsMedia ? mediaRoleLabel(pendingRightsMedia.mediaRole) : pendingRightsAsset?.mediaRole || '评价媒体' }} · {{ (pendingRightsMedia?.mediaKind || pendingRightsAsset?.mediaType) === 'video' ? '视频' : '图片' }}</dd>
+          </div>
+          <div>
+            <dt>来源域名</dt>
+            <dd>{{ pendingRightsMedia?.sourceHost || pendingRightsAsset?.sourceHost || '未知来源' }}</dd>
+          </div>
+        </dl>
+        <label class="rights-confirm-checkbox">
+          <input v-model="rightsConfirmChecked" type="checkbox" />
+          <span>我已核实上述来源，并确认具有合法依据保存该素材。</span>
+        </label>
+        <p class="rights-confirm-warning">此确认仅记录你的保存权限声明，不代表平台授予版权，也不自动授权商业使用、公开传播或再次发布。涉及他人肖像、隐私或受保护内容时，请先取得必要授权。</p>
+        <p v-if="rightsConfirmError" class="workspace-warning" role="alert">{{ rightsConfirmError }}</p>
+        <div class="rights-confirm-actions">
+          <button class="secondary-button" type="button" :disabled="rightsConfirmBusy" @click="closeRightsConfirmation">取消</button>
+          <button class="back-button" type="button" :disabled="!rightsConfirmChecked || rightsConfirmBusy" @click="confirmRightsAndContinue">
+            {{ rightsConfirmBusy ? '正在保存确认...' : pendingRightsMedia ? '确认并下载' : '确认保存权限' }}
+          </button>
+        </div>
+      </section>
+    </div>
   </div>
 </template>

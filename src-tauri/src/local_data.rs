@@ -148,7 +148,7 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
     })
 }
 
-fn apply_migrations(connection: &mut Connection) -> rusqlite::Result<()> {
+pub(crate) fn apply_migrations(connection: &mut Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migrations (
             version INTEGER PRIMARY KEY,
@@ -179,6 +179,41 @@ fn apply_migrations(connection: &mut Connection) -> rusqlite::Result<()> {
         transaction.execute(
             "INSERT INTO schema_migrations(version) VALUES (?1)",
             [2_i64],
+        )?;
+        transaction.commit()?;
+        current_version = 2;
+    }
+
+    if current_version < 3 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(include_str!("../migrations/0003_taobao_review_history.sql"))?;
+        transaction.execute(
+            "INSERT INTO schema_migrations(version) VALUES (?1)",
+            [3_i64],
+        )?;
+        transaction.commit()?;
+        current_version = 3;
+    }
+
+    if current_version < 4 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(include_str!("../migrations/0004_media_asset_integrity.sql"))?;
+        transaction.execute(
+            "INSERT INTO schema_migrations(version) VALUES (?1)",
+            [4_i64],
+        )?;
+        transaction.commit()?;
+        current_version = 4;
+    }
+
+    if current_version < 5 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(include_str!(
+            "../migrations/0005_review_media_rights_confirmation.sql"
+        ))?;
+        transaction.execute(
+            "INSERT INTO schema_migrations(version) VALUES (?1)",
+            [5_i64],
         )?;
         transaction.commit()?;
     }
@@ -289,9 +324,7 @@ fn set_private_file(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        apply_migrations, ensure_workspace_directories, initialize_at, resolve_workspace_directory,
-    };
+    use super::{apply_migrations, initialize_at, resolve_workspace_directory};
     use rusqlite::Connection;
     use std::fs;
     use tempfile::tempdir;
@@ -302,7 +335,7 @@ mod tests {
         let status = initialize_at(directory.path()).expect("initialize local data");
 
         assert!(status.database_ready);
-        assert_eq!(status.schema_version, 2);
+        assert_eq!(status.schema_version, 5);
         assert!(directory.path().join("database/workbench.sqlite").exists());
         assert!(directory.path().join("workspace/assets").is_dir());
         assert!(directory.path().join("workspace/exports").is_dir());
@@ -320,7 +353,7 @@ mod tests {
                 row.get::<_, i64>(0)
             })
             .expect("schema version");
-        assert_eq!(version, 2);
+        assert_eq!(version, 5);
 
         let table_count = connection
             .query_row(
@@ -334,13 +367,238 @@ mod tests {
                      'publish_jobs',
                      'plugin_registry',
                      'audit_events',
-                     'app_settings'
+                     'app_settings',
+                     'taobao_review_queries',
+                     'taobao_reviews',
+                     'taobao_review_media'
                    )",
                 [],
                 |row| row.get::<_, i64>(0),
             )
             .expect("table count");
-        assert_eq!(table_count, 8);
+        assert_eq!(table_count, 11);
+    }
+
+    #[test]
+    fn v2_database_migrates_through_v5_without_losing_existing_data() {
+        let mut connection = Connection::open_in_memory().expect("in-memory database");
+        connection
+            .execute_batch(
+                "CREATE TABLE schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );",
+            )
+            .expect("migration table");
+        connection
+            .execute_batch(include_str!("../migrations/0001_init.sql"))
+            .expect("v1 schema");
+        connection
+            .execute_batch(include_str!("../migrations/0002_app_settings.sql"))
+            .expect("v2 schema");
+        connection
+            .execute("INSERT INTO schema_migrations(version) VALUES (1), (2)", [])
+            .expect("v1/v2 migration records");
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', 'existing-123', 'https://item.taobao.com/item.htm?id=123')",
+                [],
+            )
+            .expect("existing source item");
+        connection
+            .execute(
+                "INSERT INTO app_settings(key, value) VALUES ('theme', 'light')",
+                [],
+            )
+            .expect("existing app setting");
+
+        apply_migrations(&mut connection).expect("v3 upgrade");
+
+        let existing_item: String = connection
+            .query_row(
+                "SELECT external_id FROM source_items WHERE external_id = 'existing-123'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("existing row preserved");
+        let existing_setting: String = connection
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = 'theme'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("existing setting preserved");
+        let version: i64 = connection
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
+            .expect("schema version");
+
+        assert_eq!(existing_item, "existing-123");
+        assert_eq!(existing_setting, "light");
+        assert_eq!(version, 5);
+    }
+
+    #[test]
+    fn v3_database_migrates_through_v5_without_changing_existing_assets() {
+        let mut connection = Connection::open_in_memory().expect("in-memory database");
+        connection
+            .execute_batch(
+                "CREATE TABLE schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );",
+            )
+            .expect("migration table");
+        connection
+            .execute_batch(include_str!("../migrations/0001_init.sql"))
+            .expect("v1 schema");
+        connection
+            .execute_batch(include_str!("../migrations/0002_app_settings.sql"))
+            .expect("v2 schema");
+        connection
+            .execute_batch(include_str!("../migrations/0003_taobao_review_history.sql"))
+            .expect("v3 schema");
+        connection
+            .execute(
+                "INSERT INTO schema_migrations(version) VALUES (1), (2), (3)",
+                [],
+            )
+            .expect("v1-v3 migration records");
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', 'legacy-asset-123', 'https://item.taobao.com/item.htm?id=123')",
+                [],
+            )
+            .expect("legacy source item");
+        let source_item_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO media_assets
+                 (source_item_id, platform, media_type, relative_path, original_url,
+                  mime_type, byte_size, sha256, rights_confirmed, rights_confirmed_at)
+                 VALUES (?1, 'taobao', 'image', 'assets/taobao/123/legacy.jpg',
+                         'https://img.alicdn.com/legacy.jpg', 'image/jpeg', 42, ?2, 1,
+                         '2026-12-01 12:00:00')",
+                rusqlite::params![source_item_id, "a".repeat(64)],
+            )
+            .expect("legacy media asset");
+        let asset_id = connection.last_insert_rowid();
+
+        apply_migrations(&mut connection).expect("v5 upgrade");
+
+        let (
+            relative_path,
+            byte_size,
+            sha256,
+            rights_confirmed,
+            rights_confirmed_at,
+            integrity_status,
+            integrity_checked_at,
+        ): (String, i64, String, i64, String, String, Option<String>) = connection
+            .query_row(
+                "SELECT relative_path, byte_size, sha256, rights_confirmed,
+                        rights_confirmed_at, integrity_status, integrity_checked_at
+                 FROM media_assets WHERE id = ?1",
+                [asset_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                },
+            )
+            .expect("read migrated media asset");
+        let version: i64 = connection
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
+            .expect("schema version");
+
+        assert_eq!(relative_path, "assets/taobao/123/legacy.jpg");
+        assert_eq!(byte_size, 42);
+        assert_eq!(sha256, "a".repeat(64));
+        assert_eq!(rights_confirmed, 1);
+        assert_eq!(rights_confirmed_at, "2026-12-01 12:00:00");
+        assert_eq!(integrity_status, "pending");
+        assert_eq!(integrity_checked_at, None);
+        assert_eq!(version, 5);
+    }
+
+    #[test]
+    fn v4_database_adds_review_media_rights_confirmation_with_safe_defaults() {
+        let mut connection = Connection::open_in_memory().expect("in-memory database");
+        connection
+            .execute_batch(
+                "CREATE TABLE schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );",
+            )
+            .expect("migration table");
+        connection
+            .execute_batch(include_str!("../migrations/0001_init.sql"))
+            .expect("v1 schema");
+        connection
+            .execute_batch(include_str!("../migrations/0002_app_settings.sql"))
+            .expect("v2 schema");
+        connection
+            .execute_batch(include_str!("../migrations/0003_taobao_review_history.sql"))
+            .expect("v3 schema");
+        connection
+            .execute_batch(include_str!("../migrations/0004_media_asset_integrity.sql"))
+            .expect("v4 schema");
+        connection
+            .execute(
+                "INSERT INTO schema_migrations(version) VALUES (1), (2), (3), (4)",
+                [],
+            )
+            .expect("v1-v4 migration records");
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', 'legacy-review-123', 'https://item.taobao.com/item.htm?id=123')",
+                [],
+            )
+            .expect("source item");
+        let source_item_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_reviews(source_item_id, review_fingerprint, raw_json)
+                 VALUES (?1, 'legacy-review', '{}')",
+                [source_item_id],
+            )
+            .expect("review");
+        let review_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_review_media(review_id, media_role, media_kind, source_url)
+                 VALUES (?1, 'review_image', 'image', 'https://img.alicdn.com/legacy.jpg')",
+                [review_id],
+            )
+            .expect("legacy review media");
+
+        apply_migrations(&mut connection).expect("v5 upgrade");
+
+        let (confirmed, confirmed_at, version): (i64, Option<String>, i64) = connection
+            .query_row(
+                "SELECT m.rights_confirmed, m.rights_confirmed_at,
+                        (SELECT MAX(version) FROM schema_migrations)
+                 FROM taobao_review_media m WHERE m.review_id = ?1",
+                [review_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("read migrated rights state");
+        assert_eq!(confirmed, 0);
+        assert_eq!(confirmed_at, None);
+        assert_eq!(version, 5);
     }
 
     #[cfg(unix)]
@@ -382,6 +640,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn custom_workspace_setup_does_not_change_root_directory_permissions() {
+        use super::ensure_workspace_directories;
         use std::os::unix::fs::PermissionsExt;
 
         let directory = tempdir().expect("custom workspace");
