@@ -96,8 +96,8 @@ pub fn parse_review_response(body: &[u8]) -> Result<Vec<ReviewRecord>, String> {
         return Err("淘宝接口响应为空或超过 10 MiB 限制".to_string());
     }
 
-    let envelope: TopEnvelope = serde_json::from_slice(body)
-        .map_err(|_| "淘宝接口返回的数据格式无法识别".to_string())?;
+    let envelope: TopEnvelope =
+        serde_json::from_slice(body).map_err(|_| "淘宝接口返回的数据格式无法识别".to_string())?;
 
     if let Some(error) = envelope.error_response {
         let code = error
@@ -277,7 +277,8 @@ mod tests {
 
     #[test]
     fn surfaces_top_level_api_errors_without_dumping_raw_payloads() {
-        let body = r#"{"error_response":{"code":15,"msg":"Forbidden","sub_msg":"source not allowed"}}"#;
+        let body =
+            r#"{"error_response":{"code":15,"msg":"Forbidden","sub_msg":"source not allowed"}}"#;
         let error = parse_review_response(body.as_bytes()).unwrap_err();
         assert!(error.contains("15"));
         assert!(error.contains("source not allowed"));
@@ -286,7 +287,11 @@ mod tests {
     #[test]
     fn rejects_non_success_result_codes() {
         let body = r#"{"pc_seo_review_query_response":{"result":{"code":401,"success":false,"message":"Invalid signature"}}}"#;
-        assert!(parse_review_response(body.as_bytes()).unwrap_err().contains("401"));
+        assert!(
+            parse_review_response(body.as_bytes())
+                .unwrap_err()
+                .contains("401")
+        );
     }
 
     #[test]
