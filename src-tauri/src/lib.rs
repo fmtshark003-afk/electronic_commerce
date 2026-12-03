@@ -2,6 +2,9 @@ mod credential_store;
 mod file_store;
 mod local_data;
 mod logging;
+mod taobao_item;
+mod taobao_reviews;
+mod top_signing;
 
 use serde::Serialize;
 use std::path::Path;
@@ -141,6 +144,30 @@ fn write_workspace_text(
     Ok(saved_path.to_string_lossy().into_owned())
 }
 
+#[tauri::command]
+fn validate_taobao_item_input(input: String) -> Result<taobao_item::TaobaoItem, String> {
+    taobao_item::parse(&input)
+}
+
+#[tauri::command]
+async fn fetch_taobao_reviews(
+    item_input: String,
+) -> Result<Vec<taobao_reviews::ReviewRecord>, String> {
+    let result = taobao_reviews::fetch_reviews(&item_input).await;
+    logging::record(
+        if result.is_ok() { "INFO" } else { "WARN" },
+        "taobao_review_query",
+        "taobao",
+        if result.is_ok() { "success" } else { "failed" },
+        if result.is_err() {
+            Some("taobao_review_query_error")
+        } else {
+            None
+        },
+    );
+    result
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -162,7 +189,9 @@ pub fn run() {
             set_platform_credential,
             platform_credential_exists,
             delete_platform_credential,
-            write_workspace_text
+            write_workspace_text,
+            validate_taobao_item_input,
+            fetch_taobao_reviews
         ])
         .run(tauri::generate_context!())
         .expect("failed to run the desktop application");

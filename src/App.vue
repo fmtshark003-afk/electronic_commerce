@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { parseTaobaoItem, type TaobaoItem } from "./domain/taobao-item.mjs";
 
 type AppStatus = {
   appName: string;
@@ -16,6 +17,11 @@ type LocalDataStatus = {
   workspaceCustom: boolean;
   workspaceWarning: string | null;
 };
+
+type TaobaoReviewVideo = { url?: string | null; conver_url?: string | null; height?: string | null; width?: string | null };
+type TaobaoReviewVideoList = { video?: TaobaoReviewVideo[] | null } | null;
+type TaobaoReviewAppend = { appended_word_content?: string | null; interval_day?: string | null; review_pic_path_list?: string[] | null; video_list?: TaobaoReviewVideoList };
+type TaobaoReview = { item_id?: string | null; sku_text?: string | null; review_word_content?: string | null; user_nick?: string | null; head_pic_url?: string | null; review_date?: string | null; review_pic_path_list?: string[] | null; append?: TaobaoReviewAppend | null; video_list?: TaobaoReviewVideoList };
 
 type NavItem = {
   id: string;
@@ -45,6 +51,120 @@ const workspaceDir = ref("");
 const workspaceCustom = ref(false);
 const workspaceWarning = ref("");
 const workspaceMessage = ref("");
+const taobaoInput = ref("");
+const taobaoResult = ref<TaobaoItem | null>(null);
+const taobaoError = ref("");
+const taobaoAppKey = ref("");
+const taobaoAppSecret = ref("");
+const taobaoSource = ref("");
+const taobaoCredentialStatus = ref("尚未检查");
+const taobaoCredentialMessage = ref("");
+const taobaoCredentialBusy = ref(false);
+const taobaoReviews = ref<TaobaoReview[]>([]);
+const taobaoQueryBusy = ref(false);
+const taobaoQueryMessage = ref("");
+const taobaoQueryError = ref("");
+
+
+async function refreshTaobaoCredentials() {
+  if (!isDesktop.value) {
+    taobaoCredentialStatus.value = "仅支持桌面端配置";
+    return;
+  }
+  try {
+    const [appKey, appSecret, source] = await Promise.all([
+      invoke<boolean>("platform_credential_exists", { platform: "taobao", credentialName: "app_key" }),
+      invoke<boolean>("platform_credential_exists", { platform: "taobao", credentialName: "app_secret" }),
+      invoke<boolean>("platform_credential_exists", { platform: "taobao", credentialName: "source" }),
+    ]);
+    const count = [appKey, appSecret, source].filter(Boolean).length;
+    taobaoCredentialStatus.value = count === 3 ? "三项配置齐全" : `已配置 ${count}/3 项`;
+  } catch {
+    taobaoCredentialStatus.value = "无法读取系统凭证库";
+  }
+}
+
+async function saveTaobaoCredentials() {
+  if (!isDesktop.value || taobaoCredentialBusy.value) return;
+  const entries = [
+    ["app_key", taobaoAppKey.value.trim()],
+    ["app_secret", taobaoAppSecret.value],
+    ["source", taobaoSource.value.trim()],
+  ] as const;
+  if (entries.some(([, value]) => !value.trim())) {
+    taobaoCredentialMessage.value = "请完整填写 AppKey、AppSecret 和管理员分配的 source。";
+    return;
+  }
+
+  taobaoCredentialBusy.value = true;
+  taobaoCredentialMessage.value = "";
+  try {
+    for (const [credentialName, secret] of entries) {
+      await invoke("set_platform_credential", {
+        platform: "taobao",
+        credentialName,
+        secret,
+      });
+    }
+    taobaoAppSecret.value = "";
+    taobaoCredentialMessage.value = "凭证已保存到本机系统安全凭证库。";
+    await refreshTaobaoCredentials();
+  } catch {
+    taobaoCredentialMessage.value = "保存未完整完成。请重新检查三项配置状态后再试。";
+    await refreshTaobaoCredentials();
+  } finally {
+    taobaoCredentialBusy.value = false;
+  }
+}
+
+function clearTaobaoResult() {
+  taobaoResult.value = null;
+  taobaoError.value = "";
+  taobaoReviews.value = [];
+  taobaoQueryMessage.value = "";
+  taobaoQueryError.value = "";
+}
+
+async function recognizeTaobaoItem() {
+  clearTaobaoResult();
+  try {
+    taobaoResult.value = isDesktop.value
+      ? await invoke<TaobaoItem>("validate_taobao_item_input", { input: taobaoInput.value })
+      : parseTaobaoItem(taobaoInput.value);
+  } catch (error) {
+    taobaoError.value = error instanceof Error ? error.message : typeof error === "string" ? error : "无法识别商品链接";
+  }
+}
+
+
+async function queryTaobaoReviews() {
+  if (!isDesktop.value || taobaoQueryBusy.value) return;
+  taobaoQueryError.value = "";
+  taobaoQueryMessage.value = "";
+  if (!taobaoResult.value) {
+    await recognizeTaobaoItem();
+    if (!taobaoResult.value) return;
+  }
+
+  taobaoQueryBusy.value = true;
+  try {
+    const reviews = await invoke<TaobaoReview[]>("fetch_taobao_reviews", {
+      itemInput: taobaoInput.value,
+    });
+    taobaoReviews.value = reviews;
+    taobaoQueryMessage.value = reviews.length
+      ? `查询成功，返回 ${reviews.length} 条评价。`
+      : "接口调用成功，但当前商品没有返回评价。";
+  } catch (error) {
+    taobaoQueryError.value = error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "评价查询失败，请检查凭证、source 和网络后重试。";
+  } finally {
+    taobaoQueryBusy.value = false;
+  }
+}
 
 const selectedPage = computed(
   () => navItems.find((item) => item.id === selected.value) ?? navItems[0],
@@ -58,7 +178,7 @@ const pageDescriptions: Record<string, { title: string; description: string; sta
   },
   taobao: {
     title: "淘宝评价",
-    description: "输入商品链接，查询评价与追评，并将有权保存的素材归档到本机。",
+    description: "通过淘宝开放平台查询商品评价、追评及媒体信息。",
     status: "P1 · 首个真实 POC",
   },
   assets: {
@@ -136,6 +256,7 @@ onMounted(async () => {
     appVersion.value = status.version;
     runtimeStatus.value = "桌面容器已连接";
     isDesktop.value = true;
+    await refreshTaobaoCredentials();
   } catch {
     runtimeStatus.value = "前端预览模式";
   }
@@ -326,6 +447,60 @@ onMounted(async () => {
         </footer>
       </div>
 
+      <div v-else-if="selected === 'taobao'" class="page-content subpage-content">
+        <div class="subpage-heading">
+          <h1>淘宝评价</h1>
+          <p>输入淘宝或天猫商品详情链接，先识别商品，再调用官方接口查询评价。</p>
+        </div>
+        <section class="workspace-settings-card">
+          <form class="taobao-input-form" @submit.prevent="recognizeTaobaoItem">
+            <label for="taobao-item-input">商品链接或 ID</label>
+            <input id="taobao-item-input" v-model="taobaoInput" type="text" maxlength="4096"
+              placeholder="https://item.taobao.com/item.htm?id=..." autocomplete="off"
+              @input="clearTaobaoResult" aria-describedby="taobao-input-help" :aria-invalid="!!taobaoError" />
+            <p id="taobao-input-help">支持完整商品详情链接或纯数字 ID。暂不支持短链接。</p>
+            <div class="workspace-actions">
+              <button class="back-button" type="submit" :disabled="!taobaoInput.trim()">识别商品</button>
+              <button class="secondary-button" type="button" @click="taobaoInput = ''; clearTaobaoResult()">清空</button>
+            </div>
+          </form>
+          <p v-if="taobaoError" class="workspace-warning" role="alert">{{ taobaoError }}</p>
+          <div v-if="taobaoResult" class="taobao-result" role="status">
+            <strong>已识别商品 ID</strong>
+            <code>{{ taobaoResult.itemId }}</code>
+            <span>{{ taobaoResult.platform === 'taobao' ? '淘宝' : taobaoResult.platform === 'tmall' ? '天猫' : '平台待确认' }}</span>
+          </div>
+          <div class="workspace-actions review-query-actions">
+            <button class="back-button" type="button" :disabled="!isDesktop || !taobaoResult || taobaoQueryBusy" @click="queryTaobaoReviews">
+              {{ taobaoQueryBusy ? "正在查询..." : "查询商品评价" }}
+            </button>
+          </div>
+          <p v-if="taobaoQueryMessage" class="workspace-message" role="status">{{ taobaoQueryMessage }}</p>
+          <p v-if="taobaoQueryError" class="workspace-warning" role="alert">{{ taobaoQueryError }}</p>
+          <div v-if="taobaoReviews.length" class="review-results" aria-live="polite">
+            <article v-for="(review, index) in taobaoReviews" :key="`${review.item_id || taobaoResult?.itemId}-${index}`" class="review-card">
+              <header class="review-card-header">
+                <strong>{{ review.user_nick || "匿名用户" }}</strong>
+                <span>{{ review.review_date || "时间未提供" }}</span>
+              </header>
+              <p v-if="review.sku_text" class="review-sku">规格：{{ review.sku_text }}</p>
+              <p class="review-content">{{ review.review_word_content || "未提供文字评价" }}</p>
+              <div class="review-media-counts">
+                主评图片 {{ review.review_pic_path_list?.length ?? 0 }} 张 · 视频 {{ review.video_list?.video?.length ?? 0 }} 个
+              </div>
+              <div v-if="review.append" class="review-append">
+                <strong>追加评价 <span v-if="review.append.interval_day">（{{ review.append.interval_day }} 天后）</span></strong>
+                <p>{{ review.append.appended_word_content || "未提供追评文字" }}</p>
+                <div class="review-media-counts">
+                  追评图片 {{ review.append.review_pic_path_list?.length ?? 0 }} 张 · 视频 {{ review.append.video_list?.video?.length ?? 0 }} 个
+                </div>
+              </div>
+            </article>
+          </div>
+          <p class="taobao-connection-note">目前已接入官方评价查询并展示主评、追评和媒体数量；图片/视频下载及本地归档将在下一阶段完成，不会自动抓取或转存媒体。</p>
+        </section>
+      </div>
+
       <div v-else-if="selected === 'settings'" class="page-content subpage-content">
         <div class="subpage-heading">
           <div class="eyebrow">APPLICATION SETTINGS</div>
@@ -358,6 +533,35 @@ onMounted(async () => {
               恢复默认
             </button>
           </div>
+        </section>
+        <section class="workspace-settings-card credential-settings-card">
+          <div class="workspace-settings-header">
+            <div>
+              <h2>淘宝开放平台凭证</h2>
+              <p>用于官方商品评价接口。请使用开放平台控制台分配的 AppKey、AppSecret 和 source。</p>
+            </div>
+            <span class="status-pill" :class="taobaoCredentialStatus === '三项配置齐全' ? 'current' : 'muted'">
+              {{ taobaoCredentialStatus }}
+            </span>
+          </div>
+          <form class="credential-form" @submit.prevent="saveTaobaoCredentials">
+            <label for="taobao-app-key">AppKey</label>
+            <input id="taobao-app-key" v-model="taobaoAppKey" autocomplete="off" placeholder="输入淘宝开放平台 AppKey" />
+            <label for="taobao-app-secret">AppSecret</label>
+            <input id="taobao-app-secret" v-model="taobaoAppSecret" type="password" autocomplete="new-password" placeholder="输入 AppSecret；保存后会清空" />
+            <label for="taobao-source">source（接口管理员分配）</label>
+            <input id="taobao-source" v-model="taobaoSource" autocomplete="off" placeholder="输入管理员分配的 source" />
+            <div class="workspace-actions">
+              <button class="back-button" type="submit" :disabled="!isDesktop || taobaoCredentialBusy">
+                {{ taobaoCredentialBusy ? "正在保存..." : "安全保存凭证" }}
+              </button>
+              <button class="secondary-button" type="button" :disabled="!isDesktop || taobaoCredentialBusy" @click="refreshTaobaoCredentials">
+                检查配置状态
+              </button>
+            </div>
+          </form>
+          <p v-if="taobaoCredentialMessage" class="workspace-message" role="status">{{ taobaoCredentialMessage }}</p>
+          <p class="taobao-connection-note">凭证只写入 Windows Credential Manager 或 macOS Keychain。界面不会读取或回显已保存的 AppSecret；当前检查仅确认三项是否存在，不代表真实 API 已连通。</p>
         </section>
       </div>
 
