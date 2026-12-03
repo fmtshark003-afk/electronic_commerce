@@ -684,16 +684,15 @@ pub fn confirm_archived_asset_rights(app_data_dir: &Path, asset_id: i64) -> Resu
             [asset_id],
         )
         .map_err(|_| "无法保存素材版权确认状态".to_string())?;
-    let confirmed_at: Option<String> = if changed == 1 {
+    let confirmed_at: String = if changed == 1 {
         connection
             .query_row(
                 "SELECT rights_confirmed_at FROM media_assets WHERE id = ?1",
                 [asset_id],
-                |row| row.get(0),
+                |row| row.get::<_, Option<String>>(0),
             )
-            .optional()
             .map_err(|_| "无法读取素材版权确认时间".to_string())?
-            .flatten()
+            .ok_or_else(|| "素材版权确认时间未能保存".to_string())?
     } else {
         let existing: Option<(i64, String, Option<String>)> = connection
             .query_row(
