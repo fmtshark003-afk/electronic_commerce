@@ -194,7 +194,9 @@ pub fn encode_form(params: &BTreeMap<String, String>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{SignMethod, build_review_request, canonical_payload, encode_form, hmac_md5, sign_params};
+    use super::{
+        SignMethod, build_review_request, canonical_payload, encode_form, hmac_md5, sign_params,
+    };
     use std::collections::BTreeMap;
 
     #[test]
@@ -214,17 +216,20 @@ mod tests {
     #[test]
     fn hmac_md5_matches_rfc_2202_vectors() {
         assert_eq!(
-            format!("{:x}", md5::Digest(hmac_md5(
-                b"key",
-                b"The quick brown fox jumps over the lazy dog"
-            ))),
+            format!(
+                "{:x}",
+                md5::Digest(hmac_md5(
+                    b"key",
+                    b"The quick brown fox jumps over the lazy dog"
+                ))
+            ),
             "80070713463e7749b90c2dc24911e275"
         );
         assert_eq!(
-            format!("{:x}", md5::Digest(hmac_md5(
-                b"Jefe",
-                b"what do ya want for nothing?"
-            ))),
+            format!(
+                "{:x}",
+                md5::Digest(hmac_md5(b"Jefe", b"what do ya want for nothing?"))
+            ),
             "750c783e6ab0b503eaa86e310a5db738"
         );
 
@@ -290,8 +295,7 @@ mod tests {
                 .is_err()
         );
         assert!(
-            build_review_request("12345678", "secret", "123", " ", "2026-12-03 09:44:00")
-                .is_err()
+            build_review_request("12345678", "secret", "123", " ", "2026-12-03 09:44:00").is_err()
         );
     }
 
