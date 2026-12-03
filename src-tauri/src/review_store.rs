@@ -48,6 +48,20 @@ pub struct ReviewSnapshot {
     pub stored_count: usize,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchivedMediaAsset {
+    pub id: i64,
+    pub item_id: String,
+    pub media_type: String,
+    pub relative_path: String,
+    pub mime_type: Option<String>,
+    pub byte_size: i64,
+    pub sha256: String,
+    pub rights_confirmed: bool,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct MediaDownloadSource {
     pub id: i64,
@@ -443,6 +457,41 @@ pub fn snapshot(app_data_dir: &Path, item: &TaobaoItem) -> Result<ReviewSnapshot
     })
 }
 
+pub fn list_archived_assets(
+    app_data_dir: &Path,
+    limit: usize,
+) -> Result<Vec<ArchivedMediaAsset>, String> {
+    let connection = open_database(app_data_dir)?;
+    let mut statement = connection
+        .prepare(
+            "SELECT a.id, COALESCE(s.external_id, ''), a.media_type, a.relative_path,
+                    a.mime_type, a.byte_size, a.sha256, a.rights_confirmed, a.created_at
+             FROM media_assets a
+             LEFT JOIN source_items s ON s.id = a.source_item_id
+             WHERE a.platform = 'taobao'
+             ORDER BY a.created_at DESC, a.id DESC
+             LIMIT ?1",
+        )
+        .map_err(|_| "无法准备素材库查询".to_string())?;
+    let rows = statement
+        .query_map([limit.clamp(1, 500) as i64], |row| {
+            Ok(ArchivedMediaAsset {
+                id: row.get(0)?,
+                item_id: row.get(1)?,
+                media_type: row.get(2)?,
+                relative_path: row.get(3)?,
+                mime_type: row.get(4)?,
+                byte_size: row.get(5)?,
+                sha256: row.get(6)?,
+                rights_confirmed: row.get::<_, i64>(7)? == 1,
+                created_at: row.get(8)?,
+            })
+        })
+        .map_err(|_| "无法读取素材库记录".to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "无法读取素材库记录".to_string())
+}
+
 pub fn claim_media_download(
     app_data_dir: &Path,
     media_id: i64,
@@ -630,6 +679,40 @@ mod tests {
                 }]),
             }),
         }
+    }
+
+    #[test]
+    fn lists_archived_assets_with_rights_unconfirmed_by_default() {
+        let directory = tempdir().expect("app data directory");
+        fs::create_dir_all(directory.path().join("database")).expect("database dir");
+        let db = directory.path().join("database/workbench.sqlite");
+        let mut connection = Connection::open(&db).expect("database");
+        apply_migrations(&mut connection).expect("migrations");
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', '123', 'https://item.taobao.com/item.htm?id=123')",
+                [],
+            )
+            .expect("source item");
+        let source_item_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO media_assets
+                 (source_item_id, platform, media_type, relative_path, original_url,
+                  mime_type, byte_size, sha256, rights_confirmed)
+                 VALUES (?1, 'taobao', 'image', 'assets/taobao/123/a.jpg',
+                         'https://img.alicdn.com/a.jpg', 'image/jpeg', 12, ?2, 0)",
+                params![source_item_id, "a".repeat(64)],
+            )
+            .expect("media asset");
+        drop(connection);
+
+        let assets = super::list_archived_assets(directory.path(), 50).expect("asset list");
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].item_id, "123");
+        assert_eq!(assets[0].relative_path, "assets/taobao/123/a.jpg");
+        assert!(!assets[0].rights_confirmed);
     }
 
     #[test]

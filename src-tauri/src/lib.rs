@@ -208,6 +208,14 @@ async fn fetch_taobao_reviews(
 }
 
 #[tauri::command]
+fn list_taobao_media_assets(
+    app: tauri::AppHandle,
+) -> Result<Vec<review_store::ArchivedMediaAsset>, String> {
+    let local = local_data::initialize(&app)?;
+    review_store::list_archived_assets(Path::new(&local.app_data_dir), 500)
+}
+
+#[tauri::command]
 fn get_taobao_review_snapshot(
     app: tauri::AppHandle,
     item_input: String,
@@ -271,6 +279,7 @@ pub fn run() {
             write_workspace_text,
             validate_taobao_item_input,
             fetch_taobao_reviews,
+            list_taobao_media_assets,
             get_taobao_review_snapshot,
             download_taobao_review_media
         ])

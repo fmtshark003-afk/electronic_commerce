@@ -357,6 +357,68 @@ mod tests {
         assert_eq!(table_count, 11);
     }
 
+    #[test]
+    fn version_three_migration_preserves_existing_v2_data() {
+        let mut connection = Connection::open_in_memory().expect("in-memory database");
+        connection
+            .execute_batch(
+                "CREATE TABLE schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );",
+            )
+            .expect("migration table");
+        connection
+            .execute_batch(include_str!("../migrations/0001_init.sql"))
+            .expect("v1 schema");
+        connection
+            .execute_batch(include_str!("../migrations/0002_app_settings.sql"))
+            .expect("v2 schema");
+        connection
+            .execute(
+                "INSERT INTO schema_migrations(version) VALUES (1), (2)",
+                [],
+            )
+            .expect("v1/v2 migration records");
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', 'existing-123', 'https://item.taobao.com/item.htm?id=123')",
+                [],
+            )
+            .expect("existing source item");
+        connection
+            .execute(
+                "INSERT INTO app_settings(key, value) VALUES ('theme', 'light')",
+                [],
+            )
+            .expect("existing app setting");
+
+        apply_migrations(&mut connection).expect("v3 upgrade");
+
+        let existing_item: String = connection
+            .query_row(
+                "SELECT external_id FROM source_items WHERE external_id = 'existing-123'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("existing row preserved");
+        let existing_setting: String = connection
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = 'theme'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("existing setting preserved");
+        let version: i64 = connection
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row.get(0))
+            .expect("schema version");
+
+        assert_eq!(existing_item, "existing-123");
+        assert_eq!(existing_setting, "light");
+        assert_eq!(version, 3);
+    }
+
     #[cfg(unix)]
     #[test]
     fn custom_workspace_with_symlink_child_falls_back_to_default() {

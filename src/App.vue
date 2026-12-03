@@ -27,6 +27,7 @@ type TaobaoReviewHistory = { id: number; status: string; returnedCount: number; 
 type TaobaoReviewMedia = { id: number; reviewId: number; mediaRole: string; mediaKind: string; status: string; relativePath: string | null; byteSize: number | null; mimeType: string | null; errorCode: string | null };
 type TaobaoReviewSnapshot = { reviews: TaobaoReview[]; history: TaobaoReviewHistory[]; media: TaobaoReviewMedia[]; storedCount: number };
 type TaobaoMediaDownloadResult = { mediaId: number; status: string; relativePath: string | null; byteSize: number | null; sha256: string | null; message: string };
+type TaobaoArchivedAsset = { id: number; itemId: string; mediaType: string; relativePath: string; mimeType: string | null; byteSize: number; sha256: string; rightsConfirmed: boolean; createdAt: string };
 
 type NavItem = {
   id: string;
@@ -70,10 +71,37 @@ const taobaoReviewHistory = ref<TaobaoReviewHistory[]>([]);
 const taobaoReviewMedia = ref<TaobaoReviewMedia[]>([]);
 const taobaoStoredCount = ref(0);
 const taobaoMediaBusyId = ref<number | null>(null);
+const taobaoArchivedAssets = ref<TaobaoArchivedAsset[]>([]);
+const taobaoAssetsBusy = ref(false);
+const taobaoAssetsError = ref("");
 const taobaoQueryBusy = ref(false);
 const taobaoQueryMessage = ref("");
 const taobaoQueryError = ref("");
 
+
+async function loadTaobaoArchivedAssets() {
+  if (!isDesktop.value || taobaoAssetsBusy.value) return;
+  taobaoAssetsBusy.value = true;
+  taobaoAssetsError.value = "";
+  try {
+    taobaoArchivedAssets.value = await invoke<TaobaoArchivedAsset[]>("list_taobao_media_assets");
+  } catch (error) {
+    taobaoAssetsError.value = error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "无法读取本地素材库。";
+  } finally {
+    taobaoAssetsBusy.value = false;
+  }
+}
+
+function selectPage(pageId: string) {
+  selected.value = pageId;
+  if (pageId === "assets") {
+    void loadTaobaoArchivedAssets();
+  }
+}
 
 async function refreshTaobaoCredentials() {
   if (!isDesktop.value) {
@@ -189,6 +217,7 @@ async function downloadTaobaoMedia(mediaId: number) {
     });
     taobaoQueryMessage.value = result.message;
     await loadTaobaoReviewSnapshot();
+    await loadTaobaoArchivedAssets();
   } catch (error) {
     taobaoQueryError.value = error instanceof Error
       ? error.message
@@ -240,6 +269,7 @@ async function queryTaobaoReviews() {
       : typeof error === "string"
         ? error
         : "评价查询失败，请检查凭证、source 和网络后重试。";
+    await loadTaobaoReviewSnapshot();
   } finally {
     taobaoQueryBusy.value = false;
   }
@@ -262,8 +292,8 @@ const pageDescriptions: Record<string, { title: string; description: string; sta
   },
   assets: {
     title: "本地素材库",
-    description: "统一管理本机素材、来源、文件校验信息和授权记录。",
-    status: "基础能力待实现",
+    description: "淘宝评价媒体已可归档到本机；统一素材筛选、预览和授权管理继续建设中。",
+    status: "P1.1 · 媒体归档已接入",
   },
   tasks: {
     title: "采集任务",
@@ -376,7 +406,7 @@ onMounted(async () => {
             class="nav-item"
             :class="{ active: selected === item.id }"
             type="button"
-            @click="selected = item.id"
+            @click="selectPage(item.id)"
           >
             <span class="nav-icon" aria-hidden="true">
               {{ navIcons[item.id] }}
@@ -469,7 +499,7 @@ onMounted(async () => {
               <span class="card-link">查看 POC <b>→</b></span>
             </button>
 
-            <button class="workflow-card" type="button" @click="selected = 'assets'">
+            <button class="workflow-card" type="button" @click="selectPage('assets')">
               <div class="workflow-icon assets-icon">▧</div>
               <div class="workflow-meta"><span>03 / 资产管理</span><span class="status-pill muted">准备中</span></div>
               <h3>本地素材库</h3>
@@ -687,6 +717,45 @@ onMounted(async () => {
           </form>
           <p v-if="taobaoCredentialMessage" class="workspace-message" role="status">{{ taobaoCredentialMessage }}</p>
           <p class="taobao-connection-note">凭证只写入 Windows Credential Manager 或 macOS Keychain。界面不会读取或回显已保存的 AppSecret；当前检查仅确认三项是否存在，不代表真实 API 已连通。</p>
+        </section>
+      </div>
+
+      <div v-else-if="selected === 'assets'" class="page-content subpage-content">
+        <div class="subpage-heading">
+          <h1>本地素材库</h1>
+          <p>查看已归档的淘宝评价媒体。所有素材的版权确认状态单独记录，未确认素材不会自动发布。</p>
+        </div>
+        <section class="workspace-settings-card asset-library-card">
+          <div class="review-section-heading">
+            <div>
+              <h2>已归档素材</h2>
+              <p>{{ taobaoArchivedAssets.length }} 个淘宝媒体文件 · 保存于当前工作空间</p>
+            </div>
+            <button class="secondary-button" type="button" :disabled="taobaoAssetsBusy" @click="loadTaobaoArchivedAssets">
+              {{ taobaoAssetsBusy ? "正在刷新..." : "刷新素材库" }}
+            </button>
+          </div>
+          <p v-if="taobaoAssetsError" class="workspace-warning" role="alert">{{ taobaoAssetsError }}</p>
+          <div v-if="taobaoArchivedAssets.length" class="asset-library-list">
+            <article v-for="asset in taobaoArchivedAssets" :key="asset.id" class="asset-library-row">
+              <div class="asset-library-icon">{{ asset.mediaType === 'video' ? '▶' : '▧' }}</div>
+              <div class="asset-library-main">
+                <strong>{{ asset.mediaType === 'video' ? '视频素材' : '图片素材' }} · 商品 {{ asset.itemId || '未知' }}</strong>
+                <span>{{ asset.relativePath }}</span>
+                <small>{{ asset.mimeType || '类型未知' }} · {{ (asset.byteSize / 1024 / 1024).toFixed(2) }} MB · {{ asset.createdAt }}</small>
+                <code>SHA-256：{{ asset.sha256 }}</code>
+              </div>
+              <span class="rights-pill" :class="asset.rightsConfirmed ? 'confirmed' : 'unconfirmed'">
+                {{ asset.rightsConfirmed ? '版权已确认' : '版权待确认' }}
+              </span>
+            </article>
+          </div>
+          <div v-else-if="!taobaoAssetsBusy" class="asset-library-empty">
+            <span>▧</span>
+            <strong>还没有归档素材</strong>
+            <p>先到「淘宝评价」识别商品并查询评价，再选择需要保存的图片或视频。</p>
+            <button class="back-button" type="button" @click="selectPage('taobao')">前往淘宝评价</button>
+          </div>
         </section>
       </div>
 
