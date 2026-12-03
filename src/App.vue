@@ -864,7 +864,7 @@ onMounted(async () => {
         <dl class="rights-confirm-details">
           <div>
             <dt>平台</dt>
-            <dd>{{ (pendingRightsMedia || pendingRightsAsset)?.platform === 'tmall' ? '天猫' : '淘宝' }}</dd>
+            <dd>{{ pendingRightsAsset?.platform === 'tmall' || taobaoResult?.platform === 'tmall' ? '天猫' : '淘宝' }}</dd>
           </div>
           <div>
             <dt>商品 ID</dt>
