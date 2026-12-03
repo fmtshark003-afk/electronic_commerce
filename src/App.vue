@@ -27,7 +27,7 @@ type TaobaoReviewHistory = { id: number; status: string; returnedCount: number; 
 type TaobaoReviewMedia = { id: number; reviewId: number; mediaRole: string; mediaKind: string; status: string; relativePath: string | null; byteSize: number | null; mimeType: string | null; errorCode: string | null };
 type TaobaoReviewSnapshot = { reviews: TaobaoReview[]; history: TaobaoReviewHistory[]; media: TaobaoReviewMedia[]; storedCount: number };
 type TaobaoMediaDownloadResult = { mediaId: number; status: string; relativePath: string | null; byteSize: number | null; sha256: string | null; message: string };
-type TaobaoArchivedAsset = { id: number; itemId: string; platform: string; mediaType: string; relativePath: string; mimeType: string | null; byteSize: number; sha256: string; rightsConfirmed: boolean; createdAt: string };
+type TaobaoArchivedAsset = { id: number; itemId: string; platform: string; mediaType: string; relativePath: string; mimeType: string | null; byteSize: number; sha256: string; rightsConfirmed: boolean; integrityStatus: "verified" | "missing" | "corrupt"; createdAt: string };
 
 type NavItem = {
   id: string;
@@ -745,9 +745,14 @@ onMounted(async () => {
                 <small>{{ asset.mimeType || '类型未知' }} · {{ (asset.byteSize / 1024 / 1024).toFixed(2) }} MB · {{ asset.createdAt }}</small>
                 <code>SHA-256：{{ asset.sha256 }}</code>
               </div>
-              <span class="rights-pill" :class="asset.rightsConfirmed ? 'confirmed' : 'unconfirmed'">
-                {{ asset.rightsConfirmed ? '版权已确认' : '版权待确认' }}
-              </span>
+              <div class="asset-library-status">
+                <span class="rights-pill" :class="asset.rightsConfirmed ? 'confirmed' : 'unconfirmed'">
+                  {{ asset.rightsConfirmed ? '版权已确认' : '版权待确认' }}
+                </span>
+                <span class="integrity-pill" :class="asset.integrityStatus">
+                  {{ asset.integrityStatus === 'verified' ? '文件完整' : asset.integrityStatus === 'missing' ? '文件缺失' : '文件损坏' }}
+                </span>
+              </div>
             </article>
           </div>
           <div v-else-if="!taobaoAssetsBusy" class="asset-library-empty">
