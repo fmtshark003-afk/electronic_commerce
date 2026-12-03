@@ -1,5 +1,6 @@
 use chrono::{FixedOffset, Utc};
-use md5::Digest;
+use hmac::{Hmac, Mac};
+use md5::{Digest, Md5};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -42,27 +43,20 @@ fn canonical_payload(params: &BTreeMap<String, String>) -> Result<Vec<u8>, Strin
     Ok(payload)
 }
 
-fn hmac_md5(key: &[u8], message: &[u8]) -> [u8; 16] {
-    const BLOCK_SIZE: usize = 64;
-    let mut key_block = [0_u8; BLOCK_SIZE];
+fn hmac_md5(key: &[u8], message: &[u8]) -> Vec<u8> {
+    let mut mac = Hmac::<Md5>::new_from_slice(key).expect("HMAC accepts keys of any length");
+    mac.update(message);
+    mac.finalize().into_bytes().to_vec()
+}
 
-    if key.len() > BLOCK_SIZE {
-        let digest = md5::compute(key);
-        key_block[..16].copy_from_slice(&digest.0);
-    } else {
-        key_block[..key.len()].copy_from_slice(key);
+fn hex_upper(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        output.push(HEX[(byte >> 4) as usize] as char);
+        output.push(HEX[(byte & 0x0f) as usize] as char);
     }
-
-    let mut inner = Vec::with_capacity(BLOCK_SIZE + message.len());
-    let mut outer = Vec::with_capacity(BLOCK_SIZE + 16);
-    for byte in key_block {
-        inner.push(byte ^ 0x36);
-        outer.push(byte ^ 0x5c);
-    }
-    inner.extend_from_slice(message);
-    let inner_digest = md5::compute(inner);
-    outer.extend_from_slice(&inner_digest.0);
-    md5::compute(outer).0
+    output
 }
 
 /// TOP-compatible signature. MD5/HMAC-MD5 is used only because this TOP API
@@ -83,12 +77,12 @@ pub fn sign_params(
             input.extend_from_slice(secret.as_bytes());
             input.extend_from_slice(&payload);
             input.extend_from_slice(secret.as_bytes());
-            md5::compute(input)
+            hex_upper(&Md5::digest(input))
         }
-        SignMethod::HmacMd5 => Digest(hmac_md5(secret.as_bytes(), &payload)),
+        SignMethod::HmacMd5 => hex_upper(&hmac_md5(secret.as_bytes(), &payload)),
     };
 
-    Ok(format!("{digest:x}").to_ascii_uppercase())
+    Ok(digest)
 }
 
 fn validate_timestamp(timestamp: &str) -> Result<(), String> {
@@ -228,8 +222,8 @@ mod tests {
         let mut params = BTreeMap::new();
         params.insert("payload".to_string(), "abc".to_string());
         assert_eq!(
-            format!("{:x}", md5::compute("abc")),
-            "900150983cd24fb0d6963f7d28e17f72"
+            hex_upper(&Md5::digest(b"abc")),
+            "900150983CD24FB0D6963F7D28E17F72"
         );
         assert_eq!(
             sign_params(&params, "secret", SignMethod::Md5).unwrap(),
@@ -240,21 +234,15 @@ mod tests {
     #[test]
     fn hmac_md5_matches_rfc_2202_vectors() {
         assert_eq!(
-            format!(
-                "{:x}",
-                md5::Digest(hmac_md5(
-                    b"key",
-                    b"The quick brown fox jumps over the lazy dog"
-                ))
-            ),
-            "80070713463e7749b90c2dc24911e275"
+            hex_upper(&hmac_md5(
+                b"key",
+                b"The quick brown fox jumps over the lazy dog"
+            )),
+            "80070713463E7749B90C2DC24911E275"
         );
         assert_eq!(
-            format!(
-                "{:x}",
-                md5::Digest(hmac_md5(b"Jefe", b"what do ya want for nothing?"))
-            ),
-            "750c783e6ab0b503eaa86e310a5db738"
+            hex_upper(&hmac_md5(b"Jefe", b"what do ya want for nothing?")),
+            "750C783E6AB0B503EAA86E310A5DB738"
         );
 
         let mut params = BTreeMap::new();

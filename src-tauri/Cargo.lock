@@ -696,7 +696,8 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "keyring",
- "md5",
+ "hmac",
+ "md-5",
  "reqwest",
  "rusqlite",
  "serde",
@@ -1875,10 +1876,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "md5"
-version = "0.7.0"
+name = "md-5"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "490cc448043f947bae3cbee9c203358d62dbee0db12107a74be5c30ccfd09771"
+checksum = "69b6441f590336821bb897fb28fc622898ccceb1d6cea3fde5ea86b090c4de98"
+dependencies = [
+ "cfg-if",
+ "digest",
+]
 
 [[package]]
 name = "memchr"
