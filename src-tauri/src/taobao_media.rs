@@ -84,9 +84,7 @@ fn public_ip(ip: IpAddr) -> bool {
     }
 }
 
-async fn resolve_public_addresses(
-    host: &str,
-) -> Result<Vec<SocketAddr>, (bool, String)> {
+async fn resolve_public_addresses(host: &str) -> Result<Vec<SocketAddr>, (bool, String)> {
     let resolved = tokio::time::timeout(Duration::from_secs(8), lookup_host((host, 443)))
         .await
         .map_err(|_| (false, "媒体域名 DNS 解析超时".to_string()))?
