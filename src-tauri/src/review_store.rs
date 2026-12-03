@@ -576,7 +576,8 @@ pub fn mark_media_integrity_failure(
         transaction
             .execute(
                 "UPDATE media_assets
-                 SET integrity_status = ?1, integrity_checked_at = CURRENT_TIMESTAMP
+                 SET integrity_status = ?1, integrity_checked_at = CURRENT_TIMESTAMP,
+                     rights_confirmed = 0, rights_confirmed_at = NULL
                  WHERE id = ?2",
                 params![integrity_status, asset_id],
             )
@@ -631,6 +632,80 @@ pub fn list_archived_assets(
         .map_err(|_| "无法读取素材库记录".to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|_| "无法读取素材库记录".to_string())
+}
+
+pub fn confirm_media_rights(app_data_dir: &Path, media_id: i64) -> Result<(), String> {
+    if media_id <= 0 {
+        return Err("媒体记录编号无效".to_string());
+    }
+    let connection = open_database(app_data_dir)?;
+    let changed = connection
+        .execute(
+            "UPDATE taobao_review_media
+             SET rights_confirmed = 1, rights_confirmed_at = CURRENT_TIMESTAMP,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?1 AND status IN ('pending', 'failed')",
+            [media_id],
+        )
+        .map_err(|_| "无法保存媒体来源及保存权限确认".to_string())?;
+    if changed == 1 {
+        return Ok(());
+    }
+
+    let existing: Option<(String, i64)> = connection
+        .query_row(
+            "SELECT status, rights_confirmed FROM taobao_review_media WHERE id = ?1",
+            [media_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|_| "无法核对媒体保存权限状态".to_string())?;
+    match existing {
+        Some((status, 1)) if matches!(status.as_str(), "pending" | "failed" | "saved") => Ok(()),
+        Some((status, _)) if status == "downloading" => {
+            Err("该媒体正在下载，不能重复确认".to_string())
+        }
+        Some(_) => Err("当前媒体状态不允许确认保存权限".to_string()),
+        None => Err("媒体记录不存在".to_string()),
+    }
+}
+
+pub fn confirm_archived_asset_rights(app_data_dir: &Path, asset_id: i64) -> Result<(), String> {
+    if asset_id <= 0 {
+        return Err("素材记录编号无效".to_string());
+    }
+    let connection = open_database(app_data_dir)?;
+    let changed = connection
+        .execute(
+            "UPDATE media_assets
+             SET rights_confirmed = 1, rights_confirmed_at = CURRENT_TIMESTAMP
+             WHERE id = ?1 AND platform IN ('taobao', 'tmall')
+               AND integrity_status IN ('pending', 'verified')",
+            [asset_id],
+        )
+        .map_err(|_| "无法保存素材版权确认状态".to_string())?;
+    if changed == 1 {
+        return Ok(());
+    }
+
+    let existing: Option<(i64, String)> = connection
+        .query_row(
+            "SELECT rights_confirmed, integrity_status
+             FROM media_assets
+             WHERE id = ?1 AND platform IN ('taobao', 'tmall')",
+            [asset_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|_| "无法核对素材版权状态".to_string())?;
+    match existing {
+        Some((1, status)) if matches!(status.as_str(), "pending" | "verified") => Ok(()),
+        Some((_, status)) if matches!(status.as_str(), "missing" | "corrupt") => {
+            Err("素材文件缺失或损坏，修复并重新校验后才能确认".to_string())
+        }
+        Some(_) => Err("当前素材状态不允许确认版权".to_string()),
+        None => Err("素材记录不存在".to_string()),
+    }
 }
 
 pub fn claim_media_download(
