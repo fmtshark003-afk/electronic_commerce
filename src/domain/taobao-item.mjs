@@ -10,7 +10,7 @@ function validatedId(value) {
 
 export function parseTaobaoItem(input) {
   if (typeof input !== 'string') throw new Error('请输入商品链接或 ID。');
-  if (/[\\u0000-\\u001F\\u007F]/.test(input)) throw new Error('链接包含不支持的字符。');
+  if (/[\u0000-\u001F\u007F]/.test(input)) throw new Error('链接包含不支持的字符。');
   const value = input.trim();
   if (!value || value.length > 4096) throw new Error('请输入有效的商品链接或 ID。');
   if (/^[0-9]+$/.test(value)) return { itemId: validatedId(value), platform: 'unknown' };
