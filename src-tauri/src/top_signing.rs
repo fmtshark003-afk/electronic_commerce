@@ -23,7 +23,7 @@ struct SeoReviewRequest<'a> {
 fn canonical_payload(params: &BTreeMap<String, String>) -> Result<Vec<u8>, String> {
     let mut payload = Vec::new();
     for (name, value) in params {
-        if name == "sign" || value.is_empty() {
+        if name == "sign" {
             continue;
         }
         if name.is_empty()
@@ -261,8 +261,9 @@ mod tests {
         let mut params = BTreeMap::new();
         params.insert("foo".to_string(), "1".to_string());
         params.insert("bar".to_string(), "2".to_string());
+        params.insert("empty".to_string(), "".to_string());
         params.insert("sign".to_string(), "must-not-be-signed".to_string());
-        assert_eq!(canonical_payload(&params).unwrap(), b"bar2foo1");
+        assert_eq!(canonical_payload(&params).unwrap(), b"bar2emptyfoo1");
     }
 
     #[test]

@@ -200,7 +200,7 @@ pub async fn fetch_reviews(item_input: &str) -> Result<Vec<ReviewRecord>, String
 
 #[cfg(test)]
 mod tests {
-    use super::parse_review_response;
+    use super::{MAX_RESPONSE_BYTES, parse_review_response};
 
     #[test]
     fn parses_official_wrapped_main_review_append_photos_and_videos() {
