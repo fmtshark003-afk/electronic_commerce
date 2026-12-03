@@ -10,7 +10,7 @@ on:
       - main
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -54,6 +54,20 @@ jobs:
 
       - name: Reconcile Cargo.lock for P1 dependencies (temporary)
         run: cargo check --manifest-path src-tauri/Cargo.toml
+
+      - name: Commit resolved Cargo.lock (temporary)
+        if: runner.os == 'Windows' && github.ref == 'refs/heads/work/p1-taobao-item-input'
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src-tauri/Cargo.lock
+          if git diff --cached --quiet; then
+            echo "Cargo.lock is already synchronized"
+            exit 0
+          fi
+          git commit -m "chore: resolve P1 Rust dependency lockfile"
+          git push origin HEAD:work/p1-taobao-item-input
 
       - name: Upload reconciled Cargo.lock (temporary)
         if: always() && runner.os == 'Windows'
