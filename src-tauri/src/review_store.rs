@@ -684,28 +684,51 @@ pub fn confirm_archived_asset_rights(app_data_dir: &Path, asset_id: i64) -> Resu
             [asset_id],
         )
         .map_err(|_| "无法保存素材版权确认状态".to_string())?;
-    if changed == 1 {
-        return Ok(());
-    }
-
-    let existing: Option<(i64, String)> = connection
-        .query_row(
-            "SELECT rights_confirmed, integrity_status
-             FROM media_assets
-             WHERE id = ?1 AND platform IN ('taobao', 'tmall')",
-            [asset_id],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()
-        .map_err(|_| "无法核对素材版权状态".to_string())?;
-    match existing {
-        Some((1, status)) if matches!(status.as_str(), "pending" | "verified") => Ok(()),
-        Some((_, status)) if matches!(status.as_str(), "missing" | "corrupt") => {
-            Err("素材文件缺失或损坏，修复并重新校验后才能确认".to_string())
+    let confirmed_at: Option<String> = if changed == 1 {
+        connection
+            .query_row(
+                "SELECT rights_confirmed_at FROM media_assets WHERE id = ?1",
+                [asset_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|_| "无法读取素材版权确认时间".to_string())?
+            .flatten()
+    } else {
+        let existing: Option<(i64, String, Option<String>)> = connection
+            .query_row(
+                "SELECT rights_confirmed, integrity_status, rights_confirmed_at
+                 FROM media_assets
+                 WHERE id = ?1 AND platform IN ('taobao', 'tmall')",
+                [asset_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(|_| "无法核对素材版权状态".to_string())?;
+        match existing {
+            Some((1, status, Some(confirmed_at)))
+                if matches!(status.as_str(), "pending" | "verified") =>
+            {
+                confirmed_at
+            }
+            Some((_, status, _)) if matches!(status.as_str(), "missing" | "corrupt") => {
+                return Err("素材文件缺失或损坏，修复并重新校验后才能确认".to_string());
+            }
+            Some(_) => return Err("当前素材状态不允许确认版权".to_string()),
+            None => return Err("素材记录不存在".to_string()),
         }
-        Some(_) => Err("当前素材状态不允许确认版权".to_string()),
-        None => Err("素材记录不存在".to_string()),
-    }
+    };
+
+    connection
+        .execute(
+            "UPDATE taobao_review_media
+             SET rights_confirmed = 1, rights_confirmed_at = ?1,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE media_asset_id = ?2 AND status = 'saved'",
+            params![confirmed_at, asset_id],
+        )
+        .map_err(|_| "无法同步评价媒体版权确认状态".to_string())?;
+    Ok(())
 }
 
 pub fn claim_media_download(
