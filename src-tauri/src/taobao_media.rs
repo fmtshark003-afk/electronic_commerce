@@ -620,7 +620,10 @@ mod tests {
             persist_or_reuse(workspace.path(), relative, expected, &hash)
                 .expect("repair corrupted file");
         assert!(!created);
-        assert_eq!(std::fs::read(&repaired_path).expect("read repaired file"), expected);
+        assert_eq!(
+            std::fs::read(&repaired_path).expect("read repaired file"),
+            expected
+        );
         assert_eq!(
             super::inspect_archived_file(workspace.path(), relative, expected.len() as i64, &hash)
                 .expect("verify repaired file"),
