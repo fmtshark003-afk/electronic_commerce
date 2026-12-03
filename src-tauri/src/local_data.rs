@@ -475,8 +475,15 @@ mod tests {
 
         apply_migrations(&mut connection).expect("v4 upgrade");
 
-        let (relative_path, byte_size, sha256, rights_confirmed, rights_confirmed_at,
-            integrity_status, integrity_checked_at): (
+        let (
+            relative_path,
+            byte_size,
+            sha256,
+            rights_confirmed,
+            rights_confirmed_at,
+            integrity_status,
+            integrity_checked_at,
+        ): (
             String,
             i64,
             String,
