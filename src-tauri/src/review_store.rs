@@ -522,7 +522,7 @@ pub fn mark_media_integrity_verified(app_data_dir: &Path, asset_id: i64) -> Resu
     connection
         .execute(
             "UPDATE media_assets
-             SET integrity_checked_at = CURRENT_TIMESTAMP
+             SET integrity_status = 'verified', integrity_checked_at = CURRENT_TIMESTAMP
              WHERE id = ?1 AND integrity_status IN ('pending', 'verified')",
             [asset_id],
         )
