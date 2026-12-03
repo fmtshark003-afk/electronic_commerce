@@ -4,9 +4,28 @@ use crate::top_signing::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
+static TOP_QUERY_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+struct TopQueryPermit;
+
+impl TopQueryPermit {
+    fn acquire() -> Result<Self, String> {
+        TOP_QUERY_IN_FLIGHT
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .map(|_| Self)
+            .map_err(|_| "已有淘宝评价查询正在进行，请稍后重试".to_string())
+    }
+}
+
+impl Drop for TopQueryPermit {
+    fn drop(&mut self) {
+        TOP_QUERY_IN_FLIGHT.store(false, Ordering::Release);
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReviewRecord {
@@ -69,6 +88,7 @@ struct TopData {
 #[derive(Debug, Deserialize)]
 struct TopError {
     code: Option<Value>,
+    sub_code: Option<String>,
     msg: Option<String>,
     sub_msg: Option<String>,
 }
@@ -100,18 +120,28 @@ pub fn parse_review_response(body: &[u8]) -> Result<Vec<ReviewRecord>, String> {
         serde_json::from_slice(body).map_err(|_| "淘宝接口返回的数据格式无法识别".to_string())?;
 
     if let Some(error) = envelope.error_response {
-        let code = error
-            .code
-            .as_ref()
-            .and_then(value_as_code)
-            .unwrap_or_else(|| "unknown".to_string());
+        let code = error.code.as_ref().and_then(value_as_code);
+        let sub_code = error.sub_code.as_deref().map(safe_message);
+        let code_label = match (code.as_deref(), sub_code.as_deref()) {
+            (Some(code), Some(sub_code)) => format!("{code}/{sub_code}"),
+            (Some(code), None) => code.to_string(),
+            (None, Some(sub_code)) => sub_code.to_string(),
+            (None, None) => "unknown".to_string(),
+        };
         let message = error
             .sub_msg
             .as_deref()
             .or(error.msg.as_deref())
             .map(safe_message)
             .unwrap_or_else(|| "请求被淘宝开放平台拒绝".to_string());
-        return Err(format!("淘宝接口错误 {code}: {message}"));
+        let guidance = match sub_code.as_deref() {
+            Some("isv.1000") => "；请检查请求参数",
+            Some("isv.1002") => "；请求并发过高，请降低并发并稍后重试",
+            Some("isv.1003") => "；商品 ID 无效，请检查商品链接",
+            Some("isv.1005") => "；平台服务暂时异常，请稍后重试",
+            _ => "",
+        };
+        return Err(format!("淘宝接口错误 {code_label}: {message}{guidance}"));
     }
 
     let api_response = envelope
@@ -144,7 +174,23 @@ pub fn parse_review_response(body: &[u8]) -> Result<Vec<ReviewRecord>, String> {
         .unwrap_or_default())
 }
 
+fn http_status_error(status: reqwest::StatusCode) -> String {
+    match status {
+        reqwest::StatusCode::TOO_MANY_REQUESTS => {
+            "淘宝开放平台请求频率受限（HTTP 429），请降低请求频率并稍后重试".to_string()
+        }
+        reqwest::StatusCode::SERVICE_UNAVAILABLE | reqwest::StatusCode::GATEWAY_TIMEOUT => {
+            format!(
+                "淘宝开放平台暂时不可用（HTTP {}），请稍后重试",
+                status.as_u16()
+            )
+        }
+        _ => format!("淘宝开放平台 HTTP 请求失败（状态码 {}）", status.as_u16()),
+    }
+}
+
 pub async fn fetch_reviews(item_input: &str) -> Result<Vec<ReviewRecord>, String> {
+    let _permit = TopQueryPermit::acquire()?;
     let timestamp = current_top_timestamp();
     let params = build_review_request_from_saved_credentials(item_input, &timestamp)?;
     let body = encode_form(&params);
@@ -171,10 +217,7 @@ pub async fn fetch_reviews(item_input: &str) -> Result<Vec<ReviewRecord>, String
         return Err("淘宝开放平台返回重定向，已阻止自动跳转".to_string());
     }
     if !status.is_success() {
-        return Err(format!(
-            "淘宝开放平台 HTTP 请求失败（状态码 {}）",
-            status.as_u16()
-        ));
+        return Err(http_status_error(status));
     }
     if response
         .content_length()
@@ -200,7 +243,8 @@ pub async fn fetch_reviews(item_input: &str) -> Result<Vec<ReviewRecord>, String
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_RESPONSE_BYTES, parse_review_response};
+    use super::{MAX_RESPONSE_BYTES, TopQueryPermit, http_status_error, parse_review_response};
+    use reqwest::StatusCode;
 
     #[test]
     fn parses_official_wrapped_main_review_append_photos_and_videos() {
@@ -277,11 +321,27 @@ mod tests {
 
     #[test]
     fn surfaces_top_level_api_errors_without_dumping_raw_payloads() {
-        let body =
-            r#"{"error_response":{"code":15,"msg":"Forbidden","sub_msg":"source not allowed"}}"#;
+        let body = r#"{"error_response":{"code":50,"sub_code":"isv.1002","msg":"Remote service error","sub_msg":"并发请求过高"}}"#;
         let error = parse_review_response(body.as_bytes()).unwrap_err();
-        assert!(error.contains("15"));
-        assert!(error.contains("source not allowed"));
+        assert!(error.contains("50/isv.1002"));
+        assert!(error.contains("并发请求过高"));
+        assert!(error.contains("降低并发"));
+        assert!(!error.contains("Remote service error"));
+    }
+
+    #[test]
+    fn reports_http_rate_limits_and_temporary_outages_clearly() {
+        assert!(http_status_error(StatusCode::TOO_MANY_REQUESTS).contains("请求频率受限"));
+        assert!(http_status_error(StatusCode::SERVICE_UNAVAILABLE).contains("暂时不可用"));
+        assert!(http_status_error(StatusCode::BAD_REQUEST).contains("状态码 400"));
+    }
+
+    #[test]
+    fn permits_only_one_top_query_at_a_time_and_releases_after_completion() {
+        let first = TopQueryPermit::acquire().expect("first query permit");
+        assert!(TopQueryPermit::acquire().is_err());
+        drop(first);
+        assert!(TopQueryPermit::acquire().is_ok());
     }
 
     #[test]

@@ -4,11 +4,30 @@ use reqwest::header::CONTENT_TYPE;
 use sha2::{Digest, Sha256};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::net::lookup_host;
 
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_VIDEO_BYTES: usize = 60 * 1024 * 1024;
+static MEDIA_DOWNLOAD_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+struct MediaDownloadPermit;
+
+impl MediaDownloadPermit {
+    fn acquire() -> Result<Self, String> {
+        MEDIA_DOWNLOAD_IN_FLIGHT
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .map(|_| Self)
+            .map_err(|_| "已有媒体下载正在进行，请稍后重试".to_string())
+    }
+}
+
+impl Drop for MediaDownloadPermit {
+    fn drop(&mut self) {
+        MEDIA_DOWNLOAD_IN_FLIGHT.store(false, Ordering::Release);
+    }
+}
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -453,6 +472,9 @@ pub async fn download_review_media(
     workspace_dir: &Path,
     media_id: i64,
 ) -> Result<MediaDownloadResult, String> {
+    // Enforce the single-download policy in Rust as well as in the UI. This
+    // prevents parallel invoke calls from bypassing the frontend busy state.
+    let _permit = MediaDownloadPermit::acquire()?;
     let source = review_store::claim_media_download(app_data_dir, media_id)?;
     if source.status == "saved" {
         return Ok(MediaDownloadResult {
@@ -534,12 +556,20 @@ pub async fn download_review_media(
 #[cfg(test)]
 mod tests {
     use super::{
-        allowed_media_host, inspect_payload, persist_or_reuse, public_ip, sha256_hex,
-        validate_media_url,
+        MediaDownloadPermit, allowed_media_host, inspect_payload, persist_or_reuse, public_ip,
+        sha256_hex, validate_media_url,
     };
     use crate::file_store;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use tempfile::tempdir;
+
+    #[test]
+    fn permits_only_one_media_download_at_a_time_and_releases_after_completion() {
+        let first = MediaDownloadPermit::acquire().expect("first media permit");
+        assert!(MediaDownloadPermit::acquire().is_err());
+        drop(first);
+        assert!(MediaDownloadPermit::acquire().is_ok());
+    }
 
     #[test]
     fn only_allows_known_taobao_cdn_hosts() {
