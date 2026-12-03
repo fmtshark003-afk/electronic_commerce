@@ -303,6 +303,99 @@ async fn fetch_media(
     })
 }
 
+fn inspect_archived_file(
+    workspace_root: &Path,
+    relative_path: &str,
+    expected_size: i64,
+    expected_sha256: &str,
+) -> Result<Option<&'static str>, String> {
+    use std::path::Component;
+
+    if relative_path.trim().is_empty()
+        || relative_path.contains('\\')
+        || relative_path.contains(':')
+    {
+        return Ok(Some("corrupt"));
+    }
+    let relative = Path::new(relative_path);
+    if relative.is_absolute()
+        || !relative
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return Ok(Some("corrupt"));
+    }
+
+    let root = std::fs::canonicalize(workspace_root)
+        .map_err(|_| "无法解析素材保存目录以检查归档文件".to_string())?;
+    let mut current = root.clone();
+    for (index, component) in relative.components().enumerate() {
+        let Component::Normal(name) = component else {
+            return Ok(Some("corrupt"));
+        };
+        current.push(name);
+        let metadata = match std::fs::symlink_metadata(&current) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Some("missing"));
+            }
+            Err(_) => return Err("无法读取归档文件元数据".to_string()),
+        };
+        if metadata.file_type().is_symlink()
+            || (index + 1 < relative.components().count() && !metadata.is_dir())
+            || (index + 1 == relative.components().count() && !metadata.is_file())
+        {
+            return Ok(Some("corrupt"));
+        }
+    }
+
+    let canonical_file = std::fs::canonicalize(&current)
+        .map_err(|_| "无法解析归档文件路径".to_string())?;
+    if !canonical_file.starts_with(&root) {
+        return Ok(Some("corrupt"));
+    }
+
+    let metadata = std::fs::metadata(&canonical_file)
+        .map_err(|_| "无法读取归档文件元数据".to_string())?;
+    if expected_size < 0 || metadata.len() != expected_size as u64 {
+        return Ok(Some("corrupt"));
+    }
+    if metadata.len() > MAX_VIDEO_BYTES as u64 {
+        return Ok(Some("corrupt"));
+    }
+    let bytes = std::fs::read(&canonical_file)
+        .map_err(|_| "无法读取归档文件进行 SHA-256 校验".to_string())?;
+    if sha256_hex(&bytes) != expected_sha256 {
+        return Ok(Some("corrupt"));
+    }
+    Ok(None)
+}
+
+pub fn reconcile_archived_media(
+    app_data_dir: &Path,
+    workspace_dir: &Path,
+) -> Result<usize, String> {
+    let records = review_store::list_saved_media_for_integrity(app_data_dir)?;
+    let mut failed = 0;
+    for record in records {
+        if let Some(integrity_status) = inspect_archived_file(
+            workspace_dir,
+            &record.relative_path,
+            record.byte_size,
+            &record.sha256,
+        )? {
+            review_store::mark_media_integrity_failure(
+                app_data_dir,
+                record.media_id,
+                record.asset_id,
+                integrity_status,
+            )?;
+            failed += 1;
+        }
+    }
+    Ok(failed)
+}
+
 pub async fn download_review_media(
     app_data_dir: &Path,
     workspace_dir: &Path,
@@ -481,6 +574,62 @@ mod tests {
         let hash = sha256_hex(bytes);
         assert!(
             persist_or_reuse(workspace.path(), "assets/taobao/123/7.bin", bytes, &hash).is_err()
+        );
+    }
+
+    #[test]
+    fn detects_missing_and_modified_archived_files() {
+        let workspace = tempdir().expect("workspace");
+        let bytes = b"verified-media";
+        let hash = sha256_hex(bytes);
+        let relative = "assets/taobao/123/7-file.bin";
+        file_store::atomic_write(workspace.path(), relative, bytes).expect("write file");
+
+        assert_eq!(
+            super::inspect_archived_file(workspace.path(), relative, bytes.len() as i64, &hash)
+                .expect("verify intact file"),
+            None
+        );
+        assert_eq!(
+            super::inspect_archived_file(workspace.path(), relative, (bytes.len() + 1) as i64, &hash)
+                .expect("detect size mismatch"),
+            Some("corrupt")
+        );
+
+        std::fs::write(workspace.path().join(relative), b"modified-media")
+            .expect("modify archived file");
+        assert_eq!(
+            super::inspect_archived_file(workspace.path(), relative, bytes.len() as i64, &hash)
+                .expect("detect hash mismatch"),
+            Some("corrupt")
+        );
+        std::fs::remove_file(workspace.path().join(relative)).expect("remove archived file");
+        assert_eq!(
+            super::inspect_archived_file(workspace.path(), relative, bytes.len() as i64, &hash)
+                .expect("detect missing file"),
+            Some("missing")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_archived_files_reached_through_symlinked_directories() {
+        use std::os::unix::fs::symlink;
+
+        let workspace = tempdir().expect("workspace");
+        let outside = tempdir().expect("outside");
+        std::fs::write(outside.path().join("file.bin"), b"verified-media").expect("write outside");
+        symlink(outside.path(), workspace.path().join("assets")).expect("symlink assets");
+        let hash = sha256_hex(b"verified-media");
+        assert_eq!(
+            super::inspect_archived_file(
+                workspace.path(),
+                "assets/file.bin",
+                b"verified-media".len() as i64,
+                &hash
+            )
+            .expect("inspect symlink path"),
+            Some("corrupt")
         );
     }
 
