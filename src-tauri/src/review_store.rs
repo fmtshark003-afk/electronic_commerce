@@ -1400,7 +1400,9 @@ mod tests {
 
         let media_id: i64 = Connection::open(&db)
             .expect("database")
-            .query_row("SELECT MIN(id) FROM taobao_review_media", [], |row| row.get(0))
+            .query_row("SELECT MIN(id) FROM taobao_review_media", [], |row| {
+                row.get(0)
+            })
             .expect("media id");
 
         confirm_media_rights(directory.path(), media_id).expect("confirm media rights");
@@ -1427,7 +1429,10 @@ mod tests {
             24,
             &"b".repeat(64),
         );
-        assert!(result.is_err(), "injected database failure must abort archive completion");
+        assert!(
+            result.is_err(),
+            "injected database failure must abort archive completion"
+        );
 
         let connection = Connection::open(&db).expect("database");
         let (status, asset_id, asset_count): (String, Option<i64>, i64) = connection
@@ -1441,8 +1446,14 @@ mod tests {
             )
             .expect("read rolled-back state");
         assert_eq!(status, "downloading");
-        assert!(asset_id.is_none(), "failed transaction must not link an asset");
-        assert_eq!(asset_count, 0, "failed transaction must not leave an asset row");
+        assert!(
+            asset_id.is_none(),
+            "failed transaction must not link an asset"
+        );
+        assert_eq!(
+            asset_count, 0,
+            "failed transaction must not leave an asset row"
+        );
         drop(connection);
 
         super::fail_media_download(
@@ -1454,17 +1465,21 @@ mod tests {
         .expect("mark failed archive as retryable");
 
         let connection = Connection::open(&db).expect("database");
-        let (status, error_code, asset_id, asset_count): (String, Option<String>, Option<i64>, i64) =
-            connection
-                .query_row(
-                    "SELECT status, error_code, media_asset_id,
-                            (SELECT COUNT(*) FROM media_assets)
-                     FROM taobao_review_media
-                     WHERE id = ?1",
-                    [media_id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-                )
-                .expect("read retryable state");
+        let (status, error_code, asset_id, asset_count): (
+            String,
+            Option<String>,
+            Option<i64>,
+            i64,
+        ) = connection
+            .query_row(
+                "SELECT status, error_code, media_asset_id,
+                        (SELECT COUNT(*) FROM media_assets)
+                 FROM taobao_review_media
+                 WHERE id = ?1",
+                [media_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .expect("read retryable state");
         assert_eq!(status, "failed");
         assert_eq!(error_code.as_deref(), Some("media_database_commit_failed"));
         assert!(asset_id.is_none());
