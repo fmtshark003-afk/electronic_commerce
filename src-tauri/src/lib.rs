@@ -19,7 +19,7 @@ fn write_startup_diagnostic_to(path: &Path, stage: &str, detail: Option<&str>) {
     };
     let entry = serde_json::json!({ "stage": stage, "detail": detail });
     if serde_json::to_writer(&mut file, &entry).is_ok() {
-        let _ = file.write_all(b"\\n");
+        let _ = file.write_all(b"\n");
         let _ = file.flush();
     }
 }
