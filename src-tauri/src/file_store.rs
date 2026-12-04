@@ -427,17 +427,19 @@ mod tests {
         }
 
         let workspace = tempdir().expect("workspace");
-        let child = std::process::Command::new(
-            std::env::current_exe().expect("current test executable"),
-        )
-        .arg("--exact")
-        .arg("file_store::tests::cleanup_recovers_temp_file_left_by_abrupt_process_exit")
-        .arg("--nocapture")
-        .env(WORKSPACE_ENV, workspace.path())
-        .spawn()
-        .expect("spawn crash simulation process");
+        let child =
+            std::process::Command::new(std::env::current_exe().expect("current test executable"))
+                .arg("--exact")
+                .arg("file_store::tests::cleanup_recovers_temp_file_left_by_abrupt_process_exit")
+                .arg("--nocapture")
+                .env(WORKSPACE_ENV, workspace.path())
+                .spawn()
+                .expect("spawn crash simulation process");
         let status = child.wait().expect("wait for crash simulation process");
-        assert!(status.success(), "crash simulation child must exit successfully");
+        assert!(
+            status.success(),
+            "crash simulation child must exit successfully"
+        );
 
         let removed = cleanup_stale_atomic_temps(workspace.path(), Duration::from_secs(600))
             .expect("recover stale temp file after child exit");
