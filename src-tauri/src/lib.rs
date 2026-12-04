@@ -161,7 +161,7 @@ fn write_workspace_text(
         Path::new(&initial.app_data_dir),
         cross_process_lock::LockDomain::MediaMutation,
     )?;
-    let status = local_data::initialize(&app)?;
+    let status = local_data::initialize_for_media_operation(&app)?;
     if status.workspace_warning.is_some() {
         return Err("当前素材目录不可用，请重新选择或恢复默认目录".to_string());
     }
@@ -243,7 +243,7 @@ fn list_taobao_media_assets(
     let initial = local_data::initialize(&app)?;
     let media_permit =
         taobao_media::MediaMutationPermit::acquire(Path::new(&initial.app_data_dir))?;
-    let local = local_data::initialize(&app)?;
+    let local = local_data::initialize_for_media_operation(&app)?;
     taobao_media::reconcile_archived_media(
         Path::new(&local.app_data_dir),
         Path::new(&local.workspace_dir),
@@ -264,7 +264,7 @@ fn get_taobao_review_snapshot(
     let initial = local_data::initialize(&app)?;
     let media_permit =
         taobao_media::MediaMutationPermit::acquire(Path::new(&initial.app_data_dir))?;
-    let local = local_data::initialize(&app)?;
+    let local = local_data::initialize_for_media_operation(&app)?;
     taobao_media::reconcile_archived_media(
         Path::new(&local.app_data_dir),
         Path::new(&local.workspace_dir),
@@ -309,7 +309,7 @@ async fn download_taobao_review_media(
     let initial = local_data::initialize(&app)?;
     let media_permit =
         taobao_media::MediaMutationPermit::acquire(Path::new(&initial.app_data_dir))?;
-    let local = local_data::initialize(&app)?;
+    let local = local_data::initialize_for_media_operation(&app)?;
     let result = taobao_media::download_review_media(
         Path::new(&local.app_data_dir),
         Path::new(&local.workspace_dir),
