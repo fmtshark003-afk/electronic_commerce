@@ -9,7 +9,27 @@ mod taobao_reviews;
 mod top_signing;
 
 use serde::Serialize;
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::Path;
+
+fn write_startup_diagnostic_to(path: &Path, stage: &str, detail: Option<&str>) {
+    let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else {
+        return;
+    };
+    let entry = serde_json::json!({ "stage": stage, "detail": detail });
+    if serde_json::to_writer(&mut file, &entry).is_ok() {
+        let _ = file.write_all(b"\\n");
+        let _ = file.flush();
+    }
+}
+
+fn startup_diagnostic(stage: &str, detail: Option<&str>) {
+    let Some(path) = std::env::var_os("ELECTRONIC_COMMERCE_STARTUP_DIAGNOSTICS") else {
+        return;
+    };
+    write_startup_diagnostic_to(Path::new(&path), stage, detail);
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -318,10 +338,19 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let status = local_data::initialize(app.handle()).map_err(std::io::Error::other)?;
+            startup_diagnostic("setup_started", None);
+            let status = local_data::initialize(app.handle()).map_err(|error| {
+                startup_diagnostic("local_data_initialization_failed", Some(&error));
+                std::io::Error::other(error)
+            })?;
+            startup_diagnostic("local_data_initialized", Some(&status.app_data_dir));
             let logs_dir = Path::new(&status.app_data_dir).join("logs");
-            logging::initialize(&logs_dir).map_err(std::io::Error::other)?;
+            logging::initialize(&logs_dir).map_err(|error| {
+                startup_diagnostic("logging_initialization_failed", Some(&error));
+                std::io::Error::other(error)
+            })?;
             logging::record("INFO", "application_started", "local", "success", None);
+            startup_diagnostic("application_started", Some(&status.app_data_dir));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -344,3 +373,35 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("failed to run the desktop application");
 }
+
+#[cfg(test)]
+mod startup_diagnostic_tests {
+    use super::write_startup_diagnostic_to;
+    use std::fs;
+    use std::path::Path;
+    use tempfile::tempdir;
+
+    #[test]
+    fn startup_diagnostics_record_each_stage_without_blocking_runtime() {
+        let directory = tempdir().expect("temporary diagnostics directory");
+        let path = directory.path().join("startup.jsonl");
+        write_startup_diagnostic_to(&path, "setup_started", None);
+        write_startup_diagnostic_to(&path, "local_data_initialization_failed", Some("无法创建应用数据目录"));
+
+        let contents = fs::read_to_string(&path).expect("read startup diagnostics");
+        let records = contents
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("valid JSON line"))
+            .collect::<Vec<_>>();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["stage"], "setup_started");
+        assert_eq!(records[1]["stage"], "local_data_initialization_failed");
+        assert_eq!(records[1]["detail"], "无法创建应用数据目录");
+    }
+
+    #[test]
+    fn unavailable_diagnostics_path_does_not_panic() {
+        write_startup_diagnostic_to(Path::new(""), "setup_started", None);
+    }
+}
+
