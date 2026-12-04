@@ -83,28 +83,33 @@ pub fn record(
         "errorCode": error_code.map(|value| redact_value("error_code", value))
     });
 
-    if let Some(logger) = LOGGER.get() {
-        if let Ok(mut state) = logger.lock() {
-            if state.day != day {
-                if let Ok(file) = open_log_file(&state.log_dir, day) {
-                    state.writer = BufWriter::new(file);
-                    state.day = day;
-                }
-            }
+    let Some(logger) = LOGGER.get() else {
+        return;
+    };
+    let Ok(mut state) = logger.lock() else {
+        return;
+    };
 
-            if serde_json::to_writer(&mut state.writer, &entry).is_ok() {
-                let _ = state.writer.write_all(b"\n");
-                let _ = state.writer.flush();
+    if state.day != day {
+        match open_log_file(&state.log_dir, day) {
+            Ok(file) => {
+                state.writer = BufWriter::new(file);
+                state.day = day;
             }
+            Err(_) => {}
         }
+    }
+
+    if serde_json::to_writer(&mut state.writer, &entry).is_ok() {
+        let _ = state.writer.write_all(b"\\n");
+        let _ = state.writer.flush();
     }
 }
 
 fn redact_value(field_name: &str, value: &str) -> String {
     let normalized = field_name
         .to_ascii_lowercase()
-        .replace('_', "")
-        .replace('-', "");
+        .replace(['_', '-'], "");
     let sensitive_markers = [
         "secret",
         "password",
