@@ -90,7 +90,9 @@ pub fn record(
         return;
     };
 
-    if state.day != day && let Ok(file) = open_log_file(&state.log_dir, day) {
+    if state.day != day
+        && let Ok(file) = open_log_file(&state.log_dir, day)
+    {
         state.writer = BufWriter::new(file);
         state.day = day;
     }
