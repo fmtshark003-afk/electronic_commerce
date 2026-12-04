@@ -2,7 +2,7 @@
 
 面向 Windows 与 macOS 的本地优先桌面工作台，用于整合经授权的电商选品、素材获取、媒体归档与平台发布能力。
 
-> 当前状态：P0 桌面工程骨架与安装包构建持续验收中。当前分支不代表正式发行版本；每项能力以代码、自动化测试和干净环境证据为准。
+> 当前状态：P0 桌面基础、P1.1 淘宝评价/媒体归档候选及 G3/G4/G5 自动化验收已进入跨平台 QA 阶段。PR #17 的 CI run #266 在候选提交 `a626422ed9ffca383327e4fe6210cb7f24d39eef` 上通过 Windows x64、macOS ARM64、macOS Intel 三个平台的构建与安装验收。该版本仍是未签名 QA 候选，不是正式发行版；真实设备与真实平台 POC 尚未完成。
 
 ## 产品与技术边界
 
@@ -22,17 +22,39 @@
 5. 抖音官方 OAuth 与发布能力。
 6. 小红书、微博及直播素材能力逐项核验后评估。
 
-## 当前已实现的 P0 基础
+## 已实现的候选能力
 
-- Tauri 2 + Vue 3 + TypeScript 桌面工程骨架。
-- Rust Core 健康检查 IPC。
-- 每日轮转 JSONL 结构化日志；日志字段白名单、敏感字段脱敏及本地文件权限控制。
-- 启动时创建本地数据目录和 SQLite 数据库。
+### P0 桌面基础
+
+- Tauri 2 + Vue 3 + TypeScript 桌面工程骨架及 Rust Core IPC。
+- 每日轮转 JSONL 结构化日志；敏感字段脱敏。
+- 启动时创建本地数据目录和 SQLite 数据库，当前 schema version 为 5。
 - 设置页支持原生文件夹选择器、持久化素材目录和恢复默认目录；不可用目录会安全回退并提示。
-- SQLite v2 schema migration 与核心元数据表（含应用设置）。
-- Windows Credential Manager / macOS Keychain 凭证存储抽象；前端只可查询存在状态，不能读取密钥。
-- 工作目录内相对路径校验、符号链接防护、临时文件写入、原子 no-clobber 提交；不会擅自修改用户选定根目录权限。
-- CI 覆盖 Windows x64、macOS ARM64、macOS Intel x64：前端构建、Rust 格式检查、Rust 编译、单元测试、Release 可执行程序构建及安装包打包。
+- Windows Credential Manager / macOS Keychain 凭证存储；前端只可查询存在状态，不能读取密钥。
+- 工作目录相对路径校验、符号链接防护、临时文件写入、原子 no-clobber 提交和过期临时文件恢复。
+
+### P1 / P1.1 淘宝评价候选
+
+- 淘宝/天猫商品链接及商品 ID 本地识别。
+- TOP 请求参数构造、HMAC-MD5 签名、表单编码和离线测试。
+- AppKey、AppSecret、管理员分配的 source 本机安全配置。
+- 官方 JSON 包装响应解析、评价/追评/媒体元数据映射及本地历史记录。
+- 下载前权利确认；媒体下载域名白名单、DNS 公网地址校验、禁止重定向、超时和大小限制。
+- MIME 与文件头校验、SHA-256、原子归档、文件完整性检查和失败重试。
+
+**边界：** 以上代码与 Mock/单元测试不等于真实淘宝联调。尚未使用真实 AppKey、AppSecret、source 验证平台侧权限、配额和线上响应；媒体下载也尚未取得真实数据链路证据。
+
+## 跨平台自动化验收
+
+PR #17 / CI run #266（候选 SHA `a626422ed9ffca383327e4fe6210cb7f24d39eef`）：
+
+| 平台 | 自动化验收 |
+|---|---|
+| Windows x64 | MSI / NSIS 安装、启动、SQLite 初始化、卸载及用户数据保留通过 |
+| macOS ARM64 | DMG 安装、启动、架构校验、应用替换、卸载及用户数据保留通过 |
+| macOS Intel x64 | DMG 安装、启动、架构校验、应用替换、卸载及用户数据保留通过 |
+
+CI 产物仅供内部 QA。真实 Windows 10/11、Apple Silicon 与 Intel Mac 设备验收仍未完成。
 
 ## 本地构建
 
@@ -41,13 +63,14 @@ npm ci
 npm run icon
 npm run build
 cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+cargo clippy --all-targets --locked --manifest-path src-tauri/Cargo.toml -- -D warnings
 cargo check --locked --manifest-path src-tauri/Cargo.toml
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 cargo build --locked --manifest-path src-tauri/Cargo.toml --release
 npm run tauri bundle -- --ci --no-sign
 ```
 
-CI 生成的 Windows/macOS 安装包仅用于内部 QA，当前不含 Windows 代码签名或 Apple Developer ID 签名/公证，不能视为可直接公开发行的正式安装包。
+当前 QA 包不含 Windows 代码签名或 Apple Developer ID 签名/公证，不能视为可直接公开发行的正式安装包。
 
 ## 明确不做
 
@@ -58,19 +81,21 @@ CI 生成的 Windows/macOS 安装包仅用于内部 QA，当前不含 Windows �
 
 ## 研发顺序
 
-**P0 桌面基础与安装包验收 → P1 淘宝真实 POC → P2 F2 双平台封装 → P3 抖音官方发布 POC → P4 统一插件宿主。**
+**P0 桌面基础与自动化安装验收 → P1 淘宝真实 POC → P2 F2 双平台封装 → P3 抖音官方发布 POC → P4 统一插件宿主。**
 
 每个阶段都必须提交可复现的测试证据。文档、Mock 数据、截图或接口设计不等于真实平台联调通过。
 
-## 外部准入条件
+## 外部准入条件与当前阻塞
 
-- **淘宝 TOP：** 需要 AppKey、AppSecret 及接口管理员分配的 source。密钥只通过本机安全配置录入，禁止通过聊天、Issue 或 Git 提供。
+- **淘宝 TOP：** 需要 AppKey、AppSecret 及接口管理员分配的 source。密钥只通过本机安全配置录入，禁止通过聊天、Issue 或 Git 提供。真实接口和媒体链路尚未验收。
 - **F2：** 上游 README 对商业使用另有说明，需取得书面澄清；LEGAL HOLD 未解除前不随商业客户端分发。
-- **抖音：** 需要开发者应用、发布能力权限及用户 OAuth 授权。
+- **抖音：** 需要开发者应用、发布能力权限及用户 OAuth 授权；P3 尚未实施。
+- **真实设备：** Windows 10/11、Apple Silicon 和 Intel Mac 的本机验收尚未完成。
+- **正式发行：** 代码签名、公证、SBOM、第三方许可证清单和最终发行包尚未完成。
 
 ## 文档
 
-项目范围、架构、淘宝 POC、F2 审计、抖音发布和路线图文档在项目文档基线 PR #1 中维护。
+项目范围、架构、淘宝 POC、F2 审计、抖音发布和路线图文档在项目文档基线 PR #1 中维护；该文档 PR 仍需纳入最终集成栈。
 
 ## 研发纪律
 
@@ -78,3 +103,4 @@ CI 生成的 Windows/macOS 安装包仅用于内部 QA，当前不含 Windows �
 - 不在仓库、Issue、日志、截图或聊天中提交 AppSecret、Cookie、Access Token、个人数据。
 - 第三方开源代码必须记录上游 URL、固定 Commit、许可证、改动清单和 SBOM。
 - 未通过安全、许可证、跨平台构建和回归测试的模块不得进入正式安装包。
+- 所有堆叠 PR 在真实设备、真实平台 POC 和安全/许可证 Gate 完成前保持 Draft，不提前合并或发布。

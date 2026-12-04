@@ -1,5 +1,9 @@
 param([string]$BundleRoot = "src-tauri/target/release/bundle")
 $ErrorActionPreference = "Stop"
+if ($env:GITHUB_ACTIONS -ne "true" -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") {
+    throw "Installer smoke is restricted to disposable GitHub-hosted runners."
+}
+$startupCounter = Join-Path $PSScriptRoot "smoke_startup_events.py"
 
 function Invoke-CheckedProcess {
     param([string]$FilePath, [string[]]$Arguments, [int[]]$AllowedExitCodes = @(0))
@@ -33,7 +37,13 @@ $databasePath = Join-Path $appDataDir "database/workbench.sqlite"
 $workspaceDir = Join-Path $appDataDir "workspace"
 $sentinelPath = Join-Path $workspaceDir "g3-install-smoke-persistence.txt"
 $sentinelValue = "G3-PERSISTENCE-CHECK-20261203"
-if (Test-Path -LiteralPath $appDataDir) { Remove-Item -LiteralPath $appDataDir -Recurse -Force }
+if (Test-Path -LiteralPath $appDataDir) { throw "Unexpected existing application data; refusing deletion." }
+
+function Get-StartupCount {
+    $count = & python $startupCounter (Join-Path $appDataDir "logs")
+    if ($LASTEXITCODE -ne 0) { throw "Cannot validate startup log records" }
+    return [int]$count
+}
 
 function Assert-FirstLaunchData {
     if (-not (Test-Path -LiteralPath $databasePath)) { throw "First launch did not create SQLite: $databasePath" }
@@ -54,40 +64,107 @@ function Assert-FirstLaunchData {
 function Start-And-CheckWorkbench {
     param([string]$Executable, [string]$Label)
     Write-Host "Launching $Label from $Executable"
-    $process = Start-Process -FilePath $Executable -WorkingDirectory (Split-Path -Parent $Executable) -PassThru
-    $deadline = (Get-Date).AddSeconds(30)
-    while ((Get-Date) -lt $deadline) {
-        if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) {
-            throw "$Label exited during startup (PID $($process.Id), exit code $($process.ExitCode))"
+    $baseline = Get-StartupCount
+    $ready = $false
+    $diagnosticPath = Join-Path $env:RUNNER_TEMP ("workbench-startup-" + [guid]::NewGuid().ToString("N") + ".jsonl")
+    $previousDiagnosticPath = $env:ELECTRONIC_COMMERCE_STARTUP_DIAGNOSTICS
+    $env:ELECTRONIC_COMMERCE_STARTUP_DIAGNOSTICS = $diagnosticPath
+    try {
+        $process = Start-Process -FilePath $Executable -WorkingDirectory (Split-Path -Parent $Executable) -PassThru
+    } finally {
+        if ($null -eq $previousDiagnosticPath) {
+            Remove-Item Env:ELECTRONIC_COMMERCE_STARTUP_DIAGNOSTICS -ErrorAction SilentlyContinue
+        } else {
+            $env:ELECTRONIC_COMMERCE_STARTUP_DIAGNOSTICS = $previousDiagnosticPath
         }
-        if (Test-Path -LiteralPath $databasePath) { break }
-        Start-Sleep -Seconds 1
     }
-    if (-not (Test-Path -LiteralPath $databasePath)) {
-        $running = Get-Process -Id $process.Id -ErrorAction SilentlyContinue |
-            Select-Object Id, ProcessName, Path, MainWindowHandle, StartTime
-        Write-Host "Expected app-data directory: $appDataDir"
-        Write-Host "APPDATA=$env:APPDATA; LOCALAPPDATA=$env:LOCALAPPDATA"
-        Write-Host "Launched process metadata: $($running | ConvertTo-Json -Compress)"
-        $discovered = @(
-            Get-ChildItem -Path $env:APPDATA, $env:LOCALAPPDATA -Filter "workbench.sqlite" -File -Recurse -ErrorAction SilentlyContinue |
-            Select-Object -First 5 -ExpandProperty FullName
-        )
-        Write-Host "Discovered SQLite candidates: $($discovered -join '; ')"
-        $recentEvents = @(
-            Get-WinEvent -FilterHashtable @{ LogName = "Application"; StartTime = (Get-Date).AddMinutes(-3) } -ErrorAction SilentlyContinue |
-            Where-Object { $_.ProviderName -match "Application Error|\.NET Runtime|Windows Error Reporting" } |
-            Select-Object -First 10 TimeCreated, ProviderName, Id, LevelDisplayName, Message
-        )
-        if ($recentEvents.Count -gt 0) { Write-Host "Recent application events: $($recentEvents | ConvertTo-Json -Depth 4 -Compress)" }
-        throw "$Label stayed alive but did not initialize SQLite within 30 seconds"
-    }
+    try {
+        $deadline = (Get-Date).AddSeconds(30)
+        while ((Get-Date) -lt $deadline) {
+            if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) {
+                throw "$Label exited during startup (PID $($process.Id), exit code $($process.ExitCode))"
+            }
+            if (Test-Path -LiteralPath $diagnosticPath) {
+                $diagnosticRecords = @(Get-Content -LiteralPath $diagnosticPath | ForEach-Object { $_ | ConvertFrom-Json })
+                $resolvedPath = $diagnosticRecords | Where-Object { $_.stage -eq "local_data_initialized" } | Select-Object -Last 1
+                if ($resolvedPath -and -not [string]::IsNullOrWhiteSpace([string]$resolvedPath.detail)) {
+                    $script:appDataDir = [string]$resolvedPath.detail
+                    $script:databasePath = Join-Path $script:appDataDir "database/workbench.sqlite"
+                    $script:workspaceDir = Join-Path $script:appDataDir "workspace"
+                    $script:sentinelPath = Join-Path $script:workspaceDir "g3-install-smoke-persistence.txt"
+                }
+            }
+            if ((Test-Path -LiteralPath $databasePath) -and ((Get-StartupCount) -gt $baseline)) {
+                if (Get-Process -Id $process.Id -ErrorAction SilentlyContinue) { $ready = $true; break }
+            }
+            Start-Sleep -Seconds 1
+        }
+        if (-not $ready) {
+            $running = Get-Process -Id $process.Id -ErrorAction SilentlyContinue |
+                Select-Object Id, ProcessName, Path, MainWindowHandle, StartTime
+            Write-Host "Expected app-data directory: $appDataDir"
+            Write-Host "APPDATA=$env:APPDATA; LOCALAPPDATA=$env:LOCALAPPDATA"
+            Write-Host "Launched process metadata: $($running | ConvertTo-Json -Compress)"
+            $discovered = @(
+                Get-ChildItem -Path $env:APPDATA, $env:LOCALAPPDATA -Filter "workbench.sqlite" -File -Recurse -ErrorAction SilentlyContinue |
+                Select-Object -First 5 -ExpandProperty FullName
+            )
+            Write-Host "Discovered SQLite candidates: $($discovered -join '; ')"
+            if (Test-Path -LiteralPath $diagnosticPath) {
+                Write-Host "Startup diagnostics:"
+                Get-Content -LiteralPath $diagnosticPath | ForEach-Object { Write-Host $_ }
+            } else {
+                Write-Host "No startup diagnostic file was created; setup hook may not have run."
+            }
+            $recentEvents = @(
+                Get-WinEvent -FilterHashtable @{ LogName = "Application"; StartTime = (Get-Date).AddMinutes(-3) } -ErrorAction SilentlyContinue |
+                Where-Object { $_.ProviderName -match "Application Error|\.NET Runtime|Windows Error Reporting" } |
+                Select-Object -First 10 TimeCreated, ProviderName, Id, LevelDisplayName, Message
+            )
+            if ($recentEvents.Count -gt 0) { Write-Host "Recent application events: $($recentEvents | ConvertTo-Json -Depth 4 -Compress)" }
+            throw "$Label did not produce a fresh successful startup event and database within 30 seconds"
+        }
+
+        $diagnosticDeadline = (Get-Date).AddSeconds(5)
+        $requiredStages = @("setup_started", "local_data_initialized", "application_started")
+        $diagnosticRecords = @()
+        $stageNames = @()
+        do {
+            try {
+                $diagnosticRecords = @(Get-Content -LiteralPath $diagnosticPath | ForEach-Object { $_ | ConvertFrom-Json })
+                $stageNames = @($diagnosticRecords | ForEach-Object { [string]$_.stage })
+            } catch {
+                $diagnosticRecords = @()
+                $stageNames = @()
+            }
+            if (@($requiredStages | Where-Object { $stageNames -notcontains $_ }).Count -eq 0) { break }
+            Start-Sleep -Milliseconds 100
+        } while ((Get-Date) -lt $diagnosticDeadline)
+
+        $missingStages = @($requiredStages | Where-Object { $stageNames -notcontains $_ })
+        if ($missingStages.Count -gt 0) {
+            throw "$Label startup diagnostics are incomplete; missing stages: $($missingStages -join ', ')"
+        }
+        $resolvedPathRecord = $diagnosticRecords |
+            Where-Object { $_.stage -eq "local_data_initialized" -and -not [string]::IsNullOrWhiteSpace([string]$_.detail) } |
+            Select-Object -Last 1
+        if (-not $resolvedPathRecord) { throw "$Label did not report its resolved app-data directory" }
+        $resolvedAppDataDir = [System.IO.Path]::GetFullPath([string]$resolvedPathRecord.detail)
+        $expectedAppDataDir = [System.IO.Path]::GetFullPath([string]$appDataDir)
+        if (-not [string]::Equals($resolvedAppDataDir, $expectedAppDataDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "$Label app-data directory changed after startup validation"
+        }
+        Write-Host "Resolved app-data directory: $resolvedAppDataDir"
+        Write-Host "Startup diagnostic stages: $($stageNames -join ', ')"
+    } finally {
     if (Get-Process -Id $process.Id -ErrorAction SilentlyContinue) {
         Stop-Process -Id $process.Id -Force
     }
     if (-not $process.WaitForExit(10000)) {
         throw "$Label did not exit after the smoke-test stop request"
     }
+    }
+    if ((Get-StartupCount) -le $baseline) { throw "Fresh startup event missing from log" }
     # Windows may deny raw reads while the app still owns SQLite's file handle.
     # Close the process first, then validate the on-disk database and logs.
     Assert-FirstLaunchData
@@ -123,7 +200,7 @@ if (-not (Test-Path -LiteralPath $sentinelPath) -or (Get-Content -LiteralPath $s
 if (Get-InstalledWorkbench) { throw "MSI product remains registered after uninstall" }
 
 $nsisInstallRoot = Join-Path $env:RUNNER_TEMP "electronic-commerce-nsis-smoke"
-if (Test-Path -LiteralPath $nsisInstallRoot) { Remove-Item -LiteralPath $nsisInstallRoot -Recurse -Force }
+if (Test-Path -LiteralPath $nsisInstallRoot) { throw "Unexpected existing NSIS smoke directory; refusing deletion." }
 Invoke-CheckedProcess -FilePath $nsisFiles[0].FullName -Arguments @("/S", "/D=$nsisInstallRoot")
 $nsisExecutable = Find-WorkbenchExecutable -SearchRoot $nsisInstallRoot
 Start-And-CheckWorkbench -Executable $nsisExecutable -Label "NSIS-installed application"
