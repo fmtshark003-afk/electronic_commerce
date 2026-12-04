@@ -60,7 +60,7 @@ launch_and_assert() {
   echo "Launching $label: $executable"
   local baseline current initialized app_pid diagnostic_path resolved_app_data_dir diagnostic_summary
   baseline="$(python "$startup_counter" "$log_dir")"
-  diagnostic_path="$RUNNER_TEMP/electronic-commerce-startup-${label// /-}-$.jsonl"
+  diagnostic_path="$RUNNER_TEMP/electronic-commerce-startup-${label// /-}-$$.jsonl"
   ELECTRONIC_COMMERCE_STARTUP_DIAGNOSTICS="$diagnostic_path" "$executable" >"$launch_log" 2>&1 &
   app_pid=$!
   initialized=0
