@@ -427,7 +427,7 @@ mod tests {
         }
 
         let workspace = tempdir().expect("workspace");
-        let child =
+        let mut child =
             std::process::Command::new(std::env::current_exe().expect("current test executable"))
                 .arg("--exact")
                 .arg("file_store::tests::cleanup_recovers_temp_file_left_by_abrupt_process_exit")
