@@ -195,7 +195,11 @@ async fn fetch_taobao_reviews(
     normalize_taobao_platform(&mut item);
     let source_url = canonical_taobao_item_url(&item);
     let local = local_data::initialize(&app)?;
-    let result = taobao_reviews::fetch_reviews(&item_input).await;
+    // Keep the permit until the query result has been persisted (or its failure
+    // history recorded), so deletion cannot race the network/SQLite boundary.
+    let query_permit = taobao_reviews::TopQueryPermit::acquire()?;
+    let result =
+        taobao_reviews::fetch_reviews_with_permit(&item_input, &query_permit).await;
 
     match result {
         Ok(reviews) => {
