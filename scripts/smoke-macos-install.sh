@@ -58,7 +58,7 @@ log_dir="$app_data_dir/logs"
 launch_and_assert() {
   label="$1"
   echo "Launching $label: $executable"
-  local baseline current initialized app_pid diagnostic_path
+  local baseline current initialized app_pid diagnostic_path resolved_app_data_dir diagnostic_summary
   baseline="$(python "$startup_counter" "$log_dir")"
   diagnostic_path="$RUNNER_TEMP/electronic-commerce-startup-${label// /-}-$.jsonl"
   ELECTRONIC_COMMERCE_STARTUP_DIAGNOSTICS="$diagnostic_path" "$executable" >"$launch_log" 2>&1 &
@@ -70,6 +70,31 @@ launch_and_assert() {
       tail -n 40 "$launch_log" 2>/dev/null || true
       echo "$label exited before local data initialization (PID $app_pid)" >&2
       return 1
+    fi
+    if [[ -f "$diagnostic_path" ]]; then
+      resolved_app_data_dir="$(python - "$diagnostic_path" <<'PY' 2>/dev/null || true
+import json
+import sys
+
+resolved = ""
+try:
+    with open(sys.argv[1], encoding="utf-8") as stream:
+        for line in stream:
+            record = json.loads(line)
+            if record.get("stage") == "local_data_initialized" and isinstance(record.get("detail"), str):
+                resolved = record["detail"]
+except (OSError, ValueError):
+    pass
+print(resolved)
+PY
+)"
+      if [[ -n "$resolved_app_data_dir" ]]; then
+        app_data_dir="$resolved_app_data_dir"
+        database_path="$app_data_dir/database/workbench.sqlite"
+        workspace_dir="$app_data_dir/workspace"
+        sentinel_path="$workspace_dir/g3-install-smoke-persistence.txt"
+        log_dir="$app_data_dir/logs"
+      fi
     fi
     if [[ -s "$database_path" ]] && current="$(python "$startup_counter" "$log_dir")" && [[ "$current" -gt "$baseline" ]]; then
       if kill -0 "$app_pid" 2>/dev/null; then initialized=1; break; fi
@@ -92,6 +117,42 @@ launch_and_assert() {
     wait "$app_pid" 2>/dev/null || true
     return 1
   fi
+
+  diagnostic_summary="$(python - "$diagnostic_path" "$app_data_dir" <<'PY'
+import json
+import pathlib
+import sys
+
+records = []
+with open(sys.argv[1], encoding="utf-8") as stream:
+    for line in stream:
+        records.append(json.loads(line))
+stages = [record.get("stage") for record in records]
+required = {"setup_started", "local_data_initialized", "application_started"}
+missing = sorted(required.difference(stages))
+if missing:
+    raise SystemExit("missing startup diagnostic stages: " + ", ".join(missing))
+resolved = next(
+    (record.get("detail") for record in reversed(records)
+     if record.get("stage") == "local_data_initialized" and isinstance(record.get("detail"), str)),
+    None,
+)
+if not resolved:
+    raise SystemExit("app did not report its resolved app-data directory")
+if pathlib.Path(resolved).resolve() != pathlib.Path(sys.argv[2]).resolve():
+    raise SystemExit("resolved app-data directory differs from the validated database path")
+print("Resolved app-data directory: " + resolved)
+print("Startup diagnostic stages: " + ", ".join(str(stage) for stage in stages))
+PY
+)" || {
+    echo "$label startup diagnostics did not confirm the validated data directory" >&2
+    cat "$diagnostic_path" >&2 2>/dev/null || true
+    kill -TERM "$app_pid" 2>/dev/null || true
+    wait "$app_pid" 2>/dev/null || true
+    return 1
+  }
+  echo "$diagnostic_summary"
+
   # Stop the app and wait for SQLite handles to close before inspecting
   # the database file. This keeps the smoke test independent of OS file-sharing
   # semantics and avoids racing a live SQLite connection.
