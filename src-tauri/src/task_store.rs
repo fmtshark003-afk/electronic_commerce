@@ -370,6 +370,16 @@ mod tests {
                 [tmall_review_id],
             )
             .expect("pending media");
+        connection
+            .execute(
+                "INSERT INTO taobao_review_media
+                 (review_id, media_role, media_kind, source_url, status, error_code)
+                 VALUES (?1, 'append_image', 'image',
+                         'https://img.alicdn.com/blocked-review.jpg', 'blocked',
+                         'media_source_blocked')",
+                [taobao_review_id],
+            )
+            .expect("blocked media");
 
         (directory, taobao_source_id, tmall_source_id)
     }
@@ -379,8 +389,8 @@ mod tests {
         let (directory, _, _) = test_database();
         let page = list_tasks(directory.path(), None, None, None, 50, 0).expect("task page");
 
-        assert_eq!(page.total, 4);
-        assert_eq!(page.tasks.len(), 4);
+        assert_eq!(page.total, 5);
+        assert_eq!(page.tasks.len(), 5);
         assert!(page.tasks.iter().any(|task| {
             task.kind == "review_query"
                 && task.status == "failed"
@@ -399,6 +409,14 @@ mod tests {
                 && task.status == "pending"
                 && task.source_host.as_deref() == Some("video.alicdn.com")
         }));
+        assert!(page.tasks.iter().any(|task| {
+            task.kind == "media_download"
+                && task.status == "blocked"
+                && task.error_code.as_deref() == Some("media_download_blocked")
+                && task.error_message
+                    .as_deref()
+                    .is_some_and(|message| message.contains("安全策略"))
+        }));
         assert!(page.tasks.iter().all(|task| {
             !task
                 .error_message
@@ -416,6 +434,14 @@ mod tests {
             list_tasks(directory.path(), Some("failed"), None, None, 50, 0).expect("failed tasks");
         assert_eq!(failed.total, 2);
 
+        let blocked = list_tasks(directory.path(), Some("blocked"), None, None, 50, 0)
+            .expect("blocked tasks");
+        assert_eq!(blocked.total, 1);
+
+        let completed = list_tasks(directory.path(), Some("completed"), None, None, 50, 0)
+            .expect("completed tasks");
+        assert_eq!(completed.total, 1);
+
         let tmall =
             list_tasks(directory.path(), None, Some("tmall"), None, 50, 0).expect("tmall tasks");
         assert_eq!(tmall.total, 2);
@@ -423,7 +449,7 @@ mod tests {
 
         let item =
             list_tasks(directory.path(), None, None, Some("1001"), 50, 0).expect("item tasks");
-        assert_eq!(item.total, 2);
+        assert_eq!(item.total, 3);
         assert!(item.tasks.iter().all(|task| task.item_id == "1001"));
     }
 
@@ -433,10 +459,12 @@ mod tests {
 
         let first = list_tasks(directory.path(), None, None, None, 2, 0).expect("first page");
         let second = list_tasks(directory.path(), None, None, None, 2, 2).expect("second page");
-        assert_eq!(first.total, 4);
+        assert_eq!(first.total, 5);
         assert_eq!(first.limit, 2);
         assert_eq!(first.offset, 0);
         assert_eq!(second.tasks.len(), 2);
+        let third = list_tasks(directory.path(), None, None, None, 2, 4).expect("third page");
+        assert_eq!(third.tasks.len(), 1);
         assert_ne!(first.tasks[0].id, second.tasks[0].id);
 
         let capped =
