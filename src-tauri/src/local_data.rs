@@ -369,7 +369,10 @@ mod tests {
         let status = initialize_at(directory.path()).expect("initialize after process crash");
 
         assert!(status.database_ready);
-        assert!(!stale.exists(), "startup should remove stale app-owned temp file");
+        assert!(
+            !stale.exists(),
+            "startup should remove stale app-owned temp file"
+        );
     }
 
     #[test]
