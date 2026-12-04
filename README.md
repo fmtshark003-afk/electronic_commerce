@@ -28,7 +28,7 @@
 
 - Tauri 2 + Vue 3 + TypeScript 桌面工程骨架及 Rust Core IPC。
 - 每日轮转 JSONL 结构化日志；敏感字段脱敏。
-- 启动时创建本地数据目录和 SQLite 数据库，当前 schema version 为 5。
+- 启动时创建本地数据目录和 SQLite 数据库，当前 schema version 为 6。
 - 设置页支持原生文件夹选择器、持久化素材目录和恢复默认目录；不可用目录会安全回退并提示。
 - Windows Credential Manager / macOS Keychain 凭证存储；前端只可查询存在状态，不能读取密钥。
 - 工作目录相对路径校验、符号链接防护、临时文件写入、原子 no-clobber 提交和过期临时文件恢复。
