@@ -240,6 +240,19 @@ pub(crate) fn backfill_review_fingerprints(transaction: &Transaction<'_>) -> rus
         mapped.collect::<Result<Vec<_>, _>>()?
     };
 
+    // Move every legacy value out of the 64-hex digest namespace first.
+    // Otherwise a row that was already identity-free could still occupy the
+    // canonical digest another row is about to receive, violating the unique
+    // (source_item_id, review_fingerprint) constraint during the backfill.
+    for (id, _, _) in &rows {
+        transaction.execute(
+            "UPDATE taobao_reviews
+             SET review_fingerprint = ?1
+             WHERE id = ?2",
+            params![format!("g7-migrating-{id}"), id],
+        )?;
+    }
+
     let mut seen = HashSet::new();
     for (id, source_item_id, raw_json) in rows {
         let sanitized_json = sanitized_stored_review_json(&raw_json).map_err(|error| {
