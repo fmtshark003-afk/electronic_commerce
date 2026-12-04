@@ -191,11 +191,6 @@ fn http_status_error(status: reqwest::StatusCode) -> String {
     }
 }
 
-pub async fn fetch_reviews(item_input: &str) -> Result<Vec<ReviewRecord>, String> {
-    let permit = TopQueryPermit::acquire()?;
-    fetch_reviews_with_permit(item_input, &permit).await
-}
-
 /// The caller holds the query permit through persistence so a concurrent local
 /// history deletion cannot race the gap between the HTTP response and DB commit.
 pub(crate) async fn fetch_reviews_with_permit(
