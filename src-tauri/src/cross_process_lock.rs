@@ -162,6 +162,43 @@ mod tests {
     }
 
     #[test]
+    fn file_lock_is_released_when_the_owning_process_exits() {
+        const CHILD_EXIT_LOCK_DIR: &str = "ECW_CROSS_PROCESS_LOCK_EXIT_DIR";
+        if let Some(path) = std::env::var_os(CHILD_EXIT_LOCK_DIR) {
+            let _permit = CrossProcessPermit::acquire(
+                std::path::Path::new(&path),
+                LockDomain::MediaMutation,
+            )
+            .expect("child process lock");
+            // Deliberately bypass Rust Drop to verify the operating system
+            // releases the file lock when the process exits.
+            std::process::exit(0);
+        }
+
+        let directory = tempdir().expect("app data directory");
+        std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "cross_process_lock::tests::file_lock_is_released_when_the_owning_process_exits",
+                "--nocapture",
+            ])
+            .env(CHILD_EXIT_LOCK_DIR, directory.path())
+            .output()
+            .expect("spawn lock-owning child process");
+        assert!(
+            output.status.success(),
+            "child lock owner failed: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        let permit = CrossProcessPermit::acquire(directory.path(), LockDomain::MediaMutation)
+            .expect("OS must release the lock after child process exit");
+        drop(permit);
+    }
+
+    #[test]
     fn lock_domains_are_independent_and_release_after_drop() {
         let directory = tempdir().expect("app data directory");
         std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
