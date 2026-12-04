@@ -337,6 +337,7 @@ mod tests {
     use super::{apply_migrations, initialize_at, resolve_workspace_directory};
     use rusqlite::Connection;
     use std::fs;
+    use std::time::{Duration, SystemTime};
     use tempfile::tempdir;
 
     #[test]
@@ -350,6 +351,25 @@ mod tests {
         assert!(directory.path().join("workspace/assets").is_dir());
         assert!(directory.path().join("workspace/exports").is_dir());
         assert!(directory.path().join("workspace/temp").is_dir());
+    }
+
+    #[test]
+    fn startup_removes_stale_app_owned_atomic_temp_files() {
+        let directory = tempdir().expect("temporary app data directory");
+        let stale_dir = directory.path().join("workspace/assets/taobao/123");
+        fs::create_dir_all(&stale_dir).expect("create media archive directory");
+        let stale = stale_dir.join(".ecom-workbench-atomic-crashed.tmp");
+        fs::write(&stale, b"partial media archive").expect("write stale temp file");
+        let file = fs::File::open(&stale).expect("open stale temp file");
+        file.set_times(
+            fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(3600)),
+        )
+        .expect("set stale timestamp");
+
+        let status = initialize_at(directory.path()).expect("initialize after process crash");
+
+        assert!(status.database_ready);
+        assert!(!stale.exists(), "startup should remove stale app-owned temp file");
     }
 
     #[test]
