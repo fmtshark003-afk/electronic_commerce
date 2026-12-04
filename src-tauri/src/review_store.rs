@@ -242,8 +242,8 @@ pub fn save_success(
         let mut stored_review = review.clone();
         stored_review.user_nick = None;
         stored_review.head_pic_url = None;
-        let raw_json = serde_json::to_string(&stored_review)
-            .map_err(|_| "无法脱敏评价记录".to_string())?;
+        let raw_json =
+            serde_json::to_string(&stored_review).map_err(|_| "无法脱敏评价记录".to_string())?;
 
         transaction
             .execute(
