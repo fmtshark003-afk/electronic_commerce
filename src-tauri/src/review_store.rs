@@ -618,18 +618,24 @@ pub fn delete_review_history(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|_| "无法开始评价数据清除事务".to_string())?;
 
-    let source_item_id: Option<i64> = transaction
-        .query_row(
-            "SELECT id FROM source_items
-             WHERE platform = ?1 AND external_id = ?2
-             ORDER BY id LIMIT 1",
-            params![item.platform, item.item_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|_| "无法读取待清除的商品记录".to_string())?;
+    // The schema intentionally has a non-unique lookup index. Clear every
+    // legacy duplicate row for the same platform/item ID, not just the first.
+    let source_item_ids = {
+        let mut statement = transaction
+            .prepare(
+                "SELECT id FROM source_items
+                 WHERE platform = ?1 AND external_id = ?2
+                 ORDER BY id",
+            )
+            .map_err(|_| "无法准备待清除的商品记录查询".to_string())?;
+        let rows = statement
+            .query_map(params![item.platform, item.item_id], |row| row.get::<_, i64>(0))
+            .map_err(|_| "无法读取待清除的商品记录".to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "无法读取待清除的商品记录".to_string())?
+    };
 
-    let Some(source_item_id) = source_item_id else {
+    if source_item_ids.is_empty() {
         return Ok(ReviewHistoryDeletionSummary {
             source_item_found: false,
             deleted_reviews: 0,
@@ -637,7 +643,7 @@ pub fn delete_review_history(
             deleted_media_references: 0,
             preserved_assets: 0,
         });
-    };
+    }
 
     // Recover stale download leases left by a terminated process before
     // checking for active work. The process-level media permit above ensures
@@ -650,9 +656,12 @@ pub fn delete_review_history(
              WHERE status = 'downloading'
                AND updated_at < datetime('now', '-10 minutes')
                AND review_id IN (
-                   SELECT id FROM taobao_reviews WHERE source_item_id = ?1
+                   SELECT r.id
+                   FROM taobao_reviews r
+                   JOIN source_items s ON s.id = r.source_item_id
+                   WHERE s.platform = ?1 AND s.external_id = ?2
                )",
-            [source_item_id],
+            params![item.platform, item.item_id],
         )
         .map_err(|_| "无法恢复中断的媒体下载状态".to_string())?;
 
@@ -665,18 +674,30 @@ pub fn delete_review_history(
     ) = transaction
         .query_row(
             "SELECT
-                (SELECT COUNT(*) FROM taobao_reviews WHERE source_item_id = ?1),
-                (SELECT COUNT(*) FROM taobao_review_queries WHERE source_item_id = ?1),
+                (SELECT COUNT(*)
+                 FROM taobao_reviews r
+                 JOIN source_items s ON s.id = r.source_item_id
+                 WHERE s.platform = ?1 AND s.external_id = ?2),
+                (SELECT COUNT(*)
+                 FROM taobao_review_queries q
+                 JOIN source_items s ON s.id = q.source_item_id
+                 WHERE s.platform = ?1 AND s.external_id = ?2),
                 (SELECT COUNT(*)
                  FROM taobao_review_media m
                  JOIN taobao_reviews r ON r.id = m.review_id
-                 WHERE r.source_item_id = ?1),
-                (SELECT COUNT(*) FROM media_assets WHERE source_item_id = ?1),
+                 JOIN source_items s ON s.id = r.source_item_id
+                 WHERE s.platform = ?1 AND s.external_id = ?2),
+                (SELECT COUNT(*)
+                 FROM media_assets a
+                 JOIN source_items s ON s.id = a.source_item_id
+                 WHERE s.platform = ?1 AND s.external_id = ?2),
                 (SELECT COUNT(*)
                  FROM taobao_review_media m
                  JOIN taobao_reviews r ON r.id = m.review_id
-                 WHERE r.source_item_id = ?1 AND m.status = 'downloading')",
-            [source_item_id],
+                 JOIN source_items s ON s.id = r.source_item_id
+                 WHERE s.platform = ?1 AND s.external_id = ?2
+                   AND m.status = 'downloading')",
+            params![item.platform, item.item_id],
             |row| {
                 Ok((
                     row.get(0)?,
@@ -693,19 +714,26 @@ pub fn delete_review_history(
         return Err("该商品仍有媒体下载任务，暂不能清除评价数据；请等待下载结束后重试".to_string());
     }
 
-    // Preserve user-downloaded files and their asset-library records, but remove
-    // the source URL before deleting the source item and cascading review rows.
+    // Preserve user-downloaded files and their library rows, but remove their
+    // original source URLs before deleting all matching source-item rows.
     transaction
         .execute(
-            "UPDATE media_assets SET original_url = NULL WHERE source_item_id = ?1",
-            [source_item_id],
+            "UPDATE media_assets
+             SET original_url = NULL
+             WHERE source_item_id IN (
+                 SELECT id FROM source_items WHERE platform = ?1 AND external_id = ?2
+             )",
+            params![item.platform, item.item_id],
         )
         .map_err(|_| "无法清除素材记录中的原始来源链接".to_string())?;
 
     let deleted = transaction
-        .execute("DELETE FROM source_items WHERE id = ?1", [source_item_id])
+        .execute(
+            "DELETE FROM source_items WHERE platform = ?1 AND external_id = ?2",
+            params![item.platform, item.item_id],
+        )
         .map_err(|_| "无法删除本地商品评价记录".to_string())?;
-    if deleted != 1 {
+    if deleted != source_item_ids.len() {
         return Err("本地商品记录状态已变化，请刷新后重试".to_string());
     }
 
