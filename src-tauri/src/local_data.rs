@@ -482,7 +482,10 @@ mod tests {
             .permissions()
             .mode()
             & 0o777;
-        assert_eq!(mode, 0o755, "external directory permissions must not change");
+        assert_eq!(
+            mode, 0o755,
+            "external directory permissions must not change"
+        );
     }
 
     #[test]
