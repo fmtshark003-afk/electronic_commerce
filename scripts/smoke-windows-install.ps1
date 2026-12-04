@@ -1,5 +1,9 @@
 param([string]$BundleRoot = "src-tauri/target/release/bundle")
 $ErrorActionPreference = "Stop"
+if ($env:GITHUB_ACTIONS -ne "true" -or $env:RUNNER_ENVIRONMENT -ne "github-hosted") {
+    throw "Installer smoke is restricted to disposable GitHub-hosted runners."
+}
+$startupCounter = Join-Path $PSScriptRoot "smoke_startup_events.py"
 
 function Invoke-CheckedProcess {
     param([string]$FilePath, [string[]]$Arguments, [int[]]$AllowedExitCodes = @(0))
@@ -33,7 +37,13 @@ $databasePath = Join-Path $appDataDir "database/workbench.sqlite"
 $workspaceDir = Join-Path $appDataDir "workspace"
 $sentinelPath = Join-Path $workspaceDir "g3-install-smoke-persistence.txt"
 $sentinelValue = "G3-PERSISTENCE-CHECK-20261203"
-if (Test-Path -LiteralPath $appDataDir) { Remove-Item -LiteralPath $appDataDir -Recurse -Force }
+if (Test-Path -LiteralPath $appDataDir) { throw "Unexpected existing application data; refusing deletion." }
+
+function Get-StartupCount {
+    $count = & python $startupCounter (Join-Path $appDataDir "logs")
+    if ($LASTEXITCODE -ne 0) { throw "Cannot validate startup log records" }
+    return [int]$count
+}
 
 function Assert-FirstLaunchData {
     if (-not (Test-Path -LiteralPath $databasePath)) { throw "First launch did not create SQLite: $databasePath" }
@@ -54,16 +64,21 @@ function Assert-FirstLaunchData {
 function Start-And-CheckWorkbench {
     param([string]$Executable, [string]$Label)
     Write-Host "Launching $Label from $Executable"
+    $baseline = Get-StartupCount
+    $ready = $false
     $process = Start-Process -FilePath $Executable -WorkingDirectory (Split-Path -Parent $Executable) -PassThru
+    try {
     $deadline = (Get-Date).AddSeconds(30)
     while ((Get-Date) -lt $deadline) {
         if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) {
             throw "$Label exited during startup (PID $($process.Id), exit code $($process.ExitCode))"
         }
-        if (Test-Path -LiteralPath $databasePath) { break }
+        if ((Test-Path -LiteralPath $databasePath) -and ((Get-StartupCount) -gt $baseline)) {
+            if (Get-Process -Id $process.Id -ErrorAction SilentlyContinue) { $ready = $true; break }
+        }
         Start-Sleep -Seconds 1
     }
-    if (-not (Test-Path -LiteralPath $databasePath)) {
+    if (-not $ready) {
         $running = Get-Process -Id $process.Id -ErrorAction SilentlyContinue |
             Select-Object Id, ProcessName, Path, MainWindowHandle, StartTime
         Write-Host "Expected app-data directory: $appDataDir"
@@ -80,14 +95,17 @@ function Start-And-CheckWorkbench {
             Select-Object -First 10 TimeCreated, ProviderName, Id, LevelDisplayName, Message
         )
         if ($recentEvents.Count -gt 0) { Write-Host "Recent application events: $($recentEvents | ConvertTo-Json -Depth 4 -Compress)" }
-        throw "$Label stayed alive but did not initialize SQLite within 30 seconds"
+        throw "$Label did not produce a fresh successful startup event and database within 30 seconds"
     }
+    } finally {
     if (Get-Process -Id $process.Id -ErrorAction SilentlyContinue) {
         Stop-Process -Id $process.Id -Force
     }
     if (-not $process.WaitForExit(10000)) {
         throw "$Label did not exit after the smoke-test stop request"
     }
+    }
+    if ((Get-StartupCount) -le $baseline) { throw "Fresh startup event missing from log" }
     # Windows may deny raw reads while the app still owns SQLite's file handle.
     # Close the process first, then validate the on-disk database and logs.
     Assert-FirstLaunchData
@@ -123,7 +141,7 @@ if (-not (Test-Path -LiteralPath $sentinelPath) -or (Get-Content -LiteralPath $s
 if (Get-InstalledWorkbench) { throw "MSI product remains registered after uninstall" }
 
 $nsisInstallRoot = Join-Path $env:RUNNER_TEMP "electronic-commerce-nsis-smoke"
-if (Test-Path -LiteralPath $nsisInstallRoot) { Remove-Item -LiteralPath $nsisInstallRoot -Recurse -Force }
+if (Test-Path -LiteralPath $nsisInstallRoot) { throw "Unexpected existing NSIS smoke directory; refusing deletion." }
 Invoke-CheckedProcess -FilePath $nsisFiles[0].FullName -Arguments @("/S", "/D=$nsisInstallRoot")
 $nsisExecutable = Find-WorkbenchExecutable -SearchRoot $nsisInstallRoot
 Start-And-CheckWorkbench -Executable $nsisExecutable -Label "NSIS-installed application"
