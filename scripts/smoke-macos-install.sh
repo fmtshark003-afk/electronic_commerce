@@ -86,21 +86,15 @@ launch_and_assert() {
   sqlite_header="$(od -An -tx1 -N16 "$database_path" | tr -d ' \n')"
   if [[ "$sqlite_header" != "53514c69746520666f726d6174203300" ]]; then
     echo "SQLite database header is invalid: $database_path" >&2
-    kill -TERM "$app_pid" 2>/dev/null || true
-    wait "$app_pid" 2>/dev/null || true
     return 1
   fi
   schema_version="$(python -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute("SELECT COALESCE(MAX(version),0) FROM schema_migrations").fetchone()[0])' "$database_path")"
   if [[ "$schema_version" != "5" ]]; then
     echo "Expected SQLite schema version 5; got '$schema_version'" >&2
-    kill -TERM "$app_pid" 2>/dev/null || true
-    wait "$app_pid" 2>/dev/null || true
     return 1
   fi
   if [[ ! -d "$workspace_dir" ]]; then
     echo "Default workspace was not created: $workspace_dir" >&2
-    kill -TERM "$app_pid" 2>/dev/null || true
-    wait "$app_pid" 2>/dev/null || true
     return 1
   fi
   for child in assets exports temp; do
@@ -114,8 +108,6 @@ launch_and_assert() {
   if ! grep -R -q '"event"[[:space:]]*:[[:space:]]*"application_started"' "$app_data_dir/logs"; then
     tail -n 60 "$launch_log" 2>/dev/null || true
     echo "Startup event missing from log" >&2
-    kill -TERM "$app_pid" 2>/dev/null || true
-    wait "$app_pid" 2>/dev/null || true
     return 1
   fi
 }
