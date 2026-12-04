@@ -12,32 +12,32 @@ use tokio::net::lookup_host;
 
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_VIDEO_BYTES: usize = 60 * 1024 * 1024;
-static MEDIA_DOWNLOAD_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static MEDIA_MUTATION_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
-struct MediaDownloadPermit {
+struct MediaMutationPermit {
     cross_process: CrossProcessPermit,
 }
 
-impl MediaDownloadPermit {
+impl MediaMutationPermit {
     fn acquire(app_data_dir: &Path) -> Result<Self, String> {
-        MEDIA_DOWNLOAD_IN_FLIGHT
+        MEDIA_MUTATION_IN_FLIGHT
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .map_err(|_| "已有媒体数据操作正在进行，请稍后重试".to_string())?;
 
         match CrossProcessPermit::acquire(app_data_dir, LockDomain::MediaMutation) {
             Ok(cross_process) => Ok(Self { cross_process }),
             Err(error) => {
-                MEDIA_DOWNLOAD_IN_FLIGHT.store(false, Ordering::Release);
+                MEDIA_MUTATION_IN_FLIGHT.store(false, Ordering::Release);
                 Err(error)
             }
         }
     }
 }
 
-impl Drop for MediaDownloadPermit {
+impl Drop for MediaMutationPermit {
     fn drop(&mut self) {
         self.cross_process.release();
-        MEDIA_DOWNLOAD_IN_FLIGHT.store(false, Ordering::Release);
+        MEDIA_MUTATION_IN_FLIGHT.store(false, Ordering::Release);
     }
 }
 
@@ -48,7 +48,7 @@ pub fn delete_review_history(
     item: &crate::taobao_item::TaobaoItem,
 ) -> Result<review_store::ReviewHistoryDeletionSummary, String> {
     let _query_permit = TopQueryPermit::acquire(app_data_dir)?;
-    let _media_permit = MediaDownloadPermit::acquire(app_data_dir)?;
+    let _media_permit = MediaMutationPermit::acquire(app_data_dir)?;
     review_store::delete_review_history(app_data_dir, item)
 }
 
@@ -485,7 +485,7 @@ pub fn reconcile_archived_media(
     platform: Option<&str>,
 ) -> Result<usize, String> {
     const MAX_SCAN_BYTES_PER_CALL: u64 = 100 * 1024 * 1024;
-    let _permit = MediaDownloadPermit::acquire(app_data_dir)?;
+    let _permit = MediaMutationPermit::acquire(app_data_dir)?;
     let records = review_store::list_saved_media_for_integrity(app_data_dir, item_id, platform)?;
     let mut scanned_bytes = 0_u64;
     let mut failed = 0;
@@ -526,12 +526,12 @@ pub fn reconcile_archived_media(
 }
 
 pub fn confirm_review_media_rights(app_data_dir: &Path, media_id: i64) -> Result<(), String> {
-    let _permit = MediaDownloadPermit::acquire(app_data_dir)?;
+    let _permit = MediaMutationPermit::acquire(app_data_dir)?;
     review_store::confirm_media_rights(app_data_dir, media_id)
 }
 
 pub fn confirm_archived_asset_rights(app_data_dir: &Path, asset_id: i64) -> Result<(), String> {
-    let _permit = MediaDownloadPermit::acquire(app_data_dir)?;
+    let _permit = MediaMutationPermit::acquire(app_data_dir)?;
     review_store::confirm_archived_asset_rights(app_data_dir, asset_id)
 }
 
@@ -542,7 +542,7 @@ pub async fn download_review_media(
 ) -> Result<MediaDownloadResult, String> {
     // Enforce the single-download policy in Rust as well as in the UI. This
     // prevents parallel invoke calls from bypassing the frontend busy state.
-    let _permit = MediaDownloadPermit::acquire(app_data_dir)?;
+    let _permit = MediaMutationPermit::acquire(app_data_dir)?;
     let source = review_store::claim_media_download(app_data_dir, media_id)?;
     if source.status == "saved" {
         return Ok(MediaDownloadResult {
@@ -624,7 +624,7 @@ pub async fn download_review_media(
 #[cfg(test)]
 mod tests {
     use super::{
-        MediaDownloadPermit, allowed_media_host, inspect_payload, persist_or_reuse, public_ip,
+        MediaMutationPermit, allowed_media_host, inspect_payload, persist_or_reuse, public_ip,
         sha256_hex, validate_media_url,
     };
     use crate::file_store;
@@ -635,10 +635,10 @@ mod tests {
     fn permits_only_one_media_operation_at_a_time_and_releases_after_completion() {
         let directory = tempdir().expect("app data directory");
         std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
-        let first = MediaDownloadPermit::acquire(directory.path()).expect("first media permit");
-        assert!(MediaDownloadPermit::acquire(directory.path()).is_err());
+        let first = MediaMutationPermit::acquire(directory.path()).expect("first media permit");
+        assert!(MediaMutationPermit::acquire(directory.path()).is_err());
         drop(first);
-        assert!(MediaDownloadPermit::acquire(directory.path()).is_ok());
+        assert!(MediaMutationPermit::acquire(directory.path()).is_ok());
     }
 
     #[test]
