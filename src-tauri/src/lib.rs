@@ -233,7 +233,7 @@ fn get_taobao_review_snapshot(
         Path::new(&local.app_data_dir),
         Path::new(&local.workspace_dir),
         Some(&item.item_id),
-        Some(&item.platform),
+        Some(item.platform),
     )?;
     review_store::snapshot(Path::new(&local.app_data_dir), &item)
 }
@@ -319,10 +319,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let status = local_data::initialize(app.handle())
-                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
+                .map_err(|error| std::io::Error::other(error))?;
             let logs_dir = Path::new(&status.app_data_dir).join("logs");
             logging::initialize(&logs_dir)
-                .map_err(|error| std::io::Error::new(std::io::ErrorKind::Other, error))?;
+                .map_err(|error| std::io::Error::other(error))?;
             logging::record("INFO", "application_started", "local", "success", None);
             Ok(())
         })
