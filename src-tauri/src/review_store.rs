@@ -1379,10 +1379,20 @@ mod tests {
         assert!(value["video_list"].get("private_metadata").is_none());
         assert!(value["video_list"]["video"][0].get("avatar").is_none());
         assert_eq!(value["review_word_content"], "质量不错");
+        assert!(value["sku_text"].is_null());
         assert_eq!(
             value["append"]["video_list"]["video"][0]["url"],
             "https://video.alicdn.com/review.mp4"
         );
+
+        let malformed_nested =
+            r#"{"item_id":"123","review_word_content":"safe text","append":"buyer=private","video_list":["private"]}"#;
+        let sanitized_nested =
+            super::sanitized_stored_review_json(malformed_nested).expect("sanitize malformed nested values");
+        let nested_value: serde_json::Value =
+            serde_json::from_str(&sanitized_nested).expect("valid nested sanitized JSON");
+        assert!(nested_value["append"].is_null());
+        assert!(nested_value["video_list"].is_null());
     }
 
     #[test]
