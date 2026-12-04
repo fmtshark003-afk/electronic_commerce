@@ -386,7 +386,11 @@ mod startup_diagnostic_tests {
         let directory = tempdir().expect("temporary diagnostics directory");
         let path = directory.path().join("startup.jsonl");
         write_startup_diagnostic_to(&path, "setup_started", None);
-        write_startup_diagnostic_to(&path, "local_data_initialization_failed", Some("无法创建应用数据目录"));
+        write_startup_diagnostic_to(
+            &path,
+            "local_data_initialization_failed",
+            Some("无法创建应用数据目录"),
+        );
 
         let contents = fs::read_to_string(&path).expect("read startup diagnostics");
         let records = contents
@@ -404,4 +408,3 @@ mod startup_diagnostic_tests {
         write_startup_diagnostic_to(Path::new(""), "setup_started", None);
     }
 }
-
