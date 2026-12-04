@@ -198,8 +198,7 @@ async fn fetch_taobao_reviews(
     // Keep the permit until the query result has been persisted (or its failure
     // history recorded), so deletion cannot race the network/SQLite boundary.
     let query_permit = taobao_reviews::TopQueryPermit::acquire()?;
-    let result =
-        taobao_reviews::fetch_reviews_with_permit(&item_input, &query_permit).await;
+    let result = taobao_reviews::fetch_reviews_with_permit(&item_input, &query_permit).await;
 
     match result {
         Ok(reviews) => {
@@ -270,8 +269,7 @@ fn delete_taobao_review_history(
     let mut item = taobao_item::parse(&item_input)?;
     normalize_taobao_platform(&mut item);
     let local = local_data::initialize(&app)?;
-    let result =
-        taobao_media::delete_review_history(Path::new(&local.app_data_dir), &item);
+    let result = taobao_media::delete_review_history(Path::new(&local.app_data_dir), &item);
     logging::record(
         if result.is_ok() { "INFO" } else { "WARN" },
         "taobao_review_history_delete",
