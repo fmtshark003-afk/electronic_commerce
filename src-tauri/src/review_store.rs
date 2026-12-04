@@ -267,77 +267,66 @@ fn sanitized_stored_review_json(raw_json: &str) -> serde_json::Result<String> {
 /// row-specific legacy suffix, while the first row keeps the canonical digest
 /// so subsequent queries update it instead of inserting another copy.
 pub(crate) fn backfill_review_fingerprints(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
-    const BATCH_SIZE: i64 = 128;
-
     // Move every legacy value out of the 64-hex digest namespace first.
     // Otherwise a row that was already identity-free could still occupy the
     // canonical digest another row is about to receive, violating the unique
     // (source_item_id, review_fingerprint) constraint during the backfill.
-    // The SQL update is bounded by SQLite and does not load raw review JSON.
+    // This SQL update does not materialize the legacy review payloads in memory.
     transaction.execute(
         "UPDATE taobao_reviews
          SET review_fingerprint = 'g7-migrating-' || id",
         [],
     )?;
 
-    // Process the payloads in small keyset-paginated batches. This keeps a
-    // large local review archive from being fully materialized in memory.
+    // Read one raw payload at a time so even a large local archive has bounded
+    // migration memory usage.
     let mut last_id = 0_i64;
     loop {
-        let rows = {
-            let mut statement = transaction.prepare(
+        let next_row: Option<(i64, i64, String)> = transaction
+            .query_row(
                 "SELECT id, source_item_id, raw_json
                  FROM taobao_reviews
                  WHERE id > ?1
                  ORDER BY id
-                 LIMIT ?2",
-            )?;
-            let mapped = statement.query_map(params![last_id, BATCH_SIZE], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, i64>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?;
-            mapped.collect::<Result<Vec<_>, _>>()?
+                 LIMIT 1",
+                [last_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((id, source_item_id, raw_json)) = next_row else {
+            break;
         };
 
-        if rows.is_empty() {
-            break;
-        }
+        let sanitized_json = sanitized_stored_review_json(&raw_json).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                2,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?;
+        let digest = fingerprint(&sanitized_json);
+        let canonical_exists: Option<i64> = transaction
+            .query_row(
+                "SELECT id FROM taobao_reviews
+                 WHERE source_item_id = ?1 AND review_fingerprint = ?2
+                 LIMIT 1",
+                params![source_item_id, digest],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let review_fingerprint = if canonical_exists.is_some() {
+            format!("legacy-duplicate-{id}-{digest}")
+        } else {
+            digest
+        };
 
-        for (id, source_item_id, raw_json) in rows {
-            let sanitized_json = sanitized_stored_review_json(&raw_json).map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    2,
-                    rusqlite::types::Type::Text,
-                    Box::new(error),
-                )
-            })?;
-            let digest = fingerprint(&sanitized_json);
-            let canonical_exists: Option<i64> = transaction
-                .query_row(
-                    "SELECT id FROM taobao_reviews
-                     WHERE source_item_id = ?1 AND review_fingerprint = ?2
-                     LIMIT 1",
-                    params![source_item_id, digest],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let review_fingerprint = if canonical_exists.is_some() {
-                format!("legacy-duplicate-{id}-{digest}")
-            } else {
-                digest
-            };
-
-            transaction.execute(
-                "UPDATE taobao_reviews
-                 SET review_fingerprint = ?1, user_nick = NULL, raw_json = ?2
-                 WHERE id = ?3",
-                params![review_fingerprint, sanitized_json, id],
-            )?;
-            last_id = id;
-        }
+        transaction.execute(
+            "UPDATE taobao_reviews
+             SET review_fingerprint = ?1, user_nick = NULL, raw_json = ?2
+             WHERE id = ?3",
+            params![review_fingerprint, sanitized_json, id],
+        )?;
+        last_id = id;
     }
 
     Ok(())
