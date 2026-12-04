@@ -14,12 +14,12 @@ const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_VIDEO_BYTES: usize = 60 * 1024 * 1024;
 static MEDIA_MUTATION_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
-struct MediaMutationPermit {
+pub(crate) struct MediaMutationPermit {
     cross_process: CrossProcessPermit,
 }
 
 impl MediaMutationPermit {
-    fn acquire(app_data_dir: &Path) -> Result<Self, String> {
+    pub(crate) fn acquire(app_data_dir: &Path) -> Result<Self, String> {
         MEDIA_MUTATION_IN_FLIGHT
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .map_err(|_| "已有媒体数据操作正在进行，请稍后重试".to_string())?;
@@ -484,8 +484,24 @@ pub fn reconcile_archived_media(
     item_id: Option<&str>,
     platform: Option<&str>,
 ) -> Result<usize, String> {
+    let permit = MediaMutationPermit::acquire(app_data_dir)?;
+    reconcile_archived_media_with_permit(
+        app_data_dir,
+        workspace_dir,
+        item_id,
+        platform,
+        &permit,
+    )
+}
+
+pub(crate) fn reconcile_archived_media_with_permit(
+    app_data_dir: &Path,
+    workspace_dir: &Path,
+    item_id: Option<&str>,
+    platform: Option<&str>,
+    _permit: &MediaMutationPermit,
+) -> Result<usize, String> {
     const MAX_SCAN_BYTES_PER_CALL: u64 = 100 * 1024 * 1024;
-    let _permit = MediaMutationPermit::acquire(app_data_dir)?;
     let records = review_store::list_saved_media_for_integrity(app_data_dir, item_id, platform)?;
     let mut scanned_bytes = 0_u64;
     let mut failed = 0;
@@ -540,9 +556,18 @@ pub async fn download_review_media(
     workspace_dir: &Path,
     media_id: i64,
 ) -> Result<MediaDownloadResult, String> {
-    // Enforce the single-download policy in Rust as well as in the UI. This
-    // prevents parallel invoke calls from bypassing the frontend busy state.
-    let _permit = MediaMutationPermit::acquire(app_data_dir)?;
+    let permit = MediaMutationPermit::acquire(app_data_dir)?;
+    download_review_media_with_permit(app_data_dir, workspace_dir, media_id, &permit).await
+}
+
+pub(crate) async fn download_review_media_with_permit(
+    app_data_dir: &Path,
+    workspace_dir: &Path,
+    media_id: i64,
+    _permit: &MediaMutationPermit,
+) -> Result<MediaDownloadResult, String> {
+    // The caller holds the permit from before reading the current workspace
+    // path until the archive file and its database row are fully committed.
     let source = review_store::claim_media_download(app_data_dir, media_id)?;
     if source.status == "saved" {
         return Ok(MediaDownloadResult {
