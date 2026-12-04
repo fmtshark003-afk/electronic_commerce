@@ -89,11 +89,9 @@ impl CrossProcessPermit {
         match file.try_lock() {
             Ok(()) => Ok(Self { _file: file }),
             Err(TryLockError::WouldBlock) => Err(domain.busy_message().to_string()),
-            Err(TryLockError::Error(error)) => Err(format!(
-                "{}：{}",
-                domain.error_context(),
-                error.kind()
-            )),
+            Err(TryLockError::Error(error)) => {
+                Err(format!("{}：{}", domain.error_context(), error.kind()))
+            }
         }
     }
 
@@ -101,9 +99,8 @@ impl CrossProcessPermit {
     /// only used for short startup/migration work, never for network requests.
     pub(crate) fn acquire_wait(app_data_dir: &Path, domain: LockDomain) -> Result<Self, String> {
         let file = open_lock_file(app_data_dir, domain)?;
-        file.lock().map_err(|error| {
-            format!("{}：{}", domain.error_context(), error.kind())
-        })?;
+        file.lock()
+            .map_err(|error| format!("{}：{}", domain.error_context(), error.kind()))?;
         Ok(Self { _file: file })
     }
 }
@@ -119,10 +116,8 @@ mod tests {
     #[test]
     fn file_lock_is_exclusive_across_processes_and_releases_on_drop() {
         if let Some(path) = std::env::var_os(CHILD_LOCK_TEST_DIR) {
-            let result = CrossProcessPermit::acquire(
-                std::path::Path::new(&path),
-                LockDomain::ReviewQuery,
-            );
+            let result =
+                CrossProcessPermit::acquire(std::path::Path::new(&path), LockDomain::ReviewQuery);
             let message = match result {
                 Err(message) => message,
                 Ok(_) => panic!("a child process must not bypass a held OS lock"),
@@ -165,11 +160,9 @@ mod tests {
     fn file_lock_is_released_when_the_owning_process_exits() {
         const CHILD_EXIT_LOCK_DIR: &str = "ECW_CROSS_PROCESS_LOCK_EXIT_DIR";
         if let Some(path) = std::env::var_os(CHILD_EXIT_LOCK_DIR) {
-            let _permit = CrossProcessPermit::acquire(
-                std::path::Path::new(&path),
-                LockDomain::MediaMutation,
-            )
-            .expect("child process lock");
+            let _permit =
+                CrossProcessPermit::acquire(std::path::Path::new(&path), LockDomain::MediaMutation)
+                    .expect("child process lock");
             // Deliberately bypass Rust Drop to verify the operating system
             // releases the file lock when the process exits.
             std::process::exit(0);
@@ -216,8 +209,9 @@ mod tests {
         let directory = tempdir().expect("app data directory");
         std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
         let signal = directory.path().join("child-waiting");
-        let permit = CrossProcessPermit::acquire(directory.path(), LockDomain::DatabaseInitialization)
-            .expect("parent initialization lock");
+        let permit =
+            CrossProcessPermit::acquire(directory.path(), LockDomain::DatabaseInitialization)
+                .expect("parent initialization lock");
 
         let mut child = Command::new(std::env::current_exe().expect("test executable"))
             .args([
@@ -256,7 +250,10 @@ mod tests {
 
         drop(permit);
         let status = child.wait().expect("wait for initialization child");
-        assert!(status.success(), "child failed after lock release: {status}");
+        assert!(
+            status.success(),
+            "child failed after lock release: {status}"
+        );
     }
 
     #[test]
