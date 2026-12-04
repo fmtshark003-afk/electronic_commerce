@@ -58,9 +58,10 @@ log_dir="$app_data_dir/logs"
 launch_and_assert() {
   label="$1"
   echo "Launching $label: $executable"
-  local baseline current initialized app_pid
+  local baseline current initialized app_pid diagnostic_path
   baseline="$(python "$startup_counter" "$log_dir")"
-  "$executable" >"$launch_log" 2>&1 &
+  diagnostic_path="$RUNNER_TEMP/electronic-commerce-startup-${label// /-}-$.jsonl"
+  ELECTRONIC_COMMERCE_STARTUP_DIAGNOSTICS="$diagnostic_path" "$executable" >"$launch_log" 2>&1 &
   app_pid=$!
   initialized=0
   for _ in {1..30}; do
@@ -81,6 +82,12 @@ launch_and_assert() {
     ps -p "$app_pid" -o pid=,comm=,etime=,state= || true
     ls -la "$app_data_dir" "$app_data_dir/database" 2>/dev/null || true
     tail -n 60 "$launch_log" 2>/dev/null || true
+    if [[ -f "$diagnostic_path" ]]; then
+      echo "Startup diagnostics:" >&2
+      cat "$diagnostic_path" >&2
+    else
+      echo "No startup diagnostic file was created; setup hook may not have run." >&2
+    fi
     kill -TERM "$app_pid" 2>/dev/null || true
     wait "$app_pid" 2>/dev/null || true
     return 1
