@@ -107,9 +107,7 @@ pub fn record(
 }
 
 fn redact_value(field_name: &str, value: &str) -> String {
-    let normalized = field_name
-        .to_ascii_lowercase()
-        .replace(['_', '-'], "");
+    let normalized = field_name.to_ascii_lowercase().replace(['_', '-'], "");
     let sensitive_markers = [
         "secret",
         "password",
