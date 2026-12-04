@@ -162,6 +162,32 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .collect::<String>()
 }
 
+/// Reads at most max_bytes + 1 bytes and refuses files already known to be
+/// larger than the limit. The extra byte detects growth while the file is read.
+fn read_file_limited(path: &Path, max_bytes: usize) -> Result<Option<Vec<u8>>, String> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(path).map_err(|_| "无法读取本地素材文件".to_string())?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| "无法读取本地素材文件元数据".to_string())?;
+    if !metadata.is_file() {
+        return Err("本地素材目标不是普通文件".to_string());
+    }
+    if metadata.len() > max_bytes as u64 {
+        return Ok(None);
+    }
+
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "无法读取本地素材文件".to_string())?;
+    if bytes.len() > max_bytes {
+        return Ok(None);
+    }
+    Ok(Some(bytes))
+}
+
 fn persist_or_reuse(
     workspace_root: &Path,
     relative_path: &str,
@@ -213,10 +239,10 @@ fn persist_or_reuse(
             if !canonical_parent.starts_with(&canonical_root) {
                 return Err("已存在的素材目标超出工作目录范围".to_string());
             }
-            let existing =
-                std::fs::read(&target).map_err(|_| "无法校验已存在的素材文件".to_string())?;
-            if sha256_hex(&existing) == expected_sha256 {
-                return Ok((target, false));
+            if let Some(existing) = read_file_limited(&target, bytes.len())? {
+                if existing.len() == bytes.len() && sha256_hex(&existing) == expected_sha256 {
+                    return Ok((target, false));
+                }
             }
             // The deterministic path can already exist with corrupted bytes.
             // Replace only this validated regular file, using a same-directory
@@ -420,9 +446,10 @@ fn inspect_archived_file(
     if metadata.len() > MAX_VIDEO_BYTES as u64 {
         return Ok(Some("corrupt"));
     }
-    let bytes = std::fs::read(&canonical_file)
-        .map_err(|_| "无法读取归档文件进行 SHA-256 校验".to_string())?;
-    if sha256_hex(&bytes) != expected_sha256 {
+    let Some(bytes) = read_file_limited(&canonical_file, MAX_VIDEO_BYTES)? else {
+        return Ok(Some("corrupt"));
+    };
+    if bytes.len() as i64 != expected_size || sha256_hex(&bytes) != expected_sha256 {
         return Ok(Some("corrupt"));
     }
     Ok(None)
@@ -705,6 +732,44 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    #[test]
+    fn replaces_oversized_existing_archive_without_unbounded_read() {
+        let workspace = tempdir().expect("workspace");
+        let expected = b"verified-media";
+        let hash = sha256_hex(expected);
+        let relative = "assets/taobao/123/7-file.bin";
+        let target = workspace.path().join(relative);
+        std::fs::create_dir_all(target.parent().expect("target parent"))
+            .expect("create archive directory");
+        let oversized = std::fs::File::create(&target).expect("create oversized sparse file");
+        oversized
+            .set_len(super::MAX_VIDEO_BYTES as u64 + 1)
+            .expect("extend sparse file beyond media limit");
+        drop(oversized);
+
+        let (repaired, created) =
+            persist_or_reuse(workspace.path(), relative, expected, &hash)
+                .expect("replace oversized existing archive");
+        assert!(!created);
+        assert_eq!(std::fs::read(repaired).expect("read repaired archive"), expected);
+    }
+
+    #[test]
+    fn limited_reader_rejects_oversized_files_before_loading_them() {
+        let workspace = tempdir().expect("workspace");
+        let path = workspace.path().join("oversized.bin");
+        let file = std::fs::File::create(&path).expect("create sparse file");
+        file.set_len(super::MAX_VIDEO_BYTES as u64 + 1)
+            .expect("extend sparse file");
+        drop(file);
+
+        assert!(
+            super::read_file_limited(&path, super::MAX_VIDEO_BYTES)
+                .expect("bounded file read")
+                .is_none()
+        );
     }
 
     #[test]
