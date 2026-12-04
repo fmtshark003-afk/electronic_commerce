@@ -749,11 +749,13 @@ mod tests {
             .expect("extend sparse file beyond media limit");
         drop(oversized);
 
-        let (repaired, created) =
-            persist_or_reuse(workspace.path(), relative, expected, &hash)
-                .expect("replace oversized existing archive");
+        let (repaired, created) = persist_or_reuse(workspace.path(), relative, expected, &hash)
+            .expect("replace oversized existing archive");
         assert!(!created);
-        assert_eq!(std::fs::read(repaired).expect("read repaired archive"), expected);
+        assert_eq!(
+            std::fs::read(repaired).expect("read repaired archive"),
+            expected
+        );
     }
 
     #[test]
