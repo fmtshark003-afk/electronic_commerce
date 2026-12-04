@@ -279,7 +279,7 @@ mod tests {
 
     #[test]
     fn partial_write_failure_never_exposes_target_and_cleans_temporary_file() {
-        use std::io::{Error, ErrorKind, Write};
+        use std::io::{Error, Write};
 
         let directory = tempdir().expect("temporary workspace");
         let result = super::atomic_write_inner_with(
@@ -319,7 +319,7 @@ mod tests {
             b"replacement",
             true,
             |temporary, bytes| temporary.write_all(bytes),
-            |_temporary| Err(Error::new(ErrorKind::Other, "injected fsync failure")),
+            |_temporary| Err(Error::other("injected fsync failure")),
         );
 
         assert_eq!(result.unwrap_err(), "无法完成临时文件落盘");
