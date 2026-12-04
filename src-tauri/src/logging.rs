@@ -101,7 +101,7 @@ pub fn record(
     }
 
     if serde_json::to_writer(&mut state.writer, &entry).is_ok() {
-        let _ = state.writer.write_all(b"\\n");
+        let _ = state.writer.write_all(b"\n");
         let _ = state.writer.flush();
     }
 }
