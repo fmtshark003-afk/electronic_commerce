@@ -1,9 +1,11 @@
+use crate::cross_process_lock::{CrossProcessPermit, LockDomain};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 static CLEANED_WORKSPACES: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
@@ -24,7 +26,24 @@ where
     }
 }
 
-fn cleanup_stale_workspace_temps_once(workspace_dir: &Path) {
+fn workspace_needs_temp_cleanup(workspace_dir: &Path) -> bool {
+    let cleaned_workspaces = CLEANED_WORKSPACES.get_or_init(|| Mutex::new(HashSet::new()));
+    let Ok(cleaned) = cleaned_workspaces.lock() else {
+        return false;
+    };
+    !cleaned.contains(workspace_dir)
+}
+
+fn cleanup_stale_workspace_temps_once(app_data_dir: &Path, workspace_dir: &Path) {
+    if !workspace_needs_temp_cleanup(workspace_dir) {
+        return;
+    }
+
+    let Ok(_media_permit) = CrossProcessPermit::acquire(app_data_dir, LockDomain::MediaMutation)
+    else {
+        return;
+    };
+
     cleanup_workspace_once_with(workspace_dir, |workspace| {
         crate::file_store::cleanup_stale_atomic_temps(
             workspace,
@@ -50,7 +69,15 @@ pub fn initialize(app: &AppHandle) -> Result<LocalDataStatus, String> {
         .path()
         .app_data_dir()
         .map_err(|_| "无法确定应用本地数据目录".to_string())?;
-    initialize_at(&app_data_dir)
+    initialize_at(&app_data_dir, true)
+}
+
+pub(crate) fn initialize_for_media_operation(app: &AppHandle) -> Result<LocalDataStatus, String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "无法确定应用本地数据目录".to_string())?;
+    initialize_at(&app_data_dir, false)
 }
 
 pub fn set_workspace_directory(
@@ -58,6 +85,8 @@ pub fn set_workspace_directory(
     selected_path: &str,
 ) -> Result<LocalDataStatus, String> {
     let current = initialize(app)?;
+    let _media_permit =
+        CrossProcessPermit::acquire(Path::new(&current.app_data_dir), LockDomain::MediaMutation)?;
     let app_data_dir =
         fs::canonicalize(&current.app_data_dir).map_err(|_| "无法解析应用数据目录".to_string())?;
     let default_workspace = fs::canonicalize(app_data_dir.join("workspace"))
@@ -71,9 +100,17 @@ pub fn set_workspace_directory(
     }
 
     ensure_workspace_directories(&selected)?;
+    // Workspace changes take MediaMutation first, then DatabaseInitialization.
+    // Initialization always releases DatabaseInitialization before attempting
+    // MediaMutation cleanup, so this order cannot form a lock cycle.
+    let database_permit =
+        CrossProcessPermit::acquire_wait(&app_data_dir, LockDomain::DatabaseInitialization)?;
     let database_path = app_data_dir.join("database/workbench.sqlite");
     let connection = Connection::open(&database_path)
         .map_err(|_| "无法打开本地数据库以保存素材目录设置".to_string())?;
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(|_| "无法设置本地数据库等待策略".to_string())?;
 
     if selected == default_workspace {
         connection
@@ -93,22 +130,35 @@ pub fn set_workspace_directory(
     }
 
     drop(connection);
-    initialize(app)
+    drop(database_permit);
+    initialize_for_media_operation(app)
 }
 
 pub fn reset_workspace_directory(app: &AppHandle) -> Result<LocalDataStatus, String> {
     let current = initialize(app)?;
-    let database_path = Path::new(&current.app_data_dir).join("database/workbench.sqlite");
+    let _media_permit =
+        CrossProcessPermit::acquire(Path::new(&current.app_data_dir), LockDomain::MediaMutation)?;
+    let app_data_dir = Path::new(&current.app_data_dir);
+    let database_permit =
+        CrossProcessPermit::acquire_wait(app_data_dir, LockDomain::DatabaseInitialization)?;
+    let database_path = app_data_dir.join("database/workbench.sqlite");
     let connection = Connection::open(&database_path)
         .map_err(|_| "无法打开本地数据库以恢复默认素材目录".to_string())?;
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(|_| "无法设置本地数据库等待策略".to_string())?;
     connection
         .execute("DELETE FROM app_settings WHERE key = 'workspace_dir'", [])
         .map_err(|_| "无法恢复默认素材目录设置".to_string())?;
     drop(connection);
-    initialize(app)
+    drop(database_permit);
+    initialize_for_media_operation(app)
 }
 
-fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
+fn initialize_at(
+    app_data_dir: &Path,
+    cleanup_stale_temps: bool,
+) -> Result<LocalDataStatus, String> {
     create_private_dir(app_data_dir).map_err(|_| "无法创建应用数据目录".to_string())?;
 
     let database_dir = app_data_dir.join("database");
@@ -127,9 +177,17 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
         create_private_dir(directory).map_err(|_| "无法初始化本地工作目录".to_string())?;
     }
 
+    // Serialize startup and schema migrations across processes. This lock is
+    // held only for local initialization and never spans network operations.
+    let _database_permit =
+        CrossProcessPermit::acquire_wait(app_data_dir, LockDomain::DatabaseInitialization)?;
+
     let database_path = database_dir.join("workbench.sqlite");
     let mut connection =
         Connection::open(&database_path).map_err(|_| "无法打开本地 SQLite 数据库".to_string())?;
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(|_| "无法设置本地数据库等待策略".to_string())?;
 
     connection
         .execute_batch(
@@ -157,12 +215,6 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
         }
     }
 
-    // initialize() is called by multiple desktop commands, not only during
-    // application startup. Run crash-temp cleanup once per workspace per
-    // process so large archives are not rescanned on every UI action.
-    // Cleanup remains best-effort and never blocks app startup on failure.
-    cleanup_stale_workspace_temps_once(&workspace_dir);
-
     let schema_version = connection
         .query_row(
             "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
@@ -173,6 +225,16 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
 
     drop(connection);
     set_private_file(&database_path).map_err(|_| "无法设置本地数据库文件权限".to_string())?;
+    // Release the initialization lock before attempting the media lock. This
+    // avoids lock-order inversion with workspace changes that already hold the
+    // media lock while refreshing their local-data status.
+    drop(_database_permit);
+
+    // Cleanup is best-effort and only runs when the caller does not already hold
+    // the media lock. Media operations re-read status without nested lock attempts.
+    if cleanup_stale_temps {
+        cleanup_stale_workspace_temps_once(app_data_dir, &workspace_dir);
+    }
 
     Ok(LocalDataStatus {
         app_data_dir: app_data_dir.to_string_lossy().into_owned(),
@@ -327,7 +389,27 @@ fn ensure_workspace_directories(workspace_dir: &Path) -> Result<(), String> {
 }
 
 fn create_private_dir(path: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(path)?;
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "private data directory must be a real directory",
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(path)?;
+            let metadata = fs::symlink_metadata(path)?;
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "private data directory must be a real directory",
+                ));
+            }
+        }
+        Err(error) => return Err(error),
+    }
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -379,10 +461,37 @@ mod tests {
     use std::time::{Duration, SystemTime};
     use tempfile::tempdir;
 
+    #[cfg(unix)]
+    #[test]
+    fn initialization_rejects_symlinked_database_directory_without_chmod_target() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let directory = tempdir().expect("temporary app data directory");
+        let target = tempdir().expect("external database target");
+        fs::set_permissions(target.path(), fs::Permissions::from_mode(0o755))
+            .expect("set external target permissions");
+        symlink(target.path(), directory.path().join("database"))
+            .expect("create database directory symlink");
+
+        assert!(
+            initialize_at(directory.path(), false).is_err(),
+            "database symlink must be rejected before it is used"
+        );
+        let mode = fs::metadata(target.path())
+            .expect("read external target permissions")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(
+            mode, 0o755,
+            "external directory permissions must not change"
+        );
+    }
+
     #[test]
     fn initializes_database_and_workspace_directories() {
         let directory = tempdir().expect("temporary app data directory");
-        let status = initialize_at(directory.path()).expect("initialize local data");
+        let status = initialize_at(directory.path(), true).expect("initialize local data");
 
         assert!(status.database_ready);
         assert_eq!(status.schema_version, 6);
@@ -503,7 +612,7 @@ mod tests {
         )
         .expect("set stale timestamp");
 
-        let status = initialize_at(directory.path()).expect("initialize after process crash");
+        let status = initialize_at(directory.path(), true).expect("initialize after process crash");
 
         assert!(status.database_ready);
         assert!(
@@ -777,7 +886,7 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let directory = tempdir().expect("temporary app data directory");
-        let initial = initialize_at(directory.path()).expect("initial setup");
+        let initial = initialize_at(directory.path(), true).expect("initial setup");
         let custom_workspace = directory.path().join("custom-workspace");
         let outside = tempdir().expect("outside directory");
         fs::create_dir_all(&custom_workspace).expect("custom workspace");
@@ -795,7 +904,7 @@ mod tests {
             .expect("save custom path");
         drop(connection);
 
-        let status = initialize_at(directory.path()).expect("fallback to default workspace");
+        let status = initialize_at(directory.path(), true).expect("fallback to default workspace");
         assert!(!status.workspace_custom);
         assert!(status.workspace_warning.is_some());
         assert_eq!(

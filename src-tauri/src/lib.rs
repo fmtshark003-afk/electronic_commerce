@@ -1,4 +1,5 @@
 mod credential_store;
+mod cross_process_lock;
 mod file_store;
 mod local_data;
 mod logging;
@@ -155,7 +156,12 @@ fn write_workspace_text(
         return Err("仅允许写入 txt、md、json 或 csv 文件".to_string());
     }
 
-    let status = local_data::initialize(&app)?;
+    let initial = local_data::initialize(&app)?;
+    let _workspace_permit = cross_process_lock::CrossProcessPermit::acquire(
+        Path::new(&initial.app_data_dir),
+        cross_process_lock::LockDomain::MediaMutation,
+    )?;
+    let status = local_data::initialize_for_media_operation(&app)?;
     if status.workspace_warning.is_some() {
         return Err("当前素材目录不可用，请重新选择或恢复默认目录".to_string());
     }
@@ -197,7 +203,7 @@ async fn fetch_taobao_reviews(
     let local = local_data::initialize(&app)?;
     // Keep the permit until the query result has been persisted (or its failure
     // history recorded), so deletion cannot race the network/SQLite boundary.
-    let query_permit = taobao_reviews::TopQueryPermit::acquire()?;
+    let query_permit = taobao_reviews::TopQueryPermit::acquire(Path::new(&local.app_data_dir))?;
     let result = taobao_reviews::fetch_reviews_with_permit(&item_input, &query_permit).await;
 
     match result {
@@ -234,12 +240,16 @@ async fn fetch_taobao_reviews(
 fn list_taobao_media_assets(
     app: tauri::AppHandle,
 ) -> Result<Vec<review_store::ArchivedMediaAsset>, String> {
-    let local = local_data::initialize(&app)?;
+    let initial = local_data::initialize(&app)?;
+    let media_permit =
+        taobao_media::MediaMutationPermit::acquire(Path::new(&initial.app_data_dir))?;
+    let local = local_data::initialize_for_media_operation(&app)?;
     taobao_media::reconcile_archived_media(
         Path::new(&local.app_data_dir),
         Path::new(&local.workspace_dir),
         None,
         None,
+        &media_permit,
     )?;
     review_store::list_archived_assets(Path::new(&local.app_data_dir), 500)
 }
@@ -251,12 +261,16 @@ fn get_taobao_review_snapshot(
 ) -> Result<review_store::ReviewSnapshot, String> {
     let mut item = taobao_item::parse(&item_input)?;
     normalize_taobao_platform(&mut item);
-    let local = local_data::initialize(&app)?;
+    let initial = local_data::initialize(&app)?;
+    let media_permit =
+        taobao_media::MediaMutationPermit::acquire(Path::new(&initial.app_data_dir))?;
+    let local = local_data::initialize_for_media_operation(&app)?;
     taobao_media::reconcile_archived_media(
         Path::new(&local.app_data_dir),
         Path::new(&local.workspace_dir),
         Some(&item.item_id),
         Some(item.platform),
+        &media_permit,
     )?;
     review_store::snapshot(Path::new(&local.app_data_dir), &item)
 }
@@ -292,11 +306,15 @@ async fn download_taobao_review_media(
     if media_id <= 0 {
         return Err("媒体记录编号无效".to_string());
     }
-    let local = local_data::initialize(&app)?;
+    let initial = local_data::initialize(&app)?;
+    let media_permit =
+        taobao_media::MediaMutationPermit::acquire(Path::new(&initial.app_data_dir))?;
+    let local = local_data::initialize_for_media_operation(&app)?;
     let result = taobao_media::download_review_media(
         Path::new(&local.app_data_dir),
         Path::new(&local.workspace_dir),
         media_id,
+        &media_permit,
     )
     .await;
     logging::record(
@@ -319,7 +337,8 @@ fn confirm_taobao_review_media_rights(app: tauri::AppHandle, media_id: i64) -> R
         return Err("媒体记录编号无效".to_string());
     }
     let local = local_data::initialize(&app)?;
-    let result = review_store::confirm_media_rights(Path::new(&local.app_data_dir), media_id);
+    let result =
+        taobao_media::confirm_review_media_rights(Path::new(&local.app_data_dir), media_id);
     logging::record(
         if result.is_ok() { "INFO" } else { "WARN" },
         "taobao_review_media_rights_confirmation",
@@ -344,7 +363,7 @@ fn confirm_taobao_archived_asset_rights(
     }
     let local = local_data::initialize(&app)?;
     let result =
-        review_store::confirm_archived_asset_rights(Path::new(&local.app_data_dir), asset_id);
+        taobao_media::confirm_archived_asset_rights(Path::new(&local.app_data_dir), asset_id);
     logging::record(
         if result.is_ok() { "INFO" } else { "WARN" },
         "taobao_archived_asset_rights_confirmation",

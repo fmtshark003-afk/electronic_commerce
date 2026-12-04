@@ -1,23 +1,36 @@
+use crate::cross_process_lock::{CrossProcessPermit, LockDomain};
 use crate::top_signing::{
     TOP_GATEWAY_URL, build_review_request_from_saved_credentials, current_top_timestamp,
     encode_form,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 static TOP_QUERY_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
-pub(crate) struct TopQueryPermit;
+pub(crate) struct TopQueryPermit {
+    _cross_process: CrossProcessPermit,
+}
 
 impl TopQueryPermit {
-    pub(crate) fn acquire() -> Result<Self, String> {
+    pub(crate) fn acquire(app_data_dir: &Path) -> Result<Self, String> {
         TOP_QUERY_IN_FLIGHT
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .map(|_| Self)
-            .map_err(|_| "已有淘宝评价查询正在进行，请稍后重试".to_string())
+            .map_err(|_| "已有淘宝评价查询正在进行，请稍后重试".to_string())?;
+
+        match CrossProcessPermit::acquire(app_data_dir, LockDomain::ReviewQuery) {
+            Ok(cross_process) => Ok(Self {
+                _cross_process: cross_process,
+            }),
+            Err(error) => {
+                TOP_QUERY_IN_FLIGHT.store(false, Ordering::Release);
+                Err(error)
+            }
+        }
     }
 }
 
@@ -344,10 +357,12 @@ mod tests {
 
     #[test]
     fn permits_only_one_top_query_at_a_time_and_releases_after_completion() {
-        let first = TopQueryPermit::acquire().expect("first query permit");
-        assert!(TopQueryPermit::acquire().is_err());
+        let directory = tempfile::tempdir().expect("app data directory");
+        std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
+        let first = TopQueryPermit::acquire(directory.path()).expect("first query permit");
+        assert!(TopQueryPermit::acquire(directory.path()).is_err());
         drop(first);
-        assert!(TopQueryPermit::acquire().is_ok());
+        assert!(TopQueryPermit::acquire(directory.path()).is_ok());
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use crate::cross_process_lock::{CrossProcessPermit, LockDomain};
 use crate::file_store;
 use crate::review_store;
 use crate::taobao_reviews::TopQueryPermit;
@@ -11,22 +12,33 @@ use tokio::net::lookup_host;
 
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_VIDEO_BYTES: usize = 60 * 1024 * 1024;
-static MEDIA_DOWNLOAD_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static MEDIA_MUTATION_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
-struct MediaDownloadPermit;
+pub(crate) struct MediaMutationPermit {
+    _cross_process: CrossProcessPermit,
+}
 
-impl MediaDownloadPermit {
-    fn acquire() -> Result<Self, String> {
-        MEDIA_DOWNLOAD_IN_FLIGHT
+impl MediaMutationPermit {
+    pub(crate) fn acquire(app_data_dir: &Path) -> Result<Self, String> {
+        MEDIA_MUTATION_IN_FLIGHT
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .map(|_| Self)
-            .map_err(|_| "已有媒体下载正在进行，请稍后重试".to_string())
+            .map_err(|_| "已有媒体数据操作正在进行，请稍后重试".to_string())?;
+
+        match CrossProcessPermit::acquire(app_data_dir, LockDomain::MediaMutation) {
+            Ok(cross_process) => Ok(Self {
+                _cross_process: cross_process,
+            }),
+            Err(error) => {
+                MEDIA_MUTATION_IN_FLIGHT.store(false, Ordering::Release);
+                Err(error)
+            }
+        }
     }
 }
 
-impl Drop for MediaDownloadPermit {
+impl Drop for MediaMutationPermit {
     fn drop(&mut self) {
-        MEDIA_DOWNLOAD_IN_FLIGHT.store(false, Ordering::Release);
+        MEDIA_MUTATION_IN_FLIGHT.store(false, Ordering::Release);
     }
 }
 
@@ -36,8 +48,8 @@ pub fn delete_review_history(
     app_data_dir: &Path,
     item: &crate::taobao_item::TaobaoItem,
 ) -> Result<review_store::ReviewHistoryDeletionSummary, String> {
-    let _query_permit = TopQueryPermit::acquire()?;
-    let _media_permit = MediaDownloadPermit::acquire()?;
+    let _query_permit = TopQueryPermit::acquire(app_data_dir)?;
+    let _media_permit = MediaMutationPermit::acquire(app_data_dir)?;
     review_store::delete_review_history(app_data_dir, item)
 }
 
@@ -467,11 +479,12 @@ fn inspect_archived_file(
     Ok(None)
 }
 
-pub fn reconcile_archived_media(
+pub(crate) fn reconcile_archived_media(
     app_data_dir: &Path,
     workspace_dir: &Path,
     item_id: Option<&str>,
     platform: Option<&str>,
+    _permit: &MediaMutationPermit,
 ) -> Result<usize, String> {
     const MAX_SCAN_BYTES_PER_CALL: u64 = 100 * 1024 * 1024;
     let records = review_store::list_saved_media_for_integrity(app_data_dir, item_id, platform)?;
@@ -513,14 +526,24 @@ pub fn reconcile_archived_media(
     Ok(failed)
 }
 
-pub async fn download_review_media(
+pub fn confirm_review_media_rights(app_data_dir: &Path, media_id: i64) -> Result<(), String> {
+    let _permit = MediaMutationPermit::acquire(app_data_dir)?;
+    review_store::confirm_media_rights(app_data_dir, media_id)
+}
+
+pub fn confirm_archived_asset_rights(app_data_dir: &Path, asset_id: i64) -> Result<(), String> {
+    let _permit = MediaMutationPermit::acquire(app_data_dir)?;
+    review_store::confirm_archived_asset_rights(app_data_dir, asset_id)
+}
+
+pub(crate) async fn download_review_media(
     app_data_dir: &Path,
     workspace_dir: &Path,
     media_id: i64,
+    _permit: &MediaMutationPermit,
 ) -> Result<MediaDownloadResult, String> {
-    // Enforce the single-download policy in Rust as well as in the UI. This
-    // prevents parallel invoke calls from bypassing the frontend busy state.
-    let _permit = MediaDownloadPermit::acquire()?;
+    // The caller holds the permit from before reading the current workspace
+    // path until the archive file and its database row are fully committed.
     let source = review_store::claim_media_download(app_data_dir, media_id)?;
     if source.status == "saved" {
         return Ok(MediaDownloadResult {
@@ -602,7 +625,7 @@ pub async fn download_review_media(
 #[cfg(test)]
 mod tests {
     use super::{
-        MediaDownloadPermit, allowed_media_host, inspect_payload, persist_or_reuse, public_ip,
+        MediaMutationPermit, allowed_media_host, inspect_payload, persist_or_reuse, public_ip,
         sha256_hex, validate_media_url,
     };
     use crate::file_store;
@@ -610,11 +633,13 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn permits_only_one_media_download_at_a_time_and_releases_after_completion() {
-        let first = MediaDownloadPermit::acquire().expect("first media permit");
-        assert!(MediaDownloadPermit::acquire().is_err());
+    fn permits_only_one_media_operation_at_a_time_and_releases_after_completion() {
+        let directory = tempdir().expect("app data directory");
+        std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
+        let first = MediaMutationPermit::acquire(directory.path()).expect("first media permit");
+        assert!(MediaMutationPermit::acquire(directory.path()).is_err());
         drop(first);
-        assert!(MediaDownloadPermit::acquire().is_ok());
+        assert!(MediaMutationPermit::acquire(directory.path()).is_ok());
     }
 
     #[test]
