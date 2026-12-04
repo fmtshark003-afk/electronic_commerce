@@ -267,8 +267,9 @@ fn ensure_descendant_directories(root: &Path, relative: &Path) -> Result<PathBuf
 
 #[cfg(test)]
 mod tests {
-    use super::atomic_write;
+    use super::{atomic_write, cleanup_stale_atomic_temps};
     use std::fs;
+    use std::time::{Duration, SystemTime};
     use tempfile::tempdir;
 
     #[test]
@@ -354,6 +355,57 @@ mod tests {
             .expect("collect entries");
         assert_eq!(entries.len(), 1, "partial temp file must be cleaned up");
         assert_eq!(entries[0].path(), target);
+    }
+
+    #[test]
+    fn cleanup_removes_only_stale_app_owned_temp_files() {
+        let workspace = tempdir().expect("workspace");
+        let nested = workspace.path().join("assets/taobao/123");
+        fs::create_dir_all(&nested).expect("nested asset directory");
+        let stale = nested.join(".ecom-workbench-atomic-crash.tmp");
+        fs::write(&stale, b"partial bytes from interrupted process").expect("stale temp");
+        let stale_file = fs::File::open(&stale).expect("open stale temp");
+        stale_file
+            .set_times(
+                fs::FileTimes::new()
+                    .set_modified(SystemTime::now() - Duration::from_secs(3600)),
+            )
+            .expect("age stale temp");
+        let fresh = nested.join(".ecom-workbench-atomic-active.tmp");
+        fs::write(&fresh, b"active temp").expect("fresh temp");
+        let unrelated = nested.join("user-notes.tmp");
+        fs::write(&unrelated, b"do not delete").expect("unrelated file");
+
+        let removed = cleanup_stale_atomic_temps(workspace.path(), Duration::from_secs(600))
+            .expect("cleanup stale temp files");
+
+        assert_eq!(removed, 1);
+        assert!(!stale.exists());
+        assert!(fresh.exists(), "fresh temp must not be removed");
+        assert!(unrelated.exists(), "unrelated user file must not be removed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cleanup_never_follows_symlinked_workspace_subdirectories() {
+        use std::os::unix::fs::symlink;
+
+        let workspace = tempdir().expect("workspace");
+        let outside = tempdir().expect("outside");
+        let stale = outside.path().join(".ecom-workbench-atomic-outside.tmp");
+        fs::write(&stale, b"outside data").expect("outside temp");
+        let file = fs::File::open(&stale).expect("open outside temp");
+        file.set_times(
+            fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(3600)),
+        )
+        .expect("age outside temp");
+        symlink(outside.path(), workspace.path().join("assets")).expect("assets symlink");
+
+        let removed = cleanup_stale_atomic_temps(workspace.path(), Duration::from_secs(600))
+            .expect("cleanup");
+
+        assert_eq!(removed, 0);
+        assert!(stale.exists(), "cleanup must not traverse symlinked directories");
     }
 
     #[test]
