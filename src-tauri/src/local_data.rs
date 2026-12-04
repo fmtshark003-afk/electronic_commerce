@@ -127,6 +127,16 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
         }
     }
 
+    // If the process was forcibly terminated while writing an atomic archive,
+    // NamedTempFile's destructor could not run. On startup, remove only old
+    // files carrying our private temp-file prefix; never traverse symlinks or
+    // touch unrelated user files. Cleanup is best-effort and must not prevent
+    // the user from opening the workbench.
+    let _ = crate::file_store::cleanup_stale_atomic_temps(
+        &workspace_dir,
+        std::time::Duration::from_secs(10 * 60),
+    );
+
     let schema_version = connection
         .query_row(
             "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
