@@ -318,8 +318,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let status = local_data::initialize(app.handle())
-                .map_err(std::io::Error::other)?;
+            let status = local_data::initialize(app.handle()).map_err(std::io::Error::other)?;
             let logs_dir = Path::new(&status.app_data_dir).join("logs");
             logging::initialize(&logs_dir).map_err(std::io::Error::other)?;
             logging::record("INFO", "application_started", "local", "success", None);
