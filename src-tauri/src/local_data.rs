@@ -379,7 +379,27 @@ fn ensure_workspace_directories(workspace_dir: &Path) -> Result<(), String> {
 }
 
 fn create_private_dir(path: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(path)?;
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "private data directory must be a real directory",
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(path)?;
+            let metadata = fs::symlink_metadata(path)?;
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "private data directory must be a real directory",
+                ));
+            }
+        }
+        Err(error) => return Err(error),
+    }
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -430,6 +450,30 @@ mod tests {
     use std::fs;
     use std::time::{Duration, SystemTime};
     use tempfile::tempdir;
+
+    #[cfg(unix)]
+    #[test]
+    fn initialization_rejects_symlinked_database_directory_without_chmod_target() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let directory = tempdir().expect("temporary app data directory");
+        let target = tempdir().expect("external database target");
+        fs::set_permissions(target.path(), fs::Permissions::from_mode(0o755))
+            .expect("set external target permissions");
+        symlink(target.path(), directory.path().join("database"))
+            .expect("create database directory symlink");
+
+        assert!(
+            initialize_at(directory.path(), false).is_err(),
+            "database symlink must be rejected before it is used"
+        );
+        let mode = fs::metadata(target.path())
+            .expect("read external target permissions")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o755, "external directory permissions must not change");
+    }
 
     #[test]
     fn initializes_database_and_workspace_directories() {
