@@ -21,7 +21,7 @@ type LocalDataStatus = {
 type TaobaoReviewVideo = { url?: string | null; conver_url?: string | null; height?: string | null; width?: string | null };
 type TaobaoReviewVideoList = { video?: TaobaoReviewVideo[] | null } | null;
 type TaobaoReviewAppend = { appended_word_content?: string | null; interval_day?: string | null; review_pic_path_list?: string[] | null; video_list?: TaobaoReviewVideoList };
-type TaobaoReview = { item_id?: string | null; sku_text?: string | null; review_word_content?: string | null; user_nick?: string | null; head_pic_url?: string | null; review_date?: string | null; review_pic_path_list?: string[] | null; append?: TaobaoReviewAppend | null; video_list?: TaobaoReviewVideoList };
+type TaobaoReview = { item_id?: string | null; sku_text?: string | null; review_word_content?: string | null; review_date?: string | null; review_pic_path_list?: string[] | null; append?: TaobaoReviewAppend | null; video_list?: TaobaoReviewVideoList };
 type TaobaoReviewQuerySummary = { queryId: number; returnedCount: number; insertedCount: number; storedCount: number };
 type TaobaoReviewHistory = { id: number; status: string; returnedCount: number; insertedCount: number; errorMessage: string | null; createdAt: string };
 type TaobaoReviewMedia = { id: number; reviewId: number; mediaRole: string; mediaKind: string; status: string; relativePath: string | null; byteSize: number | null; mimeType: string | null; errorCode: string | null; sourceHost: string; rightsConfirmed: boolean };
@@ -671,7 +671,7 @@ onMounted(async () => {
           <div v-if="taobaoReviews.length" class="review-results" aria-live="polite">
             <article v-for="(review, index) in taobaoReviews" :key="`${review.item_id || taobaoResult?.itemId}-${index}`" class="review-card">
               <header class="review-card-header">
-                <strong>{{ review.user_nick || "匿名用户" }}</strong>
+                <strong>匿名用户</strong>
                 <span>{{ review.review_date || "时间未提供" }}</span>
               </header>
               <p v-if="review.sku_text" class="review-sku">规格：{{ review.sku_text }}</p>
