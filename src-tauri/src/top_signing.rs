@@ -54,10 +54,7 @@ fn hex_upper(bytes: &[u8]) -> String {
 }
 
 /// TOP-compatible HMAC-MD5 signature for the documented review API; requests use HTTPS.
-pub fn sign_params(
-    params: &BTreeMap<String, String>,
-    secret: &str,
-) -> Result<String, String> {
+pub fn sign_params(params: &BTreeMap<String, String>, secret: &str) -> Result<String, String> {
     if secret.is_empty() || secret.len() > MAX_SECRET_BYTES {
         return Err("TOP AppSecret 为空或超过 16 KiB 限制".to_string());
     }
@@ -181,8 +178,8 @@ pub fn encode_form(params: &BTreeMap<String, String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_review_request, canonical_payload, encode_form, hex_upper, hmac_md5,
-        sign_params, validate_timestamp,
+        build_review_request, canonical_payload, encode_form, hex_upper, hmac_md5, sign_params,
+        validate_timestamp,
     };
     use std::collections::BTreeMap;
 
