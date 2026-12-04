@@ -6,8 +6,8 @@ mod logging;
 mod review_store;
 mod taobao_item;
 mod taobao_media;
-mod task_store;
 mod taobao_reviews;
+mod task_store;
 mod top_signing;
 
 use serde::Serialize;
