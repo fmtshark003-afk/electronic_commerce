@@ -772,7 +772,7 @@ onMounted(async () => {
                 <button class="back-button" type="button" :disabled="taobaoReviewDeleteBusy || taobaoQueryBusy || taobaoMediaBusyId !== null" @click="deleteTaobaoReviewHistory">
                   {{ taobaoReviewDeleteBusy ? "正在清除..." : "确认清除评价记录" }}
                 </button>
-                <button class="secondary-button" type="button" :disabled="taobaoReviewDeleteBusy" @click="taobaoReviewDeletePending = false">
+                <button class="secondary-button" type="button" :disabled="taobaoReviewDeleteBusy" @click="cancelTaobaoReviewHistoryDeletion">
                   取消
                 </button>
               </div>
