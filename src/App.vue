@@ -707,13 +707,13 @@ onMounted(async () => {
         <section class="workspace-settings-card">
           <form class="taobao-input-form" @submit.prevent="recognizeTaobaoItem">
             <label for="taobao-item-input">商品链接或 ID</label>
-            <input id="taobao-item-input" v-model="taobaoInput" type="text" maxlength="4096"
+            <input id="taobao-item-input" v-model="taobaoInput" type="text" maxlength="4096" :disabled="taobaoReviewDeleteBusy"
               placeholder="https://item.taobao.com/item.htm?id=..." autocomplete="off"
               @input="clearTaobaoResult" aria-describedby="taobao-input-help" :aria-invalid="!!taobaoError" />
             <p id="taobao-input-help">支持完整商品详情链接或纯数字 ID。暂不支持短链接。</p>
             <div class="workspace-actions">
-              <button class="back-button" type="submit" :disabled="!taobaoInput.trim()">识别商品</button>
-              <button class="secondary-button" type="button" @click="taobaoInput = ''; clearTaobaoResult()">清空</button>
+              <button class="back-button" type="submit" :disabled="!taobaoInput.trim() || taobaoReviewDeleteBusy">识别商品</button>
+              <button class="secondary-button" type="button" :disabled="taobaoReviewDeleteBusy" @click="taobaoInput = ''; clearTaobaoResult()">清空</button>
             </div>
           </form>
           <p v-if="taobaoError" class="workspace-warning" role="alert">{{ taobaoError }}</p>
@@ -737,7 +737,7 @@ onMounted(async () => {
               </div>
               <div class="workspace-actions">
                 <button class="secondary-button" type="button" :disabled="taobaoReviewDeletePending || taobaoReviewDeleteBusy || taobaoQueryBusy || taobaoMediaBusyId !== null" @click="loadTaobaoReviewSnapshot">刷新历史</button>
-                <button class="secondary-button" type="button" :disabled="!isDesktop || taobaoReviewDeleteBusy || taobaoQueryBusy || taobaoMediaBusyId !== null" @click="taobaoReviewDeletePending = true">
+                <button class="secondary-button" type="button" :disabled="!isDesktop || taobaoReviewDeletePending || taobaoReviewDeleteBusy || taobaoQueryBusy || taobaoMediaBusyId !== null" @click="taobaoReviewDeletePending = true">
                   清除本地评价记录
                 </button>
               </div>
