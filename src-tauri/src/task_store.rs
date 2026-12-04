@@ -138,7 +138,7 @@ WHERE
         OR (?1 = 'pending' AND status = 'pending')
         OR (?1 = 'blocked' AND status = 'blocked'))
     AND (?2 = 'all' OR platform = ?2)
-    AND (?3 = '' OR item_id LIKE '%' || ?3 || '%')
+    AND (?3 = '' OR instr(item_id, ?3) > 0)
 "#;
 
 fn normalize_status_filter(value: Option<&str>) -> Result<&str, String> {
@@ -174,10 +174,13 @@ pub fn list_tasks(
 
     let limit = requested_limit.clamp(1, 100);
     let offset = requested_offset.min(1_000_000);
-    let connection = open_database(app_data_dir)?;
+    let mut connection = open_database(app_data_dir)?;
+    let transaction = connection
+        .transaction()
+        .map_err(|_| "无法开始任务列表读取事务".to_string())?;
 
     let count_sql = format!("{TASK_ROWS_CTE} SELECT COUNT(*) FROM task_rows {TASK_FILTER}");
-    let total: i64 = connection
+    let total: i64 = transaction
         .query_row(
             &count_sql,
             params![status_filter, platform_filter, search],
@@ -196,48 +199,51 @@ pub fn list_tasks(
          ORDER BY created_at DESC, updated_at DESC, sort_id DESC, kind ASC
          LIMIT ?4 OFFSET ?5"
     );
-    let mut statement = connection
-        .prepare(&list_sql)
-        .map_err(|_| "无法准备本地任务列表".to_string())?;
-    let rows = statement
-        .query_map(
-            params![
-                status_filter,
-                platform_filter,
-                search,
-                limit as i64,
-                offset as i64
-            ],
-            |row| {
-                Ok(RawWorkbenchTask {
-                    id: row.get(0)?,
-                    kind: row.get(1)?,
-                    platform: row.get(2)?,
-                    item_id: row.get(3)?,
-                    status: row.get(4)?,
-                    created_at: row.get(5)?,
-                    updated_at: row.get(6)?,
-                    error_code: row.get(7)?,
-                    error_message: row.get(8)?,
-                    returned_count: row.get(9)?,
-                    inserted_count: row.get(10)?,
-                    media_id: row.get(11)?,
-                    review_id: row.get(12)?,
-                    media_role: row.get(13)?,
-                    media_kind: row.get(14)?,
-                    relative_path: row.get(15)?,
-                    byte_size: row.get(16)?,
-                    mime_type: row.get(17)?,
-                    source_url: row.get(18)?,
-                    rights_confirmed: row.get(19)?,
-                })
-            },
-        )
-        .map_err(|_| "无法读取本地任务列表".to_string())?;
-
-    let raw_tasks = rows
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| "无法读取本地任务记录".to_string())?;
+    let raw_tasks = {
+        let mut statement = transaction
+            .prepare(&list_sql)
+            .map_err(|_| "无法准备本地任务列表".to_string())?;
+        let rows = statement
+            .query_map(
+                params![
+                    status_filter,
+                    platform_filter,
+                    search,
+                    limit as i64,
+                    offset as i64
+                ],
+                |row| {
+                    Ok(RawWorkbenchTask {
+                        id: row.get(0)?,
+                        kind: row.get(1)?,
+                        platform: row.get(2)?,
+                        item_id: row.get(3)?,
+                        status: row.get(4)?,
+                        created_at: row.get(5)?,
+                        updated_at: row.get(6)?,
+                        error_code: row.get(7)?,
+                        error_message: row.get(8)?,
+                        returned_count: row.get(9)?,
+                        inserted_count: row.get(10)?,
+                        media_id: row.get(11)?,
+                        review_id: row.get(12)?,
+                        media_role: row.get(13)?,
+                        media_kind: row.get(14)?,
+                        relative_path: row.get(15)?,
+                        byte_size: row.get(16)?,
+                        mime_type: row.get(17)?,
+                        source_url: row.get(18)?,
+                        rights_confirmed: row.get(19)?,
+                    })
+                },
+            )
+            .map_err(|_| "无法读取本地任务列表".to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "无法读取本地任务记录".to_string())?
+    };
+    transaction
+        .commit()
+        .map_err(|_| "无法结束任务列表读取事务".to_string())?;
     let tasks = raw_tasks
         .into_iter()
         .map(|task| {
