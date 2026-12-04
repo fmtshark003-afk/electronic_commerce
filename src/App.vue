@@ -66,6 +66,7 @@ const taobaoSource = ref("");
 const taobaoCredentialStatus = ref("尚未检查");
 const taobaoCredentialMessage = ref("");
 const taobaoCredentialBusy = ref(false);
+const taobaoCredentialDeletePending = ref(false);
 const taobaoReviews = ref<TaobaoReview[]>([]);
 const taobaoReviewHistory = ref<TaobaoReviewHistory[]>([]);
 const taobaoReviewMedia = ref<TaobaoReviewMedia[]>([]);
@@ -183,6 +184,43 @@ async function refreshTaobaoCredentials() {
     taobaoCredentialStatus.value = count === 3 ? "三项配置齐全" : `已配置 ${count}/3 项`;
   } catch {
     taobaoCredentialStatus.value = "无法读取系统凭证库";
+  }
+}
+
+async function deleteTaobaoCredentials() {
+  if (!isDesktop.value || taobaoCredentialBusy.value || !taobaoCredentialDeletePending.value) return;
+
+  taobaoCredentialBusy.value = true;
+  taobaoCredentialMessage.value = "";
+  let deletedCount = 0;
+  let failedCount = 0;
+  try {
+    for (const credentialName of ["app_key", "app_secret", "source"]) {
+      try {
+        const deleted = await invoke<boolean>("delete_platform_credential", {
+          platform: "taobao",
+          credentialName,
+        });
+        if (deleted) deletedCount += 1;
+      } catch {
+        failedCount += 1;
+      }
+    }
+
+    if (failedCount === 0) {
+      taobaoAppKey.value = "";
+      taobaoAppSecret.value = "";
+      taobaoSource.value = "";
+      taobaoCredentialMessage.value = deletedCount > 0
+        ? `已从本机系统凭证库删除 ${deletedCount} 项淘宝凭证。`
+        : "本机没有发现已保存的淘宝凭证。";
+    } else {
+      taobaoCredentialMessage.value = `已删除 ${deletedCount} 项，另有 ${failedCount} 项删除失败；请检查配置状态后重试。`;
+    }
+    await refreshTaobaoCredentials();
+  } finally {
+    taobaoCredentialDeletePending.value = false;
+    taobaoCredentialBusy.value = false;
   }
 }
 
@@ -779,6 +817,20 @@ onMounted(async () => {
               <button class="secondary-button" type="button" :disabled="!isDesktop || taobaoCredentialBusy" @click="refreshTaobaoCredentials">
                 检查配置状态
               </button>
+              <button class="secondary-button" type="button" :disabled="!isDesktop || taobaoCredentialBusy" @click="taobaoCredentialDeletePending = true">
+                删除本机凭证
+              </button>
+            </div>
+            <div v-if="taobaoCredentialDeletePending" class="workspace-message" role="alert">
+              确认删除本机保存的 AppKey、AppSecret 和 source？删除后需要重新录入才能查询。
+              <div class="workspace-actions">
+                <button class="back-button" type="button" :disabled="taobaoCredentialBusy" @click="deleteTaobaoCredentials">
+                  {{ taobaoCredentialBusy ? "正在删除..." : "确认删除" }}
+                </button>
+                <button class="secondary-button" type="button" :disabled="taobaoCredentialBusy" @click="taobaoCredentialDeletePending = false">
+                  取消
+                </button>
+              </div>
             </div>
           </form>
           <p v-if="taobaoCredentialMessage" class="workspace-message" role="status">{{ taobaoCredentialMessage }}</p>
