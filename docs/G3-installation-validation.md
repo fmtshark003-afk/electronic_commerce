@@ -40,3 +40,18 @@ Record OS build, CPU architecture, installer SHA-256, each result, and redacted 
 - Real TOP credentials must be entered locally in the app. Never put AppSecret, cookies, tokens, signatures or signed URLs in chat, CI logs, Issues or PRs.
 - Installer smoke success does not prove live TOP authentication, review retrieval, CDN media download, or G5 fault-injection coverage.
 - Keep all stacked PRs Draft until physical-device, live POC, and security recovery gates are independently complete.
+
+
+## Latest cumulative candidate evidence
+
+The current cumulative stacked candidate was revalidated by PR #17, CI run #266, at commit `a626422ed9ffca383327e4fe6210cb7f24d39eef`.
+
+All three GitHub-hosted jobs passed on that same commit:
+
+- Windows x64: MSI and NSIS install, launch, SQLite schema initialization, uninstall and user-data retention.
+- macOS ARM64: DMG mount/install, launch, architecture check, SQLite schema initialization, app replacement, uninstall and user-data retention.
+- macOS Intel x64: DMG mount/install, launch, architecture check, SQLite schema initialization, app replacement, uninstall and user-data retention.
+
+The startup diagnostic records confirmed the app-reported data directory and the `setup_started`, `local_data_initialized`, and `application_started` stages for successful launches.
+
+This closes the cloud-runner installer gate for this candidate only. The real-device acceptance matrix below remains open and must not be marked complete based on GitHub-hosted runner results.
