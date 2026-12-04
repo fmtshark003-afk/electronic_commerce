@@ -1,4 +1,5 @@
 mod credential_store;
+mod cross_process_lock;
 mod file_store;
 mod local_data;
 mod logging;
