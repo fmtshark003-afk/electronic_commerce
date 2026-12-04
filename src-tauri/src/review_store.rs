@@ -52,6 +52,16 @@ pub struct ReviewSnapshot {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ReviewHistoryDeletionSummary {
+    pub source_item_found: bool,
+    pub deleted_reviews: usize,
+    pub deleted_queries: usize,
+    pub deleted_media_references: usize,
+    pub preserved_assets: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ArchivedMediaAsset {
     pub id: i64,
     pub item_id: String,
@@ -592,6 +602,156 @@ pub fn mark_media_integrity_failure(
     Ok(())
 }
 
+/// Deletes one product's local review records and query history. Successfully
+/// archived media files and their library rows are deliberately preserved; their
+/// source item association and original URL are removed to minimize retained data.
+pub fn delete_review_history(
+    app_data_dir: &Path,
+    item: &TaobaoItem,
+) -> Result<ReviewHistoryDeletionSummary, String> {
+    if !matches!(item.platform, "taobao" | "tmall") {
+        return Err("仅支持清除淘宝或天猫商品的本地评价记录".to_string());
+    }
+
+    let mut connection = open_database(app_data_dir)?;
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| "无法开始评价数据清除事务".to_string())?;
+
+    // The schema intentionally has a non-unique lookup index. Clear every
+    // legacy duplicate row for the same platform/item ID, not just the first.
+    let source_item_ids = {
+        let mut statement = transaction
+            .prepare(
+                "SELECT id FROM source_items
+                 WHERE platform = ?1 AND external_id = ?2
+                 ORDER BY id",
+            )
+            .map_err(|_| "无法准备待清除的商品记录查询".to_string())?;
+        let rows = statement
+            .query_map(params![item.platform, item.item_id], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(|_| "无法读取待清除的商品记录".to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "无法读取待清除的商品记录".to_string())?
+    };
+
+    if source_item_ids.is_empty() {
+        return Ok(ReviewHistoryDeletionSummary {
+            source_item_found: false,
+            deleted_reviews: 0,
+            deleted_queries: 0,
+            deleted_media_references: 0,
+            preserved_assets: 0,
+        });
+    }
+
+    // Recover stale download leases left by a terminated process before
+    // checking for active work. The process-level media permit above ensures
+    // no live download is currently writing these records.
+    transaction
+        .execute(
+            "UPDATE taobao_review_media
+             SET status = 'failed', error_code = 'media_download_interrupted',
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE status = 'downloading'
+               AND updated_at < datetime('now', '-10 minutes')
+               AND review_id IN (
+                   SELECT r.id
+                   FROM taobao_reviews r
+                   JOIN source_items s ON s.id = r.source_item_id
+                   WHERE s.platform = ?1 AND s.external_id = ?2
+               )",
+            params![item.platform, item.item_id],
+        )
+        .map_err(|_| "无法恢复中断的媒体下载状态".to_string())?;
+
+    let (review_count, query_count, media_count, asset_count, downloading_count): (
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+    ) = transaction
+        .query_row(
+            "SELECT
+                (SELECT COUNT(*)
+                 FROM taobao_reviews r
+                 JOIN source_items s ON s.id = r.source_item_id
+                 WHERE s.platform = ?1 AND s.external_id = ?2),
+                (SELECT COUNT(*)
+                 FROM taobao_review_queries q
+                 JOIN source_items s ON s.id = q.source_item_id
+                 WHERE s.platform = ?1 AND s.external_id = ?2),
+                (SELECT COUNT(*)
+                 FROM taobao_review_media m
+                 JOIN taobao_reviews r ON r.id = m.review_id
+                 JOIN source_items s ON s.id = r.source_item_id
+                 WHERE s.platform = ?1 AND s.external_id = ?2),
+                (SELECT COUNT(*)
+                 FROM media_assets a
+                 JOIN source_items s ON s.id = a.source_item_id
+                 WHERE s.platform = ?1 AND s.external_id = ?2),
+                (SELECT COUNT(*)
+                 FROM taobao_review_media m
+                 JOIN taobao_reviews r ON r.id = m.review_id
+                 JOIN source_items s ON s.id = r.source_item_id
+                 WHERE s.platform = ?1 AND s.external_id = ?2
+                   AND m.status = 'downloading')",
+            params![item.platform, item.item_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .map_err(|_| "无法统计待清除的评价数据".to_string())?;
+
+    if downloading_count > 0 {
+        return Err("该商品仍有媒体下载任务，暂不能清除评价数据；请等待下载结束后重试".to_string());
+    }
+
+    // Preserve user-downloaded files and their library rows, but remove their
+    // original source URLs before deleting all matching source-item rows.
+    transaction
+        .execute(
+            "UPDATE media_assets
+             SET original_url = NULL
+             WHERE source_item_id IN (
+                 SELECT id FROM source_items WHERE platform = ?1 AND external_id = ?2
+             )",
+            params![item.platform, item.item_id],
+        )
+        .map_err(|_| "无法清除素材记录中的原始来源链接".to_string())?;
+
+    let deleted = transaction
+        .execute(
+            "DELETE FROM source_items WHERE platform = ?1 AND external_id = ?2",
+            params![item.platform, item.item_id],
+        )
+        .map_err(|_| "无法删除本地商品评价记录".to_string())?;
+    if deleted != source_item_ids.len() {
+        return Err("本地商品记录状态已变化，请刷新后重试".to_string());
+    }
+
+    transaction
+        .commit()
+        .map_err(|_| "无法提交评价数据清除事务".to_string())?;
+
+    Ok(ReviewHistoryDeletionSummary {
+        source_item_found: true,
+        deleted_reviews: review_count as usize,
+        deleted_queries: query_count as usize,
+        deleted_media_references: media_count as usize,
+        preserved_assets: asset_count as usize,
+    })
+}
+
 pub fn list_archived_assets(
     app_data_dir: &Path,
     limit: usize,
@@ -982,6 +1142,211 @@ mod tests {
                 }]),
             }),
         }
+    }
+
+    #[test]
+    fn deleting_review_history_removes_review_metadata_but_preserves_archived_files() {
+        let directory = tempdir().expect("app data directory");
+        fs::create_dir_all(directory.path().join("database")).expect("database dir");
+        let db = directory.path().join("database/workbench.sqlite");
+        let mut connection = Connection::open(&db).expect("database");
+        apply_migrations(&mut connection).expect("migrations");
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', '123', 'https://item.taobao.com/item.htm?id=123')",
+                [],
+            )
+            .expect("source item");
+        let source_item_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', '123', 'https://item.taobao.com/item.htm?id=123')",
+                [],
+            )
+            .expect("legacy duplicate source item");
+        let duplicate_source_item_id = connection.last_insert_rowid();
+        let mut review_id = None;
+        for duplicate_id in [source_item_id, duplicate_source_item_id] {
+            connection
+                .execute(
+                    "INSERT INTO taobao_review_queries
+                     (source_item_id, status, returned_count, inserted_count)
+                     VALUES (?1, 'success', 1, 1)",
+                    [duplicate_id],
+                )
+                .expect("query history");
+            connection
+                .execute(
+                    "INSERT INTO taobao_reviews
+                     (source_item_id, review_fingerprint, user_nick, raw_json)
+                     VALUES (?1, ?2, 'buyer', '{\"review_word_content\":\"review\"}')",
+                    params![duplicate_id, format!("fingerprint-{duplicate_id}")],
+                )
+                .expect("review");
+            if duplicate_id == source_item_id {
+                review_id = Some(connection.last_insert_rowid());
+            }
+        }
+        let review_id = review_id.expect("primary review ID");
+        connection
+            .execute(
+                "INSERT INTO media_assets
+                 (source_item_id, platform, media_type, relative_path, original_url,
+                  mime_type, byte_size, sha256, rights_confirmed)
+                 VALUES (?1, 'taobao', 'image', 'assets/taobao/123/1-image.jpg',
+                         'https://img.alicdn.com/1-image.jpg', 'image/jpeg', 7, ?2, 1)",
+                params![source_item_id, "a".repeat(64)],
+            )
+            .expect("archived asset");
+        let asset_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_review_media
+                 (review_id, media_role, media_kind, source_url, status, media_asset_id)
+                 VALUES (?1, 'review_image', 'image', 'https://img.alicdn.com/1-image.jpg',
+                         'saved', ?2)",
+                params![review_id, asset_id],
+            )
+            .expect("review media");
+        connection
+            .execute(
+                "INSERT INTO publish_jobs(platform, account_ref, status, media_asset_id)
+                 VALUES ('douyin', 'local-test-account', 'queued', ?1)",
+                [asset_id],
+            )
+            .expect("publishing history");
+        drop(connection);
+
+        let workspace = directory.path().join("workspace");
+        let media_file = workspace.join("assets/taobao/123/1-image.jpg");
+        fs::create_dir_all(media_file.parent().expect("media parent")).expect("media dir");
+        fs::write(&media_file, b"image!").expect("archived file");
+
+        let item = TaobaoItem {
+            item_id: "123".to_string(),
+            platform: "taobao",
+        };
+        let summary =
+            super::delete_review_history(directory.path(), &item).expect("delete review history");
+
+        assert!(summary.source_item_found);
+        assert_eq!(summary.deleted_reviews, 2);
+        assert_eq!(summary.deleted_queries, 2);
+        assert_eq!(summary.deleted_media_references, 1);
+        assert_eq!(summary.preserved_assets, 1);
+        assert!(media_file.exists(), "archived media file must be preserved");
+
+        let connection = super::open_database(directory.path()).expect("reopen database");
+        for table in [
+            "source_items",
+            "taobao_reviews",
+            "taobao_review_queries",
+            "taobao_review_media",
+        ] {
+            let count: i64 = connection
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .expect("count remaining rows");
+            assert_eq!(count, 0, "{table} should be cleared");
+        }
+        let (source_item_id, original_url): (Option<i64>, Option<String>) = connection
+            .query_row(
+                "SELECT source_item_id, original_url FROM media_assets WHERE id = ?1",
+                [asset_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("preserved asset metadata");
+        assert!(source_item_id.is_none());
+        assert!(original_url.is_none());
+        let linked_asset: Option<i64> = connection
+            .query_row(
+                "SELECT media_asset_id FROM publish_jobs WHERE account_ref = 'local-test-account'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("preserved publishing reference");
+        assert_eq!(linked_asset, Some(asset_id));
+
+        let assets = super::list_archived_assets(directory.path(), 50).expect("asset list");
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].item_id, "");
+        assert_eq!(assets[0].source_host, "未知来源");
+    }
+
+    #[test]
+    fn deleting_review_history_refuses_an_active_download_without_mutating_data() {
+        let directory = tempdir().expect("app data directory");
+        fs::create_dir_all(directory.path().join("database")).expect("database dir");
+        let db = directory.path().join("database/workbench.sqlite");
+        let mut connection = Connection::open(&db).expect("database");
+        apply_migrations(&mut connection).expect("migrations");
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', '123', 'https://item.taobao.com/item.htm?id=123')",
+                [],
+            )
+            .expect("source item");
+        let source_item_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_reviews(source_item_id, review_fingerprint, raw_json)
+                 VALUES (?1, 'fingerprint', '{}')",
+                [source_item_id],
+            )
+            .expect("review");
+        let review_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_review_media
+                 (review_id, media_role, media_kind, source_url, status)
+                 VALUES (?1, 'review_image', 'image', 'https://img.alicdn.com/a.jpg', 'downloading')",
+                [review_id],
+            )
+            .expect("active media row");
+        drop(connection);
+
+        let item = TaobaoItem {
+            item_id: "123".to_string(),
+            platform: "taobao",
+        };
+        let error = super::delete_review_history(directory.path(), &item)
+            .expect_err("active download must block deletion");
+        assert!(error.contains("媒体下载任务"));
+        let connection = super::open_database(directory.path()).expect("reopen database");
+        let source_count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM source_items", [], |row| row.get(0))
+            .expect("source count");
+        let review_count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM taobao_reviews", [], |row| row.get(0))
+            .expect("review count");
+        assert_eq!(source_count, 1);
+        assert_eq!(review_count, 1);
+    }
+
+    #[test]
+    fn deleting_unknown_item_is_an_idempotent_noop() {
+        let directory = tempdir().expect("app data directory");
+        fs::create_dir_all(directory.path().join("database")).expect("database dir");
+        let db = directory.path().join("database/workbench.sqlite");
+        let mut connection = Connection::open(&db).expect("database");
+        apply_migrations(&mut connection).expect("migrations");
+        drop(connection);
+
+        let item = TaobaoItem {
+            item_id: "123".to_string(),
+            platform: "taobao",
+        };
+        let summary =
+            super::delete_review_history(directory.path(), &item).expect("no-op deletion");
+        assert!(!summary.source_item_found);
+        assert_eq!(summary.deleted_reviews, 0);
+        assert_eq!(summary.deleted_queries, 0);
+        assert_eq!(summary.deleted_media_references, 0);
+        assert_eq!(summary.preserved_assets, 0);
     }
 
     #[test]

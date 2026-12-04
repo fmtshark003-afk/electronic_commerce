@@ -195,7 +195,10 @@ async fn fetch_taobao_reviews(
     normalize_taobao_platform(&mut item);
     let source_url = canonical_taobao_item_url(&item);
     let local = local_data::initialize(&app)?;
-    let result = taobao_reviews::fetch_reviews(&item_input).await;
+    // Keep the permit until the query result has been persisted (or its failure
+    // history recorded), so deletion cannot race the network/SQLite boundary.
+    let query_permit = taobao_reviews::TopQueryPermit::acquire()?;
+    let result = taobao_reviews::fetch_reviews_with_permit(&item_input, &query_permit).await;
 
     match result {
         Ok(reviews) => {
@@ -256,6 +259,29 @@ fn get_taobao_review_snapshot(
         Some(item.platform),
     )?;
     review_store::snapshot(Path::new(&local.app_data_dir), &item)
+}
+
+#[tauri::command]
+fn delete_taobao_review_history(
+    app: tauri::AppHandle,
+    item_input: String,
+) -> Result<review_store::ReviewHistoryDeletionSummary, String> {
+    let mut item = taobao_item::parse(&item_input)?;
+    normalize_taobao_platform(&mut item);
+    let local = local_data::initialize(&app)?;
+    let result = taobao_media::delete_review_history(Path::new(&local.app_data_dir), &item);
+    logging::record(
+        if result.is_ok() { "INFO" } else { "WARN" },
+        "taobao_review_history_delete",
+        "taobao",
+        if result.is_ok() { "success" } else { "failed" },
+        if result.is_err() {
+            Some("taobao_review_history_delete_error")
+        } else {
+            None
+        },
+    );
+    result
 }
 
 #[tauri::command]
@@ -366,6 +392,7 @@ pub fn run() {
             fetch_taobao_reviews,
             list_taobao_media_assets,
             get_taobao_review_snapshot,
+            delete_taobao_review_history,
             confirm_taobao_review_media_rights,
             confirm_taobao_archived_asset_rights,
             download_taobao_review_media

@@ -1,5 +1,6 @@
 use crate::file_store;
 use crate::review_store;
+use crate::taobao_reviews::TopQueryPermit;
 use reqwest::header::CONTENT_TYPE;
 use sha2::{Digest, Sha256};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -27,6 +28,17 @@ impl Drop for MediaDownloadPermit {
     fn drop(&mut self) {
         MEDIA_DOWNLOAD_IN_FLIGHT.store(false, Ordering::Release);
     }
+}
+
+/// Deletes local review history only while no TOP query or media download
+/// can recreate or mutate the same records.
+pub fn delete_review_history(
+    app_data_dir: &Path,
+    item: &crate::taobao_item::TaobaoItem,
+) -> Result<review_store::ReviewHistoryDeletionSummary, String> {
+    let _query_permit = TopQueryPermit::acquire()?;
+    let _media_permit = MediaDownloadPermit::acquire()?;
+    review_store::delete_review_history(app_data_dir, item)
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
