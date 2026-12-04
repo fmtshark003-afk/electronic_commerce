@@ -124,6 +124,38 @@ function Start-And-CheckWorkbench {
             if ($recentEvents.Count -gt 0) { Write-Host "Recent application events: $($recentEvents | ConvertTo-Json -Depth 4 -Compress)" }
             throw "$Label did not produce a fresh successful startup event and database within 30 seconds"
         }
+
+        $diagnosticDeadline = (Get-Date).AddSeconds(5)
+        $requiredStages = @("setup_started", "local_data_initialized", "application_started")
+        $diagnosticRecords = @()
+        $stageNames = @()
+        do {
+            try {
+                $diagnosticRecords = @(Get-Content -LiteralPath $diagnosticPath | ForEach-Object { $_ | ConvertFrom-Json })
+                $stageNames = @($diagnosticRecords | ForEach-Object { [string]$_.stage })
+            } catch {
+                $diagnosticRecords = @()
+                $stageNames = @()
+            }
+            if (@($requiredStages | Where-Object { $stageNames -notcontains $_ }).Count -eq 0) { break }
+            Start-Sleep -Milliseconds 100
+        } while ((Get-Date) -lt $diagnosticDeadline)
+
+        $missingStages = @($requiredStages | Where-Object { $stageNames -notcontains $_ })
+        if ($missingStages.Count -gt 0) {
+            throw "$Label startup diagnostics are incomplete; missing stages: $($missingStages -join ', ')"
+        }
+        $resolvedPathRecord = $diagnosticRecords |
+            Where-Object { $_.stage -eq "local_data_initialized" -and -not [string]::IsNullOrWhiteSpace([string]$_.detail) } |
+            Select-Object -Last 1
+        if (-not $resolvedPathRecord) { throw "$Label did not report its resolved app-data directory" }
+        $resolvedAppDataDir = [System.IO.Path]::GetFullPath([string]$resolvedPathRecord.detail)
+        $expectedAppDataDir = [System.IO.Path]::GetFullPath([string]$appDataDir)
+        if (-not [string]::Equals($resolvedAppDataDir, $expectedAppDataDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "$Label app-data directory changed after startup validation"
+        }
+        Write-Host "Resolved app-data directory: $resolvedAppDataDir"
+        Write-Host "Startup diagnostic stages: $($stageNames -join ', ')"
     } finally {
     if (Get-Process -Id $process.Id -ErrorAction SilentlyContinue) {
         Stop-Process -Id $process.Id -Force
