@@ -325,7 +325,7 @@ mod tests {
             .collect::<Result<Vec<_>, _>>()
             .expect("collect entries");
         assert_eq!(entries.len(), 1, "temporary file must be cleaned up");
-        assert_eq!(entries[0].path(), target);
+        assert_eq!(entries[0].file_name(), target.file_name().expect("target name"));
     }
 
     #[test]
@@ -354,7 +354,7 @@ mod tests {
             .collect::<Result<Vec<_>, _>>()
             .expect("collect entries");
         assert_eq!(entries.len(), 1, "partial temp file must be cleaned up");
-        assert_eq!(entries[0].path(), target);
+        assert_eq!(entries[0].file_name(), target.file_name().expect("target name"));
     }
 
     #[test]
