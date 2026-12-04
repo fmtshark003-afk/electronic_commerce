@@ -351,7 +351,7 @@ function mediaStatusLabel(status: string) {
 }
 
 async function downloadTaobaoMedia(mediaId: number) {
-  if (!isDesktop.value || taobaoMediaBusyId.value !== null) return;
+  if (!isDesktop.value || taobaoMediaBusyId.value !== null || taobaoReviewDeletePending.value || taobaoReviewDeleteBusy.value) return;
   taobaoMediaBusyId.value = mediaId;
   taobaoQueryError.value = "";
   try {
@@ -389,7 +389,7 @@ async function recognizeTaobaoItem() {
 
 
 async function queryTaobaoReviews() {
-  if (!isDesktop.value || taobaoQueryBusy.value) return;
+  if (!isDesktop.value || taobaoQueryBusy.value || taobaoReviewDeletePending.value || taobaoReviewDeleteBusy.value) return;
   taobaoQueryError.value = "";
   taobaoQueryMessage.value = "";
   if (!taobaoResult.value) {
@@ -736,7 +736,7 @@ onMounted(async () => {
                 <p>共保存 {{ taobaoStoredCount }} 条去重评价，最近保留 20 次查询记录。</p>
               </div>
               <div class="workspace-actions">
-                <button class="secondary-button" type="button" :disabled="taobaoReviewDeleteBusy || taobaoQueryBusy || taobaoMediaBusyId !== null" @click="loadTaobaoReviewSnapshot">刷新历史</button>
+                <button class="secondary-button" type="button" :disabled="taobaoReviewDeletePending || taobaoReviewDeleteBusy || taobaoQueryBusy || taobaoMediaBusyId !== null" @click="loadTaobaoReviewSnapshot">刷新历史</button>
                 <button class="secondary-button" type="button" :disabled="!isDesktop || taobaoReviewDeleteBusy || taobaoQueryBusy || taobaoMediaBusyId !== null" @click="taobaoReviewDeletePending = true">
                   清除本地评价记录
                 </button>
