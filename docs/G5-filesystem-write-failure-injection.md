@@ -18,7 +18,7 @@ These tests exercise the same atomic-write implementation used by media archivin
 
 - Atomic temp files use the private `.ecom-workbench-atomic-*.tmp` naming pattern.
 - Startup scans only the app workspace `assets`, `exports`, and `temp` trees, does not follow symlinked directories, and removes only matching files older than 10 minutes.
-- The scan is bounded to 10,000 entries and six directory levels; cleanup is best-effort so a cleanup issue cannot prevent the app from opening.
+- The scan is bounded to 10,000 entries and six directory levels; cleanup is best-effort so a cleanup issue cannot prevent the app from opening. A failed cleanup is not marked complete and can be retried on a later initialization.
 - Tests cover stale-file removal, fresh/unrelated-file preservation, symlink non-traversal, startup integration, and a child test process that exits without running destructors to leave a real stale temp file for recovery.
 
 ## What this does not prove
