@@ -13,7 +13,7 @@ const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 static TOP_QUERY_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 pub(crate) struct TopQueryPermit {
-    cross_process: CrossProcessPermit,
+    _cross_process: CrossProcessPermit,
 }
 
 impl TopQueryPermit {
@@ -23,7 +23,7 @@ impl TopQueryPermit {
             .map_err(|_| "已有淘宝评价查询正在进行，请稍后重试".to_string())?;
 
         match CrossProcessPermit::acquire(app_data_dir, LockDomain::ReviewQuery) {
-            Ok(cross_process) => Ok(Self { cross_process }),
+            Ok(cross_process) => Ok(Self { _cross_process: cross_process }),
             Err(error) => {
                 TOP_QUERY_IN_FLIGHT.store(false, Ordering::Release);
                 Err(error)
