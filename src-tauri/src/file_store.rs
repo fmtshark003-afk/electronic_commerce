@@ -1,8 +1,8 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use tempfile::NamedTempFile;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tempfile::NamedTempFile;
 
 const MAX_ATOMIC_WRITE_BYTES: usize = 64 * 1024 * 1024;
 const ATOMIC_TEMP_PREFIX: &str = ".ecom-workbench-atomic-";
@@ -367,8 +367,7 @@ mod tests {
         let stale_file = fs::File::open(&stale).expect("open stale temp");
         stale_file
             .set_times(
-                fs::FileTimes::new()
-                    .set_modified(SystemTime::now() - Duration::from_secs(3600)),
+                fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(3600)),
             )
             .expect("age stale temp");
         let fresh = nested.join(".ecom-workbench-atomic-active.tmp");
@@ -382,7 +381,10 @@ mod tests {
         assert_eq!(removed, 1);
         assert!(!stale.exists());
         assert!(fresh.exists(), "fresh temp must not be removed");
-        assert!(unrelated.exists(), "unrelated user file must not be removed");
+        assert!(
+            unrelated.exists(),
+            "unrelated user file must not be removed"
+        );
     }
 
     #[cfg(unix)]
@@ -405,7 +407,10 @@ mod tests {
             .expect("cleanup");
 
         assert_eq!(removed, 0);
-        assert!(stale.exists(), "cleanup must not traverse symlinked directories");
+        assert!(
+            stale.exists(),
+            "cleanup must not traverse symlinked directories"
+        );
     }
 
     #[test]
