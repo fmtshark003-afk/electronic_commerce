@@ -195,7 +195,10 @@ mod tests {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
-        assert!(signal.exists(), "child process must acquire the lock before exit");
+        assert!(
+            signal.exists(),
+            "child process must acquire the lock before exit"
+        );
 
         let permit = CrossProcessPermit::acquire(directory.path(), LockDomain::MediaMutation)
             .expect("OS must release the lock after child process exit");
