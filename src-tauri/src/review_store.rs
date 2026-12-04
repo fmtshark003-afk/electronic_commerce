@@ -1265,6 +1265,61 @@ mod tests {
     }
 
     #[test]
+    fn fallback_sanitizer_drops_unknown_identity_fields_at_every_review_level() {
+        let raw = r#"{
+            "item_id": "123",
+            "sku_text": 42,
+            "review_word_content": "质量不错",
+            "user_nick": "买家昵称",
+            "head_pic_url": "https://avatar.example/buyer.jpg",
+            "user_id": "private-user-id",
+            "append": {
+                "appended_word_content": "追评",
+                "user_nick": "nested-buyer",
+                "private_profile": "must-not-survive",
+                "video_list": {
+                    "video": [{
+                        "url": "https://video.alicdn.com/review.mp4",
+                        "user_id": "nested-user-id",
+                        "private_token": "must-not-survive"
+                    }],
+                    "private_metadata": "must-not-survive"
+                }
+            },
+            "video_list": {
+                "video": [{
+                    "url": "https://video.alicdn.com/main.mp4",
+                    "avatar": "must-not-survive"
+                }],
+                "private_metadata": "must-not-survive"
+            }
+        }"#;
+
+        let sanitized = super::sanitized_stored_review_json(raw).expect("sanitize legacy JSON");
+        let value: serde_json::Value =
+            serde_json::from_str(&sanitized).expect("valid sanitized JSON");
+        assert!(value.get("user_nick").is_none());
+        assert!(value.get("head_pic_url").is_none());
+        assert!(value.get("user_id").is_none());
+        assert!(value["append"].get("user_nick").is_none());
+        assert!(value["append"].get("private_profile").is_none());
+        assert!(value["append"]["video_list"].get("private_metadata").is_none());
+        assert!(value["append"]["video_list"]["video"][0]
+            .get("user_id")
+            .is_none());
+        assert!(value["append"]["video_list"]["video"][0]
+            .get("private_token")
+            .is_none());
+        assert!(value["video_list"].get("private_metadata").is_none());
+        assert!(value["video_list"]["video"][0].get("avatar").is_none());
+        assert_eq!(value["review_word_content"], "质量不错");
+        assert_eq!(
+            value["append"]["video_list"]["video"][0]["url"],
+            "https://video.alicdn.com/review.mp4"
+        );
+    }
+
+    #[test]
     fn deleting_review_history_removes_review_metadata_but_preserves_archived_files() {
         let directory = tempdir().expect("app data directory");
         fs::create_dir_all(directory.path().join("database")).expect("database dir");
