@@ -647,7 +647,12 @@ mod tests {
         };
         assert_eq!(migrated.len(), 2);
         assert_eq!(migrated[0].0.len(), 64);
-        assert!(migrated[0].0.chars().all(|character| character.is_ascii_hexdigit()));
+        assert!(
+            migrated[0]
+                .0
+                .chars()
+                .all(|character| character.is_ascii_hexdigit())
+        );
         assert!(migrated[1].0.starts_with("legacy-duplicate-"));
         for (fingerprint, user_nick, raw_json) in &migrated {
             assert!(user_nick.is_none());
@@ -656,7 +661,9 @@ mod tests {
             assert!(!raw_json.contains("avatar.example"));
         }
         let media_count: i64 = connection
-            .query_row("SELECT COUNT(*) FROM taobao_review_media", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM taobao_review_media", [], |row| {
+                row.get(0)
+            })
             .expect("media reference count");
         assert_eq!(media_count, 2);
         drop(connection);
