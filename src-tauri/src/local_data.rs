@@ -1,8 +1,38 @@
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
+
+static CLEANED_WORKSPACES: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+
+fn cleanup_workspace_once_with<F>(workspace_dir: &Path, cleanup: F)
+where
+    F: FnOnce(&Path) -> Result<(), String>,
+{
+    let cleaned_workspaces = CLEANED_WORKSPACES.get_or_init(|| Mutex::new(HashSet::new()));
+    let Ok(mut cleaned) = cleaned_workspaces.lock() else {
+        return;
+    };
+    if cleaned.contains(workspace_dir) {
+        return;
+    }
+    if cleanup(workspace_dir).is_ok() {
+        cleaned.insert(workspace_dir.to_path_buf());
+    }
+}
+
+fn cleanup_stale_workspace_temps_once(workspace_dir: &Path) {
+    cleanup_workspace_once_with(workspace_dir, |workspace| {
+        crate::file_store::cleanup_stale_atomic_temps(
+            workspace,
+            std::time::Duration::from_secs(10 * 60),
+        )
+        .map(|_| ())
+    });
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -127,15 +157,11 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
         }
     }
 
-    // If the process was forcibly terminated while writing an atomic archive,
-    // NamedTempFile's destructor could not run. On startup, remove only old
-    // files carrying our private temp-file prefix; never traverse symlinks or
-    // touch unrelated user files. Cleanup is best-effort and must not prevent
-    // the user from opening the workbench.
-    let _ = crate::file_store::cleanup_stale_atomic_temps(
-        &workspace_dir,
-        std::time::Duration::from_secs(10 * 60),
-    );
+    // initialize() is called by multiple desktop commands, not only during
+    // application startup. Run crash-temp cleanup once per workspace per
+    // process so large archives are not rescanned on every UI action.
+    // Cleanup remains best-effort and never blocks app startup on failure.
+    cleanup_stale_workspace_temps_once(&workspace_dir);
 
     let schema_version = connection
         .query_row(
@@ -351,6 +377,23 @@ mod tests {
         assert!(directory.path().join("workspace/assets").is_dir());
         assert!(directory.path().join("workspace/exports").is_dir());
         assert!(directory.path().join("workspace/temp").is_dir());
+    }
+
+    #[test]
+    fn stale_temp_cleanup_runs_once_per_workspace_per_process() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let workspace = tempdir().expect("temporary workspace");
+        let calls = AtomicUsize::new(0);
+
+        for _ in 0..2 {
+            super::cleanup_workspace_once_with(workspace.path(), |_| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            });
+        }
+
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]
