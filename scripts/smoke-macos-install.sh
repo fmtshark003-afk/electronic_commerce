@@ -118,7 +118,9 @@ PY
     return 1
   fi
 
-  diagnostic_summary="$(python - "$diagnostic_path" "$app_data_dir" <<'PY'
+  diagnostic_summary=""
+  for _ in {1..50}; do
+    if diagnostic_summary="$(python - "$diagnostic_path" "$app_data_dir" <<'PY' 2>/dev/null
 import json
 import pathlib
 import sys
@@ -144,13 +146,18 @@ if pathlib.Path(resolved).resolve() != pathlib.Path(sys.argv[2]).resolve():
 print("Resolved app-data directory: " + resolved)
 print("Startup diagnostic stages: " + ", ".join(str(stage) for stage in stages))
 PY
-)" || {
+)"; then
+      break
+    fi
+    sleep 0.1
+  done
+  if [[ -z "$diagnostic_summary" ]]; then
     echo "$label startup diagnostics did not confirm the validated data directory" >&2
     cat "$diagnostic_path" >&2 2>/dev/null || true
     kill -TERM "$app_pid" 2>/dev/null || true
     wait "$app_pid" 2>/dev/null || true
     return 1
-  }
+  fi
   echo "$diagnostic_summary"
 
   # Stop the app and wait for SQLite handles to close before inspecting
