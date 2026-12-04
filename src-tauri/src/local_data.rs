@@ -360,7 +360,10 @@ mod tests {
         fs::create_dir_all(&stale_dir).expect("create media archive directory");
         let stale = stale_dir.join(".ecom-workbench-atomic-crashed.tmp");
         fs::write(&stale, b"partial media archive").expect("write stale temp file");
-        let file = fs::File::open(&stale).expect("open stale temp file");
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(&stale)
+            .expect("open stale temp file for timestamp update");
         file.set_times(
             fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(3600)),
         )
