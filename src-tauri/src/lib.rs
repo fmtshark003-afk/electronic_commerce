@@ -203,8 +203,7 @@ async fn fetch_taobao_reviews(
     let local = local_data::initialize(&app)?;
     // Keep the permit until the query result has been persisted (or its failure
     // history recorded), so deletion cannot race the network/SQLite boundary.
-    let query_permit =
-        taobao_reviews::TopQueryPermit::acquire(Path::new(&local.app_data_dir))?;
+    let query_permit = taobao_reviews::TopQueryPermit::acquire(Path::new(&local.app_data_dir))?;
     let result = taobao_reviews::fetch_reviews_with_permit(&item_input, &query_permit).await;
 
     match result {
@@ -326,7 +325,8 @@ fn confirm_taobao_review_media_rights(app: tauri::AppHandle, media_id: i64) -> R
         return Err("媒体记录编号无效".to_string());
     }
     let local = local_data::initialize(&app)?;
-    let result = taobao_media::confirm_review_media_rights(Path::new(&local.app_data_dir), media_id);
+    let result =
+        taobao_media::confirm_review_media_rights(Path::new(&local.app_data_dir), media_id);
     logging::record(
         if result.is_ok() { "INFO" } else { "WARN" },
         "taobao_review_media_rights_confirmation",
