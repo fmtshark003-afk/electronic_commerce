@@ -246,7 +246,20 @@ fn list_workbench_tasks(
     limit: Option<usize>,
     offset: Option<usize>,
 ) -> Result<task_store::WorkbenchTaskPage, String> {
-    let local = local_data::initialize(&app)?;
+    let initial = local_data::initialize(&app)?;
+    let media_permit =
+        taobao_media::MediaMutationPermit::acquire(Path::new(&initial.app_data_dir))?;
+    let local = local_data::initialize_for_media_operation(&app)?;
+    // Reconcile archived files and recover stale download leases before the
+    // task list is built, so the UI does not report deleted files as saved or
+    // crashed downloads as permanently active.
+    taobao_media::reconcile_archived_media(
+        Path::new(&local.app_data_dir),
+        Path::new(&local.workspace_dir),
+        None,
+        None,
+        &media_permit,
+    )?;
     task_store::list_tasks(
         Path::new(&local.app_data_dir),
         status_filter.as_deref(),
