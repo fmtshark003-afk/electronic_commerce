@@ -174,8 +174,8 @@ PY
     return 1
   fi
   schema_version="$(python -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute("SELECT COALESCE(MAX(version),0) FROM schema_migrations").fetchone()[0])' "$database_path")"
-  if [[ "$schema_version" != "6" ]]; then
-    echo "Expected SQLite schema version 6; got '$schema_version'" >&2
+  if [[ "$schema_version" != "7" ]]; then
+    echo "Expected SQLite schema version 7; got '$schema_version'" >&2
     return 1
   fi
   if [[ ! -d "$workspace_dir" ]]; then
