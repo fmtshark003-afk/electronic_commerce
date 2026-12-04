@@ -259,6 +259,30 @@ fn get_taobao_review_snapshot(
 }
 
 #[tauri::command]
+fn delete_taobao_review_history(
+    app: tauri::AppHandle,
+    item_input: String,
+) -> Result<review_store::ReviewHistoryDeletionSummary, String> {
+    let mut item = taobao_item::parse(&item_input)?;
+    normalize_taobao_platform(&mut item);
+    let local = local_data::initialize(&app)?;
+    let result =
+        taobao_media::delete_review_history(Path::new(&local.app_data_dir), &item);
+    logging::record(
+        if result.is_ok() { "INFO" } else { "WARN" },
+        "taobao_review_history_delete",
+        "taobao",
+        if result.is_ok() { "success" } else { "failed" },
+        if result.is_err() {
+            Some("taobao_review_history_delete_error")
+        } else {
+            None
+        },
+    );
+    result
+}
+
+#[tauri::command]
 async fn download_taobao_review_media(
     app: tauri::AppHandle,
     media_id: i64,
@@ -366,6 +390,7 @@ pub fn run() {
             fetch_taobao_reviews,
             list_taobao_media_assets,
             get_taobao_review_snapshot,
+            delete_taobao_review_history,
             confirm_taobao_review_media_rights,
             confirm_taobao_archived_asset_rights,
             download_taobao_review_media
