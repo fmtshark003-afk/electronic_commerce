@@ -629,7 +629,9 @@ pub fn delete_review_history(
             )
             .map_err(|_| "无法准备待清除的商品记录查询".to_string())?;
         let rows = statement
-            .query_map(params![item.platform, item.item_id], |row| row.get::<_, i64>(0))
+            .query_map(params![item.platform, item.item_id], |row| {
+                row.get::<_, i64>(0)
+            })
             .map_err(|_| "无法读取待清除的商品记录".to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|_| "无法读取待清除的商品记录".to_string())?
