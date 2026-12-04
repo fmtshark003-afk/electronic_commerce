@@ -1159,20 +1159,30 @@ mod tests {
         let source_item_id = connection.last_insert_rowid();
         connection
             .execute(
-                "INSERT INTO taobao_review_queries
-                 (source_item_id, status, returned_count, inserted_count)
-                 VALUES (?1, 'success', 1, 1)",
-                [source_item_id],
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', '123', 'https://item.taobao.com/item.htm?id=123')",
+                [],
             )
-            .expect("query history");
-        connection
-            .execute(
-                "INSERT INTO taobao_reviews
-                 (source_item_id, review_fingerprint, user_nick, raw_json)
-                 VALUES (?1, 'fingerprint', 'buyer', '{\"review_word_content\":\"review\"}')",
-                [source_item_id],
-            )
-            .expect("review");
+            .expect("legacy duplicate source item");
+        let duplicate_source_item_id = connection.last_insert_rowid();
+        for duplicate_id in [source_item_id, duplicate_source_item_id] {
+            connection
+                .execute(
+                    "INSERT INTO taobao_review_queries
+                     (source_item_id, status, returned_count, inserted_count)
+                     VALUES (?1, 'success', 1, 1)",
+                    [duplicate_id],
+                )
+                .expect("query history");
+            connection
+                .execute(
+                    "INSERT INTO taobao_reviews
+                     (source_item_id, review_fingerprint, user_nick, raw_json)
+                     VALUES (?1, ?2, 'buyer', '{\"review_word_content\":\"review\"}')",
+                    params![duplicate_id, format!("fingerprint-{duplicate_id}")],
+                )
+                .expect("review");
+        }
         let review_id = connection.last_insert_rowid();
         connection
             .execute(
@@ -1216,8 +1226,8 @@ mod tests {
             super::delete_review_history(directory.path(), &item).expect("delete review history");
 
         assert!(summary.source_item_found);
-        assert_eq!(summary.deleted_reviews, 1);
-        assert_eq!(summary.deleted_queries, 1);
+        assert_eq!(summary.deleted_reviews, 2);
+        assert_eq!(summary.deleted_queries, 2);
         assert_eq!(summary.deleted_media_references, 1);
         assert_eq!(summary.preserved_assets, 1);
         assert!(media_file.exists(), "archived media file must be preserved");
