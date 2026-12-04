@@ -413,7 +413,8 @@ mod tests {
             task.kind == "media_download"
                 && task.status == "blocked"
                 && task.error_code.as_deref() == Some("media_download_blocked")
-                && task.error_message
+                && task
+                    .error_message
                     .as_deref()
                     .is_some_and(|message| message.contains("安全策略"))
         }));
