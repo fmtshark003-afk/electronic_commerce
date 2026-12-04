@@ -53,8 +53,7 @@ fn hex_upper(bytes: &[u8]) -> String {
     output
 }
 
-/// TOP-compatible signature. MD5/HMAC-MD5 is used only because this TOP API
-/// documents those legacy algorithms; requests must still use HTTPS.
+/// TOP-compatible HMAC-MD5 signature for the documented review API; requests use HTTPS.
 pub fn sign_params(
     params: &BTreeMap<String, String>,
     secret: &str,
@@ -185,7 +184,6 @@ mod tests {
         build_review_request, canonical_payload, encode_form, hex_upper, hmac_md5,
         sign_params, validate_timestamp,
     };
-    use md5::{Digest, Md5};
     use std::collections::BTreeMap;
 
     #[test]
