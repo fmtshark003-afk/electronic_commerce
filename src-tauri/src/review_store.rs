@@ -640,6 +640,23 @@ pub fn delete_review_history(
         });
     };
 
+    // Recover stale download leases left by a terminated process before
+    // checking for active work. The process-level media permit above ensures
+    // no live download is currently writing these records.
+    transaction
+        .execute(
+            "UPDATE taobao_review_media
+             SET status = 'failed', error_code = 'media_download_interrupted',
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE status = 'downloading'
+               AND updated_at < datetime('now', '-10 minutes')
+               AND review_id IN (
+                   SELECT id FROM taobao_reviews WHERE source_item_id = ?1
+               )",
+            [source_item_id],
+        )
+        .map_err(|_| "无法恢复中断的媒体下载状态".to_string())?;
+
     let (review_count, query_count, media_count, asset_count, downloading_count): (
         i64,
         i64,
