@@ -8,7 +8,7 @@ This branch brings the G3 installer smoke tests onto the current G4/G5 applicati
 ## Automated validation (GitHub-hosted runners)
 
 ### Windows x64
-- MSI install, first launch, SQLite database initialization and schema version 6.
+- MSI install, first launch, SQLite database initialization and schema version 5.
 - Default workspace and startup log creation.
 - MSI uninstall removes the program and preserves user data.
 - NSIS install, launch, and uninstall; user data remains intact.
@@ -17,7 +17,7 @@ This branch brings the G3 installer smoke tests onto the current G4/G5 applicati
 ### macOS ARM64 / Intel x86_64
 - DMG mount, single .app bundle, bundle identifier and executable architecture check.
 - Install to /Applications and launch.
-- SQLite database initialization and schema version 6.
+- SQLite database initialization and schema version 5.
 - Default workspace children (assets, exports, temp) and startup log creation.
 - Replace the app bundle, relaunch, uninstall, and verify user data remains.
 - DMG verification and SHA-256 manifest.
@@ -55,3 +55,9 @@ All three GitHub-hosted jobs passed on that same commit:
 The startup diagnostic records confirmed the app-reported data directory and the `setup_started`, `local_data_initialized`, and `application_started` stages for successful launches.
 
 This closes the cloud-runner installer gate for this candidate only. The real-device acceptance matrix below remains open and must not be marked complete based on GitHub-hosted runner results.
+
+## G6.2 privacy migration candidate — schema v6 revalidation pending
+
+The G6.2 privacy branch adds migration `0006_review_personal_data_minimization.sql`. It clears the legacy buyer nickname column and removes buyer nickname/avatar URL fields from existing review JSON. New review writes omit both fields, and installer smoke checks now require schema version 6.
+
+This is a new application candidate. The earlier PR #17 run #266 evidence above is schema v5 and does **not** validate the v6 migration. The v6 candidate must pass Rust migration tests plus the full Windows MSI/NSIS and macOS ARM64/Intel DMG installer matrix before its cloud-runner gate can be marked passed.
