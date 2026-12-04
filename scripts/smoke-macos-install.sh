@@ -75,6 +75,14 @@ launch_and_assert() {
     wait "$app_pid" 2>/dev/null || true
     return 1
   fi
+  # Stop the app and wait for SQLite handles to close before inspecting
+  # the database file. This keeps the smoke test independent of OS file-sharing
+  # semantics and avoids racing a live SQLite connection.
+  kill -TERM "$app_pid" 2>/dev/null || true
+  for _ in {1..10}; do if ! kill -0 "$app_pid" 2>/dev/null; then break; fi; sleep 1; done
+  if kill -0 "$app_pid" 2>/dev/null; then kill -KILL "$app_pid" 2>/dev/null || true; fi
+  wait "$app_pid" 2>/dev/null || true
+
   sqlite_header="$(od -An -tx1 -N16 "$database_path" | tr -d ' \n')"
   if [[ "$sqlite_header" != "53514c69746520666f726d6174203300" ]]; then
     echo "SQLite database header is invalid: $database_path" >&2
@@ -110,10 +118,6 @@ launch_and_assert() {
     wait "$app_pid" 2>/dev/null || true
     return 1
   fi
-  kill -TERM "$app_pid" 2>/dev/null || true
-  for _ in {1..10}; do if ! kill -0 "$app_pid" 2>/dev/null; then break; fi; sleep 1; done
-  if kill -0 "$app_pid" 2>/dev/null; then kill -KILL "$app_pid" 2>/dev/null || true; fi
-  wait "$app_pid" 2>/dev/null || true
 }
 
 launch_and_assert "DMG-installed application"
