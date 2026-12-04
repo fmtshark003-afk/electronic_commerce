@@ -90,14 +90,9 @@ pub fn record(
         return;
     };
 
-    if state.day != day {
-        match open_log_file(&state.log_dir, day) {
-            Ok(file) => {
-                state.writer = BufWriter::new(file);
-                state.day = day;
-            }
-            Err(_) => {}
-        }
+    if state.day != day && let Ok(file) = open_log_file(&state.log_dir, day) {
+        state.writer = BufWriter::new(file);
+        state.day = day;
     }
 
     if serde_json::to_writer(&mut state.writer, &entry).is_ok() {
