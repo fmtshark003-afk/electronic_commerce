@@ -53,27 +53,28 @@ pub fn cleanup_stale_atomic_temps(
     while let Some((directory, depth)) = pending.pop() {
         let directory_metadata = match fs::symlink_metadata(&directory) {
             Ok(metadata) => metadata,
-            Err(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err("无法检查素材目录中的临时文件".to_string()),
         };
         if directory_metadata.file_type().is_symlink() || !directory_metadata.is_dir() {
             continue;
         }
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
-            Err(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err("无法读取素材目录中的临时文件".to_string()),
         };
         for entry in entries {
             if scanned >= MAX_TEMP_CLEANUP_ENTRIES {
                 return Ok(removed);
             }
             scanned += 1;
-            let Ok(entry) = entry else {
-                continue;
-            };
+            let entry = entry.map_err(|_| "无法枚举素材目录中的临时文件".to_string())?;
             let path = entry.path();
             let metadata = match fs::symlink_metadata(&path) {
                 Ok(metadata) => metadata,
-                Err(_) => continue,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return Err("无法检查素材目录中的临时文件".to_string()),
             };
             if metadata.file_type().is_symlink() {
                 continue;
@@ -93,11 +94,15 @@ pub fn cleanup_stale_atomic_temps(
             if !name.starts_with(ATOMIC_TEMP_PREFIX) || !name.ends_with(ATOMIC_TEMP_SUFFIX) {
                 continue;
             }
-            let Ok(modified) = metadata.modified() else {
-                continue;
-            };
-            if modified <= cutoff && fs::remove_file(&path).is_ok() {
-                removed += 1;
+            let modified = metadata
+                .modified()
+                .map_err(|_| "无法读取临时文件时间".to_string())?;
+            if modified <= cutoff {
+                match fs::remove_file(&path) {
+                    Ok(()) => removed += 1,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return Err("无法清理过期临时文件".to_string()),
+                }
             }
         }
     }
