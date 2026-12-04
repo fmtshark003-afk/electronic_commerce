@@ -534,23 +534,23 @@ async function downloadTaobaoMedia(mediaId: number) {
       mediaId,
     });
     taobaoQueryMessage.value = result.message;
-    if (selected.value === "tasks") workbenchTaskMessage.value = result.message;
     await loadTaobaoReviewSnapshot();
     await loadTaobaoArchivedAssets();
     await loadWorkbenchTasks(true);
+    if (selected.value === "tasks") workbenchTaskMessage.value = result.message;
   } catch (error) {
     const message = error instanceof Error
       ? error.message
       : typeof error === "string"
         ? error
         : "媒体下载失败，请稍后重试。";
+    await loadTaobaoReviewSnapshot();
+    await loadWorkbenchTasks(true);
     if (selected.value === "tasks") {
       workbenchTasksError.value = "媒体下载失败，请检查保存权限和素材来源后重试。";
     } else {
       taobaoQueryError.value = message;
     }
-    await loadTaobaoReviewSnapshot();
-    await loadWorkbenchTasks(true);
   } finally {
     taobaoMediaBusyId.value = null;
   }
@@ -1181,7 +1181,7 @@ onMounted(async () => {
                   :disabled="!isDesktop || workbenchTaskActionId !== null || taobaoQueryBusy || taobaoMediaBusyId !== null"
                   @click="retryWorkbenchTask(task)"
                 >
-                  {{ workbenchTaskActionId === task.id || taobaoMediaBusyId === task.mediaId ? "处理中..." : task.kind === "review_query" ? "重新查询" : task.status === "pending" ? "下载并归档" : "重试下载" }}
+                  {{ workbenchTaskActionId === task.id || (task.mediaId !== null && taobaoMediaBusyId === task.mediaId) ? "处理中..." : task.kind === "review_query" ? "重新查询" : task.status === "pending" ? "下载并归档" : "重试下载" }}
                 </button>
                 <span v-else class="task-no-action">
                   {{ task.status === "blocked" ? "需先处理安全拦截" : task.status === "downloading" ? "正在处理" : task.status === "saved" ? "已完成" : "无可用操作" }}
