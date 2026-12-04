@@ -199,6 +199,67 @@ mod tests {
     }
 
     #[test]
+    fn database_initialization_waits_for_another_process() {
+        const CHILD_INIT_LOCK_DIR: &str = "ECW_DATABASE_LOCK_WAIT_DIR";
+        const CHILD_INIT_SIGNAL: &str = "ECW_DATABASE_LOCK_WAIT_SIGNAL";
+        if let Some(path) = std::env::var_os(CHILD_INIT_LOCK_DIR) {
+            let signal = std::env::var_os(CHILD_INIT_SIGNAL).expect("child signal path");
+            std::fs::write(signal, b"waiting").expect("write child readiness signal");
+            let _permit = CrossProcessPermit::acquire_wait(
+                std::path::Path::new(&path),
+                LockDomain::DatabaseInitialization,
+            )
+            .expect("wait for parent database initialization lock");
+            return;
+        }
+
+        let directory = tempdir().expect("app data directory");
+        std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
+        let signal = directory.path().join("child-waiting");
+        let permit = CrossProcessPermit::acquire(directory.path(), LockDomain::DatabaseInitialization)
+            .expect("parent initialization lock");
+
+        let mut child = Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "cross_process_lock::tests::database_initialization_waits_for_another_process",
+                "--nocapture",
+            ])
+            .env(CHILD_INIT_LOCK_DIR, directory.path())
+            .env(CHILD_INIT_SIGNAL, &signal)
+            .spawn()
+            .expect("spawn initialization child process");
+
+        let mut signalled = false;
+        for _ in 0..500 {
+            if signal.exists() {
+                signalled = true;
+                break;
+            }
+            if let Some(status) = child.try_wait().expect("poll child process") {
+                panic!("child exited before attempting the initialization lock: {status}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if !signalled {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("child process did not reach the initialization lock");
+        }
+
+        for _ in 0..50 {
+            if let Some(status) = child.try_wait().expect("poll blocked child process") {
+                panic!("initialization lock should block the child process: {status}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+
+        drop(permit);
+        let status = child.wait().expect("wait for initialization child");
+        assert!(status.success(), "child failed after lock release: {status}");
+    }
+
+    #[test]
     fn lock_domains_are_independent_and_release_after_drop() {
         let directory = tempdir().expect("app data directory");
         std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
