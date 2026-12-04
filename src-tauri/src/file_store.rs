@@ -370,7 +370,10 @@ mod tests {
         fs::create_dir_all(&nested).expect("nested asset directory");
         let stale = nested.join(".ecom-workbench-atomic-crash.tmp");
         fs::write(&stale, b"partial bytes from interrupted process").expect("stale temp");
-        let stale_file = fs::File::open(&stale).expect("open stale temp");
+        let stale_file = fs::OpenOptions::new()
+            .write(true)
+            .open(&stale)
+            .expect("open stale temp for timestamp update");
         stale_file
             .set_times(
                 fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(3600)),
@@ -402,7 +405,10 @@ mod tests {
         let outside = tempdir().expect("outside");
         let stale = outside.path().join(".ecom-workbench-atomic-outside.tmp");
         fs::write(&stale, b"outside data").expect("outside temp");
-        let file = fs::File::open(&stale).expect("open outside temp");
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(&stale)
+            .expect("open outside temp for timestamp update");
         file.set_times(
             fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(3600)),
         )
