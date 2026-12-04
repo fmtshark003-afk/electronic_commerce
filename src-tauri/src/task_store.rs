@@ -289,7 +289,7 @@ pub fn list_tasks(
 mod tests {
     use super::list_tasks;
     use crate::local_data::apply_migrations;
-    use rusqlite::{Connection, params};
+    use rusqlite::Connection;
     use std::fs;
     use tempfile::tempdir;
 
