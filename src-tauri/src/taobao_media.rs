@@ -478,23 +478,7 @@ fn inspect_archived_file(
     Ok(None)
 }
 
-pub fn reconcile_archived_media(
-    app_data_dir: &Path,
-    workspace_dir: &Path,
-    item_id: Option<&str>,
-    platform: Option<&str>,
-) -> Result<usize, String> {
-    let permit = MediaMutationPermit::acquire(app_data_dir)?;
-    reconcile_archived_media_with_permit(
-        app_data_dir,
-        workspace_dir,
-        item_id,
-        platform,
-        &permit,
-    )
-}
-
-pub(crate) fn reconcile_archived_media_with_permit(
+pub(crate) fn reconcile_archived_media(
     app_data_dir: &Path,
     workspace_dir: &Path,
     item_id: Option<&str>,
@@ -551,16 +535,7 @@ pub fn confirm_archived_asset_rights(app_data_dir: &Path, asset_id: i64) -> Resu
     review_store::confirm_archived_asset_rights(app_data_dir, asset_id)
 }
 
-pub async fn download_review_media(
-    app_data_dir: &Path,
-    workspace_dir: &Path,
-    media_id: i64,
-) -> Result<MediaDownloadResult, String> {
-    let permit = MediaMutationPermit::acquire(app_data_dir)?;
-    download_review_media_with_permit(app_data_dir, workspace_dir, media_id, &permit).await
-}
-
-pub(crate) async fn download_review_media_with_permit(
+pub(crate) async fn download_review_media(
     app_data_dir: &Path,
     workspace_dir: &Path,
     media_id: i64,
