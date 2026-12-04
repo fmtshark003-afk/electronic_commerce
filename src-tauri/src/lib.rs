@@ -240,12 +240,15 @@ async fn fetch_taobao_reviews(
 fn list_taobao_media_assets(
     app: tauri::AppHandle,
 ) -> Result<Vec<review_store::ArchivedMediaAsset>, String> {
+    let initial = local_data::initialize(&app)?;
+    let media_permit = taobao_media::MediaMutationPermit::acquire(Path::new(&initial.app_data_dir))?;
     let local = local_data::initialize(&app)?;
-    taobao_media::reconcile_archived_media(
+    taobao_media::reconcile_archived_media_with_permit(
         Path::new(&local.app_data_dir),
         Path::new(&local.workspace_dir),
         None,
         None,
+        &media_permit,
     )?;
     review_store::list_archived_assets(Path::new(&local.app_data_dir), 500)
 }
@@ -257,12 +260,15 @@ fn get_taobao_review_snapshot(
 ) -> Result<review_store::ReviewSnapshot, String> {
     let mut item = taobao_item::parse(&item_input)?;
     normalize_taobao_platform(&mut item);
+    let initial = local_data::initialize(&app)?;
+    let media_permit = taobao_media::MediaMutationPermit::acquire(Path::new(&initial.app_data_dir))?;
     let local = local_data::initialize(&app)?;
-    taobao_media::reconcile_archived_media(
+    taobao_media::reconcile_archived_media_with_permit(
         Path::new(&local.app_data_dir),
         Path::new(&local.workspace_dir),
         Some(&item.item_id),
         Some(item.platform),
+        &media_permit,
     )?;
     review_store::snapshot(Path::new(&local.app_data_dir), &item)
 }
@@ -298,11 +304,14 @@ async fn download_taobao_review_media(
     if media_id <= 0 {
         return Err("媒体记录编号无效".to_string());
     }
+    let initial = local_data::initialize(&app)?;
+    let media_permit = taobao_media::MediaMutationPermit::acquire(Path::new(&initial.app_data_dir))?;
     let local = local_data::initialize(&app)?;
-    let result = taobao_media::download_review_media(
+    let result = taobao_media::download_review_media_with_permit(
         Path::new(&local.app_data_dir),
         Path::new(&local.workspace_dir),
         media_id,
+        &media_permit,
     )
     .await;
     logging::record(
