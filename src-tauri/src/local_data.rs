@@ -39,8 +39,7 @@ fn cleanup_stale_workspace_temps_once(app_data_dir: &Path, workspace_dir: &Path)
         return;
     }
 
-    let Ok(_media_permit) =
-        CrossProcessPermit::acquire(app_data_dir, LockDomain::MediaMutation)
+    let Ok(_media_permit) = CrossProcessPermit::acquire(app_data_dir, LockDomain::MediaMutation)
     else {
         return;
     };
