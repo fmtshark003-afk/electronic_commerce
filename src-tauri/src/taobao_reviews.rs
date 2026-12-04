@@ -25,8 +25,7 @@ impl TopQueryPermit {
         match CrossProcessPermit::acquire(app_data_dir, LockDomain::ReviewQuery) {
             Ok(cross_process) => Ok(Self { cross_process }),
             Err(error) => {
-                self.cross_process.release();
-        TOP_QUERY_IN_FLIGHT.store(false, Ordering::Release);
+                TOP_QUERY_IN_FLIGHT.store(false, Ordering::Release);
                 Err(error)
             }
         }
@@ -35,6 +34,7 @@ impl TopQueryPermit {
 
 impl Drop for TopQueryPermit {
     fn drop(&mut self) {
+        self.cross_process.release();
         TOP_QUERY_IN_FLIGHT.store(false, Ordering::Release);
     }
 }
