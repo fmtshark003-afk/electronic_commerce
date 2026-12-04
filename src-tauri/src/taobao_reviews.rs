@@ -10,10 +10,10 @@ use std::time::Duration;
 const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 static TOP_QUERY_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
-struct TopQueryPermit;
+pub(crate) struct TopQueryPermit;
 
 impl TopQueryPermit {
-    fn acquire() -> Result<Self, String> {
+    pub(crate) fn acquire() -> Result<Self, String> {
         TOP_QUERY_IN_FLIGHT
             .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
             .map(|_| Self)
