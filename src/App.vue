@@ -281,7 +281,12 @@ function workbenchTaskMedia(task: WorkbenchTask): TaobaoReviewMedia | null {
 }
 
 async function retryWorkbenchTask(task: WorkbenchTask) {
-  if (!isDesktop.value || workbenchTaskActionId.value !== null) return;
+  if (
+    !isDesktop.value ||
+    workbenchTaskActionId.value !== null ||
+    taobaoQueryBusy.value ||
+    taobaoMediaBusyId.value !== null
+  ) return;
   if (task.kind === "media_download") {
     const media = workbenchTaskMedia(task);
     if (!media || !workbenchTaskCanRetry(task)) return;
@@ -1178,7 +1183,7 @@ onMounted(async () => {
                   v-if="workbenchTaskCanRetry(task)"
                   class="secondary-button"
                   type="button"
-                  :disabled="!isDesktop || workbenchTaskActionId !== null || taobaoQueryBusy || taobaoMediaBusyId !== null"
+                  :disabled="!isDesktop || workbenchTasksLoading || workbenchTasksLoadingMore || workbenchTaskActionId !== null || taobaoQueryBusy || taobaoMediaBusyId !== null"
                   @click="retryWorkbenchTask(task)"
                 >
                   {{ workbenchTaskActionId === task.id || (task.mediaId !== null && taobaoMediaBusyId === task.mediaId) ? "处理中..." : task.kind === "review_query" ? "重新查询" : task.status === "pending" ? "下载并归档" : "重试下载" }}
