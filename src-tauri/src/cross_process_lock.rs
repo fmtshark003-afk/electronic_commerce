@@ -4,7 +4,7 @@ use std::path::Path;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 #[derive(Debug, Clone, Copy)]
-pub enum LockDomain {
+pub(crate) enum LockDomain {
     DatabaseInitialization,
     ReviewQuery,
     MediaMutation,
@@ -73,7 +73,7 @@ fn open_lock_file(app_data_dir: &Path, domain: LockDomain) -> Result<File, Strin
 /// An OS-backed exclusive lock shared by all processes using the same app-data
 /// directory. The lock file is intentionally never removed: unlinking a locked
 /// file can let another process create a second inode and bypass the lock.
-pub struct CrossProcessPermit {
+pub(crate) struct CrossProcessPermit {
     _file: File,
 }
 
@@ -84,7 +84,7 @@ impl CrossProcessPermit {
 
     /// Acquires a lock without waiting. Use for user-triggered operations that
     /// should return a retryable busy message instead of blocking the UI.
-    pub fn acquire(app_data_dir: &Path, domain: LockDomain) -> Result<Self, String> {
+    pub(crate) fn acquire(app_data_dir: &Path, domain: LockDomain) -> Result<Self, String> {
         let file = open_lock_file(app_data_dir, domain)?;
         match file.try_lock() {
             Ok(()) => Ok(Self { _file: file }),
@@ -99,7 +99,7 @@ impl CrossProcessPermit {
 
     /// Waits for a previous process to finish database initialization. This is
     /// only used for short startup/migration work, never for network requests.
-    pub fn acquire_wait(app_data_dir: &Path, domain: LockDomain) -> Result<Self, String> {
+    pub(crate) fn acquire_wait(app_data_dir: &Path, domain: LockDomain) -> Result<Self, String> {
         let file = open_lock_file(app_data_dir, domain)?;
         file.lock().map_err(|error| {
             format!("{}：{}", domain.error_context(), error.kind())
