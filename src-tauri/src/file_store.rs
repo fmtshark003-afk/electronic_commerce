@@ -279,7 +279,7 @@ mod tests {
 
     #[test]
     fn partial_write_failure_never_exposes_target_and_cleans_temporary_file() {
-        use std::io::{Error, Write};
+        use std::io::{Error, ErrorKind, Write};
 
         let directory = tempdir().expect("temporary workspace");
         let result = super::atomic_write_inner_with(
@@ -308,7 +308,7 @@ mod tests {
 
     #[test]
     fn sync_failure_preserves_existing_file_and_cleans_temporary_file() {
-        use std::io::{Error, ErrorKind, Write};
+        use std::io::{Error, Write};
 
         let directory = tempdir().expect("temporary workspace");
         let target = atomic_write(directory.path(), "assets/media.bin", b"original")
