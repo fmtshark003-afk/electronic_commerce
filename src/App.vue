@@ -24,7 +24,7 @@ type TaobaoReviewAppend = { appended_word_content?: string | null; interval_day?
 type TaobaoReview = { item_id?: string | null; sku_text?: string | null; review_word_content?: string | null; review_date?: string | null; review_pic_path_list?: string[] | null; append?: TaobaoReviewAppend | null; video_list?: TaobaoReviewVideoList };
 type TaobaoReviewQuerySummary = { queryId: number; returnedCount: number; insertedCount: number; storedCount: number };
 type TaobaoReviewHistory = { id: number; status: string; returnedCount: number; insertedCount: number; errorMessage: string | null; createdAt: string };
-type TaobaoReviewMedia = { id: number; reviewId: number; mediaRole: string; mediaKind: string; status: string; relativePath: string | null; byteSize: number | null; mimeType: string | null; errorCode: string | null; sourceHost: string; rightsConfirmed: boolean };
+type TaobaoReviewMedia = { id: number; reviewId: number; mediaRole: string; mediaKind: string; status: string; relativePath: string | null; byteSize: number | null; mimeType: string | null; errorCode: string | null; sourceHost: string; rightsConfirmed: boolean; itemId?: string; platform?: string };
 type TaobaoReviewSnapshot = { reviews: TaobaoReview[]; history: TaobaoReviewHistory[]; media: TaobaoReviewMedia[]; storedCount: number };
 type TaobaoReviewDeletionSummary = { sourceItemFound: boolean; deletedReviews: number; deletedQueries: number; deletedMediaReferences: number; preservedAssets: number };
 type TaobaoMediaDownloadResult = { mediaId: number; status: string; relativePath: string | null; byteSize: number | null; sha256: string | null; message: string };
@@ -282,7 +282,24 @@ function workbenchTaskMedia(task: WorkbenchTask): TaobaoReviewMedia | null {
     errorCode: task.errorCode,
     sourceHost: task.sourceHost || "未知来源",
     rightsConfirmed: task.rightsConfirmed === true,
+    itemId: task.itemId,
+    platform: task.platform,
   };
+}
+
+function workbenchTaskItemInput(task: WorkbenchTask) {
+  const itemId = encodeURIComponent(task.itemId);
+  return task.platform === "tmall"
+    ? "https://detail.tmall.com/item.htm?id=" + itemId
+    : "https://item.taobao.com/item.htm?id=" + itemId;
+}
+
+async function openWorkbenchTaskItem(task: WorkbenchTask) {
+  if (!isDesktop.value || !task.itemId || taobaoQueryBusy.value || taobaoMediaBusyId.value !== null) return;
+  clearTaobaoResult();
+  taobaoInput.value = workbenchTaskItemInput(task);
+  selected.value = "taobao";
+  await recognizeTaobaoItem();
 }
 
 async function retryWorkbenchTask(task: WorkbenchTask) {
@@ -307,9 +324,7 @@ async function retryWorkbenchTask(task: WorkbenchTask) {
   workbenchTaskMessage.value = "";
   workbenchTasksError.value = "";
   try {
-    const itemInput = task.platform === "tmall"
-      ? "https://detail.tmall.com/item.htm?id=" + encodeURIComponent(task.itemId)
-      : "https://item.taobao.com/item.htm?id=" + encodeURIComponent(task.itemId);
+    const itemInput = workbenchTaskItemInput(task);
     await invoke<TaobaoReviewQuerySummary>("fetch_taobao_reviews", { itemInput });
     await loadWorkbenchTasks(true);
     workbenchTaskMessage.value = "已重新查询。新结果已写入本地任务记录。";
@@ -1188,6 +1203,20 @@ onMounted(async () => {
               </div>
               <div class="task-row-actions">
                 <button
+                  v-if="task.kind === 'review_query' && task.itemId"
+                  class="secondary-button"
+                  type="button"
+                  :disabled="!isDesktop || workbenchTasksLoading || workbenchTasksLoadingMore || workbenchTaskActionId !== null || taobaoQueryBusy || taobaoMediaBusyId !== null || taobaoReviewDeletePending || taobaoReviewDeleteBusy"
+                  @click="openWorkbenchTaskItem(task)"
+                >查看评价</button>
+                <button
+                  v-if="task.kind === 'media_download' && task.status === 'saved'"
+                  class="secondary-button"
+                  type="button"
+                  :disabled="taobaoAssetsBusy"
+                  @click="selectPage('assets')"
+                >查看素材库</button>
+                <button
                   v-if="workbenchTaskCanRetry(task)"
                   class="secondary-button"
                   type="button"
@@ -1196,9 +1225,6 @@ onMounted(async () => {
                 >
                   {{ workbenchTaskActionId === task.id || (task.mediaId !== null && taobaoMediaBusyId === task.mediaId) ? "处理中..." : task.kind === "review_query" ? "重新查询" : task.status === "pending" ? "下载并归档" : "重试下载" }}
                 </button>
-                <span v-else class="task-no-action">
-                  {{ task.status === "blocked" ? "需先处理安全拦截" : task.status === "downloading" ? "正在处理" : task.status === "saved" ? "已完成" : "无可用操作" }}
-                </span>
               </div>
             </article>
           </div>
@@ -1301,11 +1327,11 @@ onMounted(async () => {
         <dl class="rights-confirm-details">
           <div>
             <dt>平台</dt>
-            <dd>{{ pendingRightsAsset?.platform === 'tmall' || taobaoResult?.platform === 'tmall' ? '天猫' : '淘宝' }}</dd>
+            <dd>{{ (pendingRightsMedia?.platform || pendingRightsAsset?.platform || taobaoResult?.platform) === 'tmall' ? '天猫' : '淘宝' }}</dd>
           </div>
           <div>
             <dt>商品 ID</dt>
-            <dd>{{ taobaoResult?.itemId || pendingRightsAsset?.itemId || '本地历史素材' }}</dd>
+            <dd>{{ pendingRightsMedia?.itemId || pendingRightsAsset?.itemId || taobaoResult?.itemId || '本地历史素材' }}</dd>
           </div>
           <div>
             <dt>素材类型</dt>
