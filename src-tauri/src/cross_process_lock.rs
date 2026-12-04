@@ -5,6 +5,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 #[derive(Debug, Clone, Copy)]
 pub enum LockDomain {
+    DatabaseInitialization,
     ReviewQuery,
     MediaMutation,
 }
@@ -12,6 +13,7 @@ pub enum LockDomain {
 impl LockDomain {
     fn file_name(self) -> &'static str {
         match self {
+            Self::DatabaseInitialization => ".database-initialization.lock",
             Self::ReviewQuery => ".taobao-review-query.lock",
             Self::MediaMutation => ".taobao-media-mutation.lock",
         }
@@ -19,6 +21,7 @@ impl LockDomain {
 
     fn busy_message(self) -> &'static str {
         match self {
+            Self::DatabaseInitialization => "另一个应用进程正在初始化本地数据库，请稍后重试",
             Self::ReviewQuery => "另一个应用进程正在查询或清除淘宝评价数据，请稍后重试",
             Self::MediaMutation => "另一个应用进程正在处理媒体或素材目录，请稍后重试",
         }
@@ -26,10 +29,45 @@ impl LockDomain {
 
     fn error_context(self) -> &'static str {
         match self {
+            Self::DatabaseInitialization => "无法建立数据库初始化跨进程锁",
             Self::ReviewQuery => "无法建立淘宝评价数据跨进程锁",
             Self::MediaMutation => "无法建立媒体数据跨进程锁",
         }
     }
+}
+
+fn open_lock_file(app_data_dir: &Path, domain: LockDomain) -> Result<File, String> {
+    let database_dir = app_data_dir.join("database");
+    let metadata = fs::symlink_metadata(&database_dir)
+        .map_err(|_| "应用数据库目录不可用，无法建立跨进程锁".to_string())?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err("应用数据库目录必须是普通文件夹，无法建立跨进程锁".to_string());
+    }
+
+    let lock_path = database_dir.join(domain.file_name());
+    match fs::symlink_metadata(&lock_path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            return Err("跨进程锁文件必须是普通文件".to_string());
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return Err("无法检查跨进程锁文件".to_string()),
+    }
+
+    let mut options = OpenOptions::new();
+    options.create(true).read(true).write(true).truncate(false);
+    #[cfg(unix)]
+    options.mode(0o600);
+
+    let file = options
+        .open(&lock_path)
+        .map_err(|_| format!("{}：无法打开锁文件", domain.error_context()))?;
+
+    #[cfg(unix)]
+    fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o600))
+        .map_err(|_| format!("{}：无法设置锁文件权限", domain.error_context()))?;
+
+    Ok(file)
 }
 
 /// An OS-backed exclusive lock shared by all processes using the same app-data
@@ -44,37 +82,10 @@ impl CrossProcessPermit {
         let _ = self._file.unlock();
     }
 
+    /// Acquires a lock without waiting. Use for user-triggered operations that
+    /// should return a retryable busy message instead of blocking the UI.
     pub fn acquire(app_data_dir: &Path, domain: LockDomain) -> Result<Self, String> {
-        let database_dir = app_data_dir.join("database");
-        let metadata = fs::symlink_metadata(&database_dir)
-            .map_err(|_| "应用数据库目录不可用，无法建立跨进程锁".to_string())?;
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return Err("应用数据库目录必须是普通文件夹，无法建立跨进程锁".to_string());
-        }
-
-        let lock_path = database_dir.join(domain.file_name());
-        match fs::symlink_metadata(&lock_path) {
-            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
-                return Err("跨进程锁文件必须是普通文件".to_string());
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err("无法检查跨进程锁文件".to_string()),
-        }
-
-        let mut options = OpenOptions::new();
-        options.create(true).read(true).write(true).truncate(false);
-        #[cfg(unix)]
-        options.mode(0o600);
-
-        let file = options
-            .open(&lock_path)
-            .map_err(|_| format!("{}：无法打开锁文件", domain.error_context()))?;
-
-        #[cfg(unix)]
-        fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o600))
-            .map_err(|_| format!("{}：无法设置锁文件权限", domain.error_context()))?;
-
+        let file = open_lock_file(app_data_dir, domain)?;
         match file.try_lock() {
             Ok(()) => Ok(Self { _file: file }),
             Err(TryLockError::WouldBlock) => Err(domain.busy_message().to_string()),
@@ -84,6 +95,16 @@ impl CrossProcessPermit {
                 error.kind()
             )),
         }
+    }
+
+    /// Waits for a previous process to finish database initialization. This is
+    /// only used for short startup/migration work, never for network requests.
+    pub fn acquire_wait(app_data_dir: &Path, domain: LockDomain) -> Result<Self, String> {
+        let file = open_lock_file(app_data_dir, domain)?;
+        file.lock().map_err(|error| {
+            format!("{}：{}", domain.error_context(), error.kind())
+        })?;
+        Ok(Self { _file: file })
     }
 }
 
@@ -141,23 +162,30 @@ mod tests {
     }
 
     #[test]
-    fn query_and_media_lock_domains_are_independent() {
+    fn lock_domains_are_independent_and_release_after_drop() {
         let directory = tempdir().expect("app data directory");
         std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
 
+        let initialization =
+            CrossProcessPermit::acquire(directory.path(), LockDomain::DatabaseInitialization)
+                .expect("initialization lock");
         let query = CrossProcessPermit::acquire(directory.path(), LockDomain::ReviewQuery)
             .expect("query lock");
         let media = CrossProcessPermit::acquire(directory.path(), LockDomain::MediaMutation)
             .expect("media lock");
 
         assert!(
-            CrossProcessPermit::acquire(directory.path(), LockDomain::ReviewQuery).is_err()
+            CrossProcessPermit::acquire(directory.path(), LockDomain::DatabaseInitialization)
+                .is_err()
         );
-        assert!(
-            CrossProcessPermit::acquire(directory.path(), LockDomain::MediaMutation).is_err()
-        );
+        assert!(CrossProcessPermit::acquire(directory.path(), LockDomain::ReviewQuery).is_err());
+        assert!(CrossProcessPermit::acquire(directory.path(), LockDomain::MediaMutation).is_err());
 
-        drop((query, media));
+        drop((initialization, query, media));
+        assert!(
+            CrossProcessPermit::acquire(directory.path(), LockDomain::DatabaseInitialization)
+                .is_ok()
+        );
         assert!(CrossProcessPermit::acquire(directory.path(), LockDomain::ReviewQuery).is_ok());
         assert!(CrossProcessPermit::acquire(directory.path(), LockDomain::MediaMutation).is_ok());
     }
