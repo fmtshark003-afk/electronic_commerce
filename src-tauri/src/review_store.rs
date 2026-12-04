@@ -192,20 +192,20 @@ fn sanitized_stored_review_json(raw_json: &str) -> serde_json::Result<String> {
                     ]
                     .contains(&key.as_str())
                 });
-                if let Some(append) = object.get_mut("append") {
-                    if let Some(append_object) = append.as_object_mut() {
-                        append_object.retain(|key, _| {
-                            [
-                                "appended_word_content",
-                                "interval_day",
-                                "review_pic_path_list",
-                                "video_list",
-                            ]
-                            .contains(&key.as_str())
-                        });
-                        if let Some(video_list) = append_object.get_mut("video_list") {
-                            sanitize_video_list_value(video_list);
-                        }
+                if let Some(append) = object.get_mut("append")
+                    && let Some(append_object) = append.as_object_mut()
+                {
+                    append_object.retain(|key, _| {
+                        [
+                            "appended_word_content",
+                            "interval_day",
+                            "review_pic_path_list",
+                            "video_list",
+                        ]
+                        .contains(&key.as_str())
+                    });
+                    if let Some(video_list) = append_object.get_mut("video_list") {
+                        sanitize_video_list_value(video_list);
                     }
                 }
                 if let Some(video_list) = object.get_mut("video_list") {
