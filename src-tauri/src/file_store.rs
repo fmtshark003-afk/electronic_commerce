@@ -205,7 +205,10 @@ mod tests {
         let target_dir = directory.path().join("exports");
         assert!(target_dir.is_dir());
         assert!(
-            fs::read_dir(&target_dir).expect("read target directory").next().is_none(),
+            fs::read_dir(&target_dir)
+                .expect("read target directory")
+                .next()
+                .is_none(),
             "failed partial write must leave no target or temporary file"
         );
     }
