@@ -690,9 +690,7 @@ pub fn delete_review_history(
         .map_err(|_| "无法统计待清除的评价数据".to_string())?;
 
     if downloading_count > 0 {
-        return Err(
-            "该商品仍有媒体下载任务，暂不能清除评价数据；请等待下载结束后重试".to_string(),
-        );
+        return Err("该商品仍有媒体下载任务，暂不能清除评价数据；请等待下载结束后重试".to_string());
     }
 
     // Preserve user-downloaded files and their asset-library records, but remove
@@ -1197,9 +1195,16 @@ mod tests {
         assert!(media_file.exists(), "archived media file must be preserved");
 
         let connection = super::open_database(directory.path()).expect("reopen database");
-        for table in ["source_items", "taobao_reviews", "taobao_review_queries", "taobao_review_media"] {
+        for table in [
+            "source_items",
+            "taobao_reviews",
+            "taobao_review_queries",
+            "taobao_review_media",
+        ] {
             let count: i64 = connection
-                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
                 .expect("count remaining rows");
             assert_eq!(count, 0, "{table} should be cleared");
         }
