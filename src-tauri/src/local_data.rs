@@ -436,7 +436,7 @@ mod tests {
     #[test]
     fn initializes_database_and_workspace_directories() {
         let directory = tempdir().expect("temporary app data directory");
-        let status = initialize_at(directory.path()).expect("initialize local data");
+        let status = initialize_at(directory.path(), true).expect("initialize local data");
 
         assert!(status.database_ready);
         assert_eq!(status.schema_version, 6);
@@ -557,7 +557,7 @@ mod tests {
         )
         .expect("set stale timestamp");
 
-        let status = initialize_at(directory.path()).expect("initialize after process crash");
+        let status = initialize_at(directory.path(), true).expect("initialize after process crash");
 
         assert!(status.database_ready);
         assert!(
@@ -831,7 +831,7 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let directory = tempdir().expect("temporary app data directory");
-        let initial = initialize_at(directory.path()).expect("initial setup");
+        let initial = initialize_at(directory.path(), true).expect("initial setup");
         let custom_workspace = directory.path().join("custom-workspace");
         let outside = tempdir().expect("outside directory");
         fs::create_dir_all(&custom_workspace).expect("custom workspace");
@@ -849,7 +849,7 @@ mod tests {
             .expect("save custom path");
         drop(connection);
 
-        let status = initialize_at(directory.path()).expect("fallback to default workspace");
+        let status = initialize_at(directory.path(), true).expect("fallback to default workspace");
         assert!(!status.workspace_custom);
         assert!(status.workspace_warning.is_some());
         assert_eq!(
