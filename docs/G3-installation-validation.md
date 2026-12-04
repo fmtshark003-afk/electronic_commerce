@@ -8,7 +8,7 @@ This branch brings the G3 installer smoke tests onto the current G4/G5 applicati
 ## Automated validation (GitHub-hosted runners)
 
 ### Windows x64
-- MSI install, first launch, SQLite database initialization and schema version 5.
+- MSI install, first launch, SQLite database initialization and schema version 6.
 - Default workspace and startup log creation.
 - MSI uninstall removes the program and preserves user data.
 - NSIS install, launch, and uninstall; user data remains intact.
@@ -17,7 +17,7 @@ This branch brings the G3 installer smoke tests onto the current G4/G5 applicati
 ### macOS ARM64 / Intel x86_64
 - DMG mount, single .app bundle, bundle identifier and executable architecture check.
 - Install to /Applications and launch.
-- SQLite database initialization and schema version 5.
+- SQLite database initialization and schema version 6.
 - Default workspace children (assets, exports, temp) and startup log creation.
 - Replace the app bundle, relaunch, uninstall, and verify user data remains.
 - DMG verification and SHA-256 manifest.
@@ -28,9 +28,9 @@ The CI run must pass all three jobs on the same combined candidate SHA. A G3 pas
 
 | ID | Device | Installer | Required checks |
 |---|---|---|---|
-| G3-HW-01 | Windows 10/11 x64 | MSI or NSIS | Install, launch, schema v5, custom workspace persistence, Credential Manager round-trip, upgrade, uninstall/data retention |
-| G3-HW-02 | Apple Silicon Mac | ARM64 DMG | Gatekeeper behavior, launch, schema v5, custom workspace persistence, Keychain round-trip, replacement, uninstall/data retention |
-| G3-HW-03 | Intel Mac | Intel DMG | Gatekeeper behavior, launch, schema v5, custom workspace persistence, Keychain round-trip, replacement, uninstall/data retention |
+| G3-HW-01 | Windows 10/11 x64 | MSI or NSIS | Install, launch, schema v6, custom workspace persistence, Credential Manager round-trip, upgrade, uninstall/data retention |
+| G3-HW-02 | Apple Silicon Mac | ARM64 DMG | Gatekeeper behavior, launch, schema v6, custom workspace persistence, Keychain round-trip, replacement, uninstall/data retention |
+| G3-HW-03 | Intel Mac | Intel DMG | Gatekeeper behavior, launch, schema v6, custom workspace persistence, Keychain round-trip, replacement, uninstall/data retention |
 
 Record OS build, CPU architecture, installer SHA-256, each result, and redacted logs. Do not capture or share actual secrets.
 
