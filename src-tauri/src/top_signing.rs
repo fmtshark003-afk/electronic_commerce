@@ -1,18 +1,12 @@
 use chrono::{FixedOffset, NaiveDateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
-use md5::{Digest, Md5};
+use md5::Md5;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
 pub const TOP_GATEWAY_URL: &str = "https://eco.taobao.com/router/rest";
 const MAX_SECRET_BYTES: usize = 16 * 1024;
 const MAX_CANONICAL_BYTES: usize = 1024 * 1024;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SignMethod {
-    Md5,
-    HmacMd5,
-}
 
 #[derive(Serialize)]
 struct SeoReviewRequest<'a> {
@@ -64,25 +58,13 @@ fn hex_upper(bytes: &[u8]) -> String {
 pub fn sign_params(
     params: &BTreeMap<String, String>,
     secret: &str,
-    method: SignMethod,
 ) -> Result<String, String> {
     if secret.is_empty() || secret.len() > MAX_SECRET_BYTES {
         return Err("TOP AppSecret 为空或超过 16 KiB 限制".to_string());
     }
 
     let payload = canonical_payload(params)?;
-    let digest = match method {
-        SignMethod::Md5 => {
-            let mut input = Vec::with_capacity(secret.len() * 2 + payload.len());
-            input.extend_from_slice(secret.as_bytes());
-            input.extend_from_slice(&payload);
-            input.extend_from_slice(secret.as_bytes());
-            hex_upper(&Md5::digest(input))
-        }
-        SignMethod::HmacMd5 => hex_upper(&hmac_md5(secret.as_bytes(), &payload)),
-    };
-
-    Ok(digest)
+    Ok(hex_upper(&hmac_md5(secret.as_bytes(), &payload)))
 }
 
 fn validate_timestamp(timestamp: &str) -> Result<(), String> {
@@ -155,7 +137,7 @@ pub fn build_review_request(
     params.insert("timestamp".to_string(), timestamp.to_string());
     params.insert("v".to_string(), "2.0".to_string());
 
-    let signature = sign_params(&params, app_secret, SignMethod::HmacMd5)?;
+    let signature = sign_params(&params, app_secret)?;
     params.insert("sign".to_string(), signature);
     Ok(params)
 }
@@ -200,25 +182,11 @@ pub fn encode_form(params: &BTreeMap<String, String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        SignMethod, build_review_request, canonical_payload, encode_form, hex_upper, hmac_md5,
+        build_review_request, canonical_payload, encode_form, hex_upper, hmac_md5,
         sign_params, validate_timestamp,
     };
     use md5::{Digest, Md5};
     use std::collections::BTreeMap;
-
-    #[test]
-    fn md5_matches_known_digest_and_top_wrapping_rule() {
-        let mut params = BTreeMap::new();
-        params.insert("payload".to_string(), "abc".to_string());
-        assert_eq!(
-            hex_upper(&Md5::digest(b"abc")),
-            "900150983CD24FB0D6963F7D28E17F72"
-        );
-        assert_eq!(
-            sign_params(&params, "secret", SignMethod::Md5).unwrap(),
-            "F901AC2F690836C6367149557AC36B53"
-        );
-    }
 
     #[test]
     fn hmac_md5_matches_rfc_2202_vectors() {
@@ -240,7 +208,7 @@ mod tests {
             "The quick brown fox jumps over the lazy dog".to_string(),
         );
         assert_eq!(
-            sign_params(&params, "key", SignMethod::HmacMd5).unwrap(),
+            sign_params(&params, "key").unwrap(),
             "C1FEE05431EAF94CA18F78556A06FE17"
         );
     }
