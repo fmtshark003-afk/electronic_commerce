@@ -6,6 +6,7 @@ mod logging;
 mod review_store;
 mod taobao_item;
 mod taobao_media;
+mod task_store;
 mod taobao_reviews;
 mod top_signing;
 
@@ -237,6 +238,26 @@ async fn fetch_taobao_reviews(
 }
 
 #[tauri::command]
+fn list_workbench_tasks(
+    app: tauri::AppHandle,
+    status_filter: Option<String>,
+    platform_filter: Option<String>,
+    search: Option<String>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> Result<task_store::WorkbenchTaskPage, String> {
+    let local = local_data::initialize(&app)?;
+    task_store::list_tasks(
+        Path::new(&local.app_data_dir),
+        status_filter.as_deref(),
+        platform_filter.as_deref(),
+        search.as_deref(),
+        limit.unwrap_or(50),
+        offset.unwrap_or(0),
+    )
+}
+
+#[tauri::command]
 fn list_taobao_media_assets(
     app: tauri::AppHandle,
 ) -> Result<Vec<review_store::ArchivedMediaAsset>, String> {
@@ -409,6 +430,7 @@ pub fn run() {
             write_workspace_text,
             validate_taobao_item_input,
             fetch_taobao_reviews,
+            list_workbench_tasks,
             list_taobao_media_assets,
             get_taobao_review_snapshot,
             delete_taobao_review_history,
