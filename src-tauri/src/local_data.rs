@@ -717,7 +717,7 @@ mod tests {
     }
 
     #[test]
-    fn migration_seven_backfills_large_review_history_in_bounded_batches() {
+    fn migration_seven_backfills_large_review_history_without_loading_all_rows() {
         let directory = tempdir().expect("app data directory");
         fs::create_dir_all(directory.path().join("database")).expect("database dir");
         let db = directory.path().join("database/workbench.sqlite");
