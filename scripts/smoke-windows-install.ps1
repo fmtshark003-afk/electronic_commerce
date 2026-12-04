@@ -82,9 +82,15 @@ function Start-And-CheckWorkbench {
         if ($recentEvents.Count -gt 0) { Write-Host "Recent application events: $($recentEvents | ConvertTo-Json -Depth 4 -Compress)" }
         throw "$Label stayed alive but did not initialize SQLite within 30 seconds"
     }
+    if (Get-Process -Id $process.Id -ErrorAction SilentlyContinue) {
+        Stop-Process -Id $process.Id -Force
+    }
+    if (-not $process.WaitForExit(10000)) {
+        throw "$Label did not exit after the smoke-test stop request"
+    }
+    # Windows may deny raw reads while the app still owns SQLite's file handle.
+    # Close the process first, then validate the on-disk database and logs.
     Assert-FirstLaunchData
-    Stop-Process -Id $process.Id -Force
-    $process.WaitForExit(5000) | Out-Null
 }
 
 $msiFiles = @(Get-ChildItem -LiteralPath (Join-Path $BundleRoot "msi") -Filter "*.msi" -File)

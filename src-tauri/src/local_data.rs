@@ -127,6 +127,16 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
         }
     }
 
+    // If the process was forcibly terminated while writing an atomic archive,
+    // NamedTempFile's destructor could not run. On startup, remove only old
+    // files carrying our private temp-file prefix; never traverse symlinks or
+    // touch unrelated user files. Cleanup is best-effort and must not prevent
+    // the user from opening the workbench.
+    let _ = crate::file_store::cleanup_stale_atomic_temps(
+        &workspace_dir,
+        std::time::Duration::from_secs(10 * 60),
+    );
+
     let schema_version = connection
         .query_row(
             "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
@@ -327,6 +337,7 @@ mod tests {
     use super::{apply_migrations, initialize_at, resolve_workspace_directory};
     use rusqlite::Connection;
     use std::fs;
+    use std::time::{Duration, SystemTime};
     use tempfile::tempdir;
 
     #[test]
@@ -340,6 +351,31 @@ mod tests {
         assert!(directory.path().join("workspace/assets").is_dir());
         assert!(directory.path().join("workspace/exports").is_dir());
         assert!(directory.path().join("workspace/temp").is_dir());
+    }
+
+    #[test]
+    fn startup_removes_stale_app_owned_atomic_temp_files() {
+        let directory = tempdir().expect("temporary app data directory");
+        let stale_dir = directory.path().join("workspace/assets/taobao/123");
+        fs::create_dir_all(&stale_dir).expect("create media archive directory");
+        let stale = stale_dir.join(".ecom-workbench-atomic-crashed.tmp");
+        fs::write(&stale, b"partial media archive").expect("write stale temp file");
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(&stale)
+            .expect("open stale temp file for timestamp update");
+        file.set_times(
+            fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(3600)),
+        )
+        .expect("set stale timestamp");
+
+        let status = initialize_at(directory.path()).expect("initialize after process crash");
+
+        assert!(status.database_ready);
+        assert!(
+            !stale.exists(),
+            "startup should remove stale app-owned temp file"
+        );
     }
 
     #[test]
