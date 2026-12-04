@@ -123,6 +123,7 @@ const rightsConfirmBusy = ref(false);
 const rightsConfirmError = ref("");
 
 function requestTaobaoMediaDownload(media: TaobaoReviewMedia) {
+  if (taobaoQueryBusy.value || workbenchTaskActionId.value !== null) return;
   if (media.rightsConfirmed) {
     void downloadTaobaoMedia(media.id);
     return;
@@ -298,11 +299,11 @@ async function retryWorkbenchTask(task: WorkbenchTask) {
       ? "https://detail.tmall.com/item.htm?id=" + encodeURIComponent(task.itemId)
       : "https://item.taobao.com/item.htm?id=" + encodeURIComponent(task.itemId);
     await invoke<TaobaoReviewQuerySummary>("fetch_taobao_reviews", { itemInput });
+    await loadWorkbenchTasks(true);
     workbenchTaskMessage.value = "已重新查询。新结果已写入本地任务记录。";
-    await loadWorkbenchTasks(true);
   } catch {
-    workbenchTasksError.value = "重新查询失败。请检查淘宝开放平台凭证及接口状态后重试。";
     await loadWorkbenchTasks(true);
+    workbenchTasksError.value = "重新查询失败。请检查淘宝开放平台凭证及接口状态后重试。";
   } finally {
     taobaoQueryBusy.value = false;
     workbenchTaskActionId.value = null;
@@ -533,15 +534,23 @@ async function downloadTaobaoMedia(mediaId: number) {
       mediaId,
     });
     taobaoQueryMessage.value = result.message;
+    if (selected.value === "tasks") workbenchTaskMessage.value = result.message;
     await loadTaobaoReviewSnapshot();
     await loadTaobaoArchivedAssets();
+    await loadWorkbenchTasks(true);
   } catch (error) {
-    taobaoQueryError.value = error instanceof Error
+    const message = error instanceof Error
       ? error.message
       : typeof error === "string"
         ? error
         : "媒体下载失败，请稍后重试。";
+    if (selected.value === "tasks") {
+      workbenchTasksError.value = "媒体下载失败，请检查保存权限和素材来源后重试。";
+    } else {
+      taobaoQueryError.value = message;
+    }
     await loadTaobaoReviewSnapshot();
+    await loadWorkbenchTasks(true);
   } finally {
     taobaoMediaBusyId.value = null;
   }
