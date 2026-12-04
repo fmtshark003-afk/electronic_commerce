@@ -69,7 +69,17 @@ pub fn initialize(app: &AppHandle) -> Result<LocalDataStatus, String> {
         .path()
         .app_data_dir()
         .map_err(|_| "无法确定应用本地数据目录".to_string())?;
-    initialize_at(&app_data_dir)
+    initialize_at(&app_data_dir, true)
+}
+
+pub(crate) fn initialize_for_media_operation(
+    app: &AppHandle,
+) -> Result<LocalDataStatus, String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "无法确定应用本地数据目录".to_string())?;
+    initialize_at(&app_data_dir, false)
 }
 
 pub fn set_workspace_directory(
@@ -117,7 +127,7 @@ pub fn set_workspace_directory(
     }
 
     drop(connection);
-    initialize(app)
+    initialize_for_media_operation(app)
 }
 
 pub fn reset_workspace_directory(app: &AppHandle) -> Result<LocalDataStatus, String> {
@@ -134,10 +144,13 @@ pub fn reset_workspace_directory(app: &AppHandle) -> Result<LocalDataStatus, Str
         .execute("DELETE FROM app_settings WHERE key = 'workspace_dir'", [])
         .map_err(|_| "无法恢复默认素材目录设置".to_string())?;
     drop(connection);
-    initialize(app)
+    initialize_for_media_operation(app)
 }
 
-fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
+fn initialize_at(
+    app_data_dir: &Path,
+    cleanup_stale_temps: bool,
+) -> Result<LocalDataStatus, String> {
     create_private_dir(app_data_dir).map_err(|_| "无法创建应用数据目录".to_string())?;
 
     let database_dir = app_data_dir.join("database");
@@ -209,9 +222,11 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
     // media lock while refreshing their local-data status.
     drop(_database_permit);
 
-    // Cleanup is best-effort and only runs while no process is writing media or
-    // workspace files. If another process owns the media lock, defer cleanup.
-    cleanup_stale_workspace_temps_once(app_data_dir, &workspace_dir);
+    // Cleanup is best-effort and only runs when the caller does not already hold
+    // the media lock. Media operations re-read status without nested lock attempts.
+    if cleanup_stale_temps {
+        cleanup_stale_workspace_temps_once(app_data_dir, &workspace_dir);
+    }
 
     Ok(LocalDataStatus {
         app_data_dir: app_data_dir.to_string_lossy().into_owned(),
