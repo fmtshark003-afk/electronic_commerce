@@ -221,9 +221,7 @@ fn sanitized_stored_review_json(raw_json: &str) -> serde_json::Result<String> {
 /// were removed. Duplicate sanitized payloads retain separate rows using a
 /// row-specific legacy suffix, while the first row keeps the canonical digest
 /// so subsequent queries update it instead of inserting another copy.
-pub(crate) fn backfill_review_fingerprints(
-    transaction: &Transaction<'_>,
-) -> rusqlite::Result<()> {
+pub(crate) fn backfill_review_fingerprints(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
     use std::collections::HashSet;
 
     let rows = {
@@ -371,8 +369,7 @@ pub fn save_success(
     for review in reviews {
         // Build both the persisted payload and its deduplication fingerprint
         // from the same identity-free representation.
-        let raw_json =
-            sanitized_review_json(review).map_err(|_| "无法脱敏评价记录".to_string())?;
+        let raw_json = sanitized_review_json(review).map_err(|_| "无法脱敏评价记录".to_string())?;
         let review_fingerprint = fingerprint(&raw_json);
 
         transaction
@@ -1303,13 +1300,21 @@ mod tests {
         assert!(value.get("user_id").is_none());
         assert!(value["append"].get("user_nick").is_none());
         assert!(value["append"].get("private_profile").is_none());
-        assert!(value["append"]["video_list"].get("private_metadata").is_none());
-        assert!(value["append"]["video_list"]["video"][0]
-            .get("user_id")
-            .is_none());
-        assert!(value["append"]["video_list"]["video"][0]
-            .get("private_token")
-            .is_none());
+        assert!(
+            value["append"]["video_list"]
+                .get("private_metadata")
+                .is_none()
+        );
+        assert!(
+            value["append"]["video_list"]["video"][0]
+                .get("user_id")
+                .is_none()
+        );
+        assert!(
+            value["append"]["video_list"]["video"][0]
+                .get("private_token")
+                .is_none()
+        );
         assert!(value["video_list"].get("private_metadata").is_none());
         assert!(value["video_list"]["video"][0].get("avatar").is_none());
         assert_eq!(value["review_word_content"], "质量不错");
