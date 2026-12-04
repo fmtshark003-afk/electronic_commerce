@@ -27,6 +27,31 @@ fn atomic_write_inner(
     contents: &[u8],
     replace_existing: bool,
 ) -> Result<PathBuf, String> {
+    atomic_write_inner_with(
+        workspace_root,
+        relative_path,
+        contents,
+        replace_existing,
+        |temporary, bytes| temporary.write_all(bytes),
+        |temporary| temporary.as_file().sync_all(),
+    )
+}
+
+// Keep the write/sync boundary injectable so tests can deterministically simulate
+// ENOSPC/short-write and fsync failures without filling the CI runner's disk.
+// Production always supplies the real file operations above.
+fn atomic_write_inner_with<W, S>(
+    workspace_root: &Path,
+    relative_path: &str,
+    contents: &[u8],
+    replace_existing: bool,
+    write_temp: W,
+    sync_temp: S,
+) -> Result<PathBuf, String>
+where
+    W: FnOnce(&mut NamedTempFile, &[u8]) -> std::io::Result<()>,
+    S: FnOnce(&NamedTempFile) -> std::io::Result<()>,
+{
     if relative_path.trim().is_empty()
         || relative_path.contains('\\')
         || relative_path.contains(':')
@@ -76,13 +101,8 @@ fn atomic_write_inner(
 
     let mut temporary =
         NamedTempFile::new_in(&canonical_parent).map_err(|_| "无法创建临时文件".to_string())?;
-    temporary
-        .write_all(contents)
-        .map_err(|_| "无法写入临时文件".to_string())?;
-    temporary
-        .as_file()
-        .sync_all()
-        .map_err(|_| "无法完成临时文件落盘".to_string())?;
+    write_temp(&mut temporary, contents).map_err(|_| "无法写入临时文件".to_string())?;
+    sync_temp(&temporary).map_err(|_| "无法完成临时文件落盘".to_string())?;
 
     if replace_existing {
         temporary
@@ -163,6 +183,88 @@ mod tests {
     use super::atomic_write;
     use std::fs;
     use tempfile::tempdir;
+
+    #[test]
+    fn partial_write_failure_never_exposes_target_and_cleans_temporary_file() {
+        use std::io::{Error, ErrorKind, Write};
+
+        let directory = tempdir().expect("temporary workspace");
+        let result = super::atomic_write_inner_with(
+            directory.path(),
+            "exports/result.bin",
+            b"complete-payload",
+            false,
+            |temporary, bytes| {
+                temporary.write_all(&bytes[..4])?;
+                Err(Error::new(ErrorKind::StorageFull, "injected disk full"))
+            },
+            |temporary| temporary.as_file().sync_all(),
+        );
+
+        assert_eq!(result.unwrap_err(), "无法写入临时文件");
+        let target_dir = directory.path().join("exports");
+        assert!(target_dir.is_dir());
+        assert!(
+            fs::read_dir(&target_dir).expect("read target directory").next().is_none(),
+            "failed partial write must leave no target or temporary file"
+        );
+    }
+
+    #[test]
+    fn sync_failure_preserves_existing_file_and_cleans_temporary_file() {
+        use std::io::{Error, ErrorKind, Write};
+
+        let directory = tempdir().expect("temporary workspace");
+        let target = atomic_write(directory.path(), "assets/media.bin", b"original")
+            .expect("write original");
+        let result = super::atomic_write_inner_with(
+            directory.path(),
+            "assets/media.bin",
+            b"replacement",
+            true,
+            |temporary, bytes| temporary.write_all(bytes),
+            |_temporary| Err(Error::new(ErrorKind::Other, "injected fsync failure")),
+        );
+
+        assert_eq!(result.unwrap_err(), "无法完成临时文件落盘");
+        assert_eq!(fs::read(&target).expect("read original"), b"original");
+        let target_dir = directory.path().join("assets");
+        let entries = fs::read_dir(&target_dir)
+            .expect("read target directory")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("collect entries");
+        assert_eq!(entries.len(), 1, "temporary file must be cleaned up");
+        assert_eq!(entries[0].path(), target);
+    }
+
+    #[test]
+    fn failed_replacement_write_keeps_original_bytes_intact() {
+        use std::io::{Error, ErrorKind, Write};
+
+        let directory = tempdir().expect("temporary workspace");
+        let target = atomic_write(directory.path(), "assets/media.bin", b"original")
+            .expect("write original");
+        let result = super::atomic_write_inner_with(
+            directory.path(),
+            "assets/media.bin",
+            b"new-payload",
+            true,
+            |temporary, bytes| {
+                temporary.write_all(&bytes[..3])?;
+                Err(Error::new(ErrorKind::StorageFull, "injected partial write"))
+            },
+            |temporary| temporary.as_file().sync_all(),
+        );
+
+        assert_eq!(result.unwrap_err(), "无法写入临时文件");
+        assert_eq!(fs::read(&target).expect("read original"), b"original");
+        let entries = fs::read_dir(target.parent().expect("target parent"))
+            .expect("read target directory")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("collect entries");
+        assert_eq!(entries.len(), 1, "partial temp file must be cleaned up");
+        assert_eq!(entries[0].path(), target);
+    }
 
     #[test]
     fn writes_new_file_atomically_and_refuses_overwrite() {
