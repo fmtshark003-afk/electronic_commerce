@@ -523,7 +523,7 @@ mod tests {
                 row.get::<_, i64>(0)
             })
             .expect("schema version");
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
 
         let table_count = connection
             .query_row(
@@ -550,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn v2_database_migrates_through_v5_without_losing_existing_data() {
+    fn v2_database_migrates_through_v6_without_losing_existing_data() {
         let mut connection = Connection::open_in_memory().expect("in-memory database");
         connection
             .execute_batch(
@@ -583,7 +583,7 @@ mod tests {
             )
             .expect("existing app setting");
 
-        apply_migrations(&mut connection).expect("v3 upgrade");
+        apply_migrations(&mut connection).expect("latest upgrade");
 
         let existing_item: String = connection
             .query_row(
@@ -611,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn v3_database_migrates_through_v5_without_changing_existing_assets() {
+    fn v3_database_migrates_through_v6_without_changing_existing_assets() {
         let mut connection = Connection::open_in_memory().expect("in-memory database");
         connection
             .execute_batch(
@@ -657,7 +657,7 @@ mod tests {
             .expect("legacy media asset");
         let asset_id = connection.last_insert_rowid();
 
-        apply_migrations(&mut connection).expect("v5 upgrade");
+        apply_migrations(&mut connection).expect("latest upgrade");
 
         let (
             relative_path,
