@@ -225,7 +225,7 @@ async function deleteTaobaoCredentials() {
 }
 
 async function saveTaobaoCredentials() {
-  if (!isDesktop.value || taobaoCredentialBusy.value) return;
+  if (!isDesktop.value || taobaoCredentialBusy.value || taobaoCredentialDeletePending.value) return;
   const entries = [
     ["app_key", taobaoAppKey.value.trim()],
     ["app_secret", taobaoAppSecret.value],
@@ -811,13 +811,13 @@ onMounted(async () => {
             <label for="taobao-source">source（接口管理员分配）</label>
             <input id="taobao-source" v-model="taobaoSource" autocomplete="off" placeholder="输入管理员分配的 source" />
             <div class="workspace-actions">
-              <button class="back-button" type="submit" :disabled="!isDesktop || taobaoCredentialBusy">
+              <button class="back-button" type="submit" :disabled="!isDesktop || taobaoCredentialBusy || taobaoCredentialDeletePending">
                 {{ taobaoCredentialBusy ? "正在保存..." : "安全保存凭证" }}
               </button>
               <button class="secondary-button" type="button" :disabled="!isDesktop || taobaoCredentialBusy" @click="refreshTaobaoCredentials">
                 检查配置状态
               </button>
-              <button class="secondary-button" type="button" :disabled="!isDesktop || taobaoCredentialBusy" @click="taobaoCredentialDeletePending = true">
+              <button class="secondary-button" type="button" :disabled="!isDesktop || taobaoCredentialBusy || taobaoCredentialDeletePending" @click="taobaoCredentialDeletePending = true">
                 删除本机凭证
               </button>
             </div>
