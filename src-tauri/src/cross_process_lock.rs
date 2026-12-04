@@ -1,0 +1,169 @@
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::path::Path;
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+#[derive(Debug, Clone, Copy)]
+pub enum LockDomain {
+    ReviewQuery,
+    MediaMutation,
+}
+
+impl LockDomain {
+    fn file_name(self) -> &'static str {
+        match self {
+            Self::ReviewQuery => ".taobao-review-query.lock",
+            Self::MediaMutation => ".taobao-media-mutation.lock",
+        }
+    }
+
+    fn busy_message(self) -> &'static str {
+        match self {
+            Self::ReviewQuery => "另一个应用进程正在查询或清除淘宝评价数据，请稍后重试",
+            Self::MediaMutation => "另一个应用进程正在处理媒体或素材目录，请稍后重试",
+        }
+    }
+
+    fn error_context(self) -> &'static str {
+        match self {
+            Self::ReviewQuery => "无法建立淘宝评价数据跨进程锁",
+            Self::MediaMutation => "无法建立媒体数据跨进程锁",
+        }
+    }
+}
+
+/// An OS-backed exclusive lock shared by all processes using the same app-data
+/// directory. The lock file is intentionally never removed: unlinking a locked
+/// file can let another process create a second inode and bypass the lock.
+pub struct CrossProcessPermit {
+    _file: File,
+}
+
+impl CrossProcessPermit {
+    pub fn acquire(app_data_dir: &Path, domain: LockDomain) -> Result<Self, String> {
+        let database_dir = app_data_dir.join("database");
+        let metadata = fs::symlink_metadata(&database_dir)
+            .map_err(|_| "应用数据库目录不可用，无法建立跨进程锁".to_string())?;
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return Err("应用数据库目录必须是普通文件夹，无法建立跨进程锁".to_string());
+        }
+
+        let lock_path = database_dir.join(domain.file_name());
+        match fs::symlink_metadata(&lock_path) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                return Err("跨进程锁文件必须是普通文件".to_string());
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err("无法检查跨进程锁文件".to_string()),
+        }
+
+        let mut options = OpenOptions::new();
+        options.create(true).read(true).write(true).truncate(false);
+        #[cfg(unix)]
+        options.mode(0o600);
+
+        let file = options
+            .open(&lock_path)
+            .map_err(|_| format!("{}：无法打开锁文件", domain.error_context()))?;
+
+        #[cfg(unix)]
+        fs::set_permissions(&lock_path, fs::Permissions::from_mode(0o600))
+            .map_err(|_| format!("{}：无法设置锁文件权限", domain.error_context()))?;
+
+        match file.try_lock() {
+            Ok(()) => Ok(Self { _file: file }),
+            Err(TryLockError::WouldBlock) => Err(domain.busy_message().to_string()),
+            Err(TryLockError::Error(error)) => Err(format!(
+                "{}：{}",
+                domain.error_context(),
+                error.kind()
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CrossProcessPermit, LockDomain};
+    use std::process::Command;
+    use tempfile::tempdir;
+
+    const CHILD_LOCK_TEST_DIR: &str = "ECW_CROSS_PROCESS_LOCK_TEST_DIR";
+
+    #[test]
+    fn file_lock_is_exclusive_across_processes_and_releases_on_drop() {
+        if let Some(path) = std::env::var_os(CHILD_LOCK_TEST_DIR) {
+            let result = CrossProcessPermit::acquire(
+                std::path::Path::new(&path),
+                LockDomain::ReviewQuery,
+            );
+            assert!(result.is_err(), "a child process must not bypass a held OS lock");
+            return;
+        }
+
+        let directory = tempdir().expect("app data directory");
+        std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
+        let permit = CrossProcessPermit::acquire(directory.path(), LockDomain::ReviewQuery)
+            .expect("parent process lock");
+
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "cross_process_lock::tests::file_lock_is_exclusive_across_processes_and_releases_on_drop",
+                "--nocapture",
+            ])
+            .env(CHILD_LOCK_TEST_DIR, directory.path())
+            .output()
+            .expect("spawn child test process");
+        assert!(
+            output.status.success(),
+            "child process lock test failed: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        drop(permit);
+        let second = CrossProcessPermit::acquire(directory.path(), LockDomain::ReviewQuery)
+            .expect("lock should be released when the owning process drops its file handle");
+        drop(second);
+    }
+
+    #[test]
+    fn query_and_media_lock_domains_are_independent() {
+        let directory = tempdir().expect("app data directory");
+        std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
+
+        let query = CrossProcessPermit::acquire(directory.path(), LockDomain::ReviewQuery)
+            .expect("query lock");
+        let media = CrossProcessPermit::acquire(directory.path(), LockDomain::MediaMutation)
+            .expect("media lock");
+
+        assert!(
+            CrossProcessPermit::acquire(directory.path(), LockDomain::ReviewQuery).is_err()
+        );
+        assert!(
+            CrossProcessPermit::acquire(directory.path(), LockDomain::MediaMutation).is_err()
+        );
+
+        drop((query, media));
+        assert!(CrossProcessPermit::acquire(directory.path(), LockDomain::ReviewQuery).is_ok());
+        assert!(CrossProcessPermit::acquire(directory.path(), LockDomain::MediaMutation).is_ok());
+    }
+
+    #[test]
+    fn refuses_symlinked_database_directory() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+
+            let directory = tempdir().expect("app data directory");
+            let target = tempdir().expect("database target");
+            symlink(target.path(), directory.path().join("database"))
+                .expect("create database directory symlink");
+            assert!(
+                CrossProcessPermit::acquire(directory.path(), LockDomain::ReviewQuery).is_err()
+            );
+        }
+    }
+}
