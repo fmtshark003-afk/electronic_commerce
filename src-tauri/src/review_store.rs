@@ -4,6 +4,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::path::Path;
+use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -95,6 +96,9 @@ fn database_path(app_data_dir: &Path) -> std::path::PathBuf {
 fn open_database(app_data_dir: &Path) -> Result<Connection, String> {
     let connection = Connection::open(database_path(app_data_dir))
         .map_err(|_| "无法打开本地评价数据库".to_string())?;
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(|_| "无法设置本地评价数据库等待策略".to_string())?;
     connection
         .pragma_update(None, "foreign_keys", "ON")
         .map_err(|_| "无法启用本地数据库外键约束".to_string())?;
