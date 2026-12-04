@@ -14,6 +14,13 @@ These tests exercise the same atomic-write implementation used by media archivin
 - Temporary files must be removed when a normal error return unwinds the NamedTempFile guard.
 - No database asset row is created by the file-store operation; database commit/rollback is tested separately in PR #12.
 
+## Process-crash temporary-file recovery
+
+- Atomic temp files use the private `.ecom-workbench-atomic-*.tmp` naming pattern.
+- Startup scans only the app workspace `assets`, `exports`, and `temp` trees, does not follow symlinked directories, and removes only matching files older than 10 minutes.
+- The scan is bounded to 10,000 entries and six directory levels; cleanup is best-effort so a cleanup issue cannot prevent the app from opening.
+- Tests cover stale-file removal, fresh/unrelated-file preservation, symlink non-traversal, and startup integration.
+
 ## What this does not prove
 
 This is deterministic unit-level fault injection. It does not fill the runner's physical disk, simulate a real filesystem quota, kill the OS process mid-write, simulate power loss, or prove directory-entry durability across sudden power failure. Those remain separate integration/device tests.
