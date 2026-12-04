@@ -2,8 +2,13 @@ use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use tempfile::NamedTempFile;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_ATOMIC_WRITE_BYTES: usize = 64 * 1024 * 1024;
+const ATOMIC_TEMP_PREFIX: &str = ".ecom-workbench-atomic-";
+const ATOMIC_TEMP_SUFFIX: &str = ".tmp";
+const MAX_TEMP_CLEANUP_ENTRIES: usize = 10_000;
+const MAX_TEMP_CLEANUP_DEPTH: usize = 6;
 
 pub fn atomic_write(
     workspace_root: &Path,
@@ -19,6 +24,85 @@ pub fn atomic_replace(
     contents: &[u8],
 ) -> Result<PathBuf, String> {
     atomic_write_inner(workspace_root, relative_path, contents, true)
+}
+
+/// Removes only stale temporary files created by this module. This recovers
+/// disk space after an abrupt process exit that bypassed NamedTempFile::drop.
+pub fn cleanup_stale_atomic_temps(
+    workspace_root: &Path,
+    older_than: Duration,
+) -> Result<usize, String> {
+    let root_metadata = fs::symlink_metadata(workspace_root)
+        .map_err(|_| "无法检查工作目录中的临时文件".to_string())?;
+    if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
+        return Err("工作目录必须是普通文件夹".to_string());
+    }
+    let root = fs::canonicalize(workspace_root)
+        .map_err(|_| "无法解析工作目录中的临时文件路径".to_string())?;
+    let cutoff = SystemTime::now()
+        .checked_sub(older_than)
+        .unwrap_or(UNIX_EPOCH);
+    let mut pending = vec![
+        (root.join("assets"), 0_usize),
+        (root.join("exports"), 0_usize),
+        (root.join("temp"), 0_usize),
+    ];
+    let mut scanned = 0_usize;
+    let mut removed = 0_usize;
+
+    while let Some((directory, depth)) = pending.pop() {
+        let directory_metadata = match fs::symlink_metadata(&directory) {
+            Ok(metadata) => metadata,
+            Err(_) => continue,
+        };
+        if directory_metadata.file_type().is_symlink() || !directory_metadata.is_dir() {
+            continue;
+        }
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(_) => continue,
+        };
+        for entry in entries {
+            if scanned >= MAX_TEMP_CLEANUP_ENTRIES {
+                return Ok(removed);
+            }
+            scanned += 1;
+            let Ok(entry) = entry else {
+                continue;
+            };
+            let path = entry.path();
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(_) => continue,
+            };
+            if metadata.file_type().is_symlink() {
+                continue;
+            }
+            if metadata.is_dir() {
+                if depth < MAX_TEMP_CLEANUP_DEPTH {
+                    pending.push((path, depth + 1));
+                }
+                continue;
+            }
+            if !metadata.is_file() {
+                continue;
+            }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if !name.starts_with(ATOMIC_TEMP_PREFIX) || !name.ends_with(ATOMIC_TEMP_SUFFIX) {
+                continue;
+            }
+            let Ok(modified) = metadata.modified() else {
+                continue;
+            };
+            if modified <= cutoff && fs::remove_file(&path).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+
+    Ok(removed)
 }
 
 fn atomic_write_inner(
@@ -99,8 +183,11 @@ where
         Err(_) => return Err("无法检查目标文件".to_string()),
     }
 
-    let mut temporary =
-        NamedTempFile::new_in(&canonical_parent).map_err(|_| "无法创建临时文件".to_string())?;
+    let mut temporary = tempfile::Builder::new()
+        .prefix(ATOMIC_TEMP_PREFIX)
+        .suffix(ATOMIC_TEMP_SUFFIX)
+        .tempfile_in(&canonical_parent)
+        .map_err(|_| "无法创建临时文件".to_string())?;
     write_temp(&mut temporary, contents).map_err(|_| "无法写入临时文件".to_string())?;
     sync_temp(&temporary).map_err(|_| "无法完成临时文件落盘".to_string())?;
 
