@@ -396,6 +396,62 @@ mod tests {
         );
     }
 
+    #[test]
+    fn cleanup_recovers_temp_file_left_by_abrupt_process_exit() {
+        const WORKSPACE_ENV: &str = "E_COMMERCE_CRASH_TEST_WORKSPACE";
+
+        if let Ok(workspace) = std::env::var(WORKSPACE_ENV) {
+            use std::io::Write;
+
+            let parent = std::path::Path::new(&workspace).join("assets/taobao/123");
+            fs::create_dir_all(&parent).expect("create archive directory");
+            let mut temporary = tempfile::Builder::new()
+                .prefix(super::ATOMIC_TEMP_PREFIX)
+                .suffix(super::ATOMIC_TEMP_SUFFIX)
+                .tempfile_in(&parent)
+                .expect("create atomic temp file");
+            temporary
+                .write_all(b"partial archive left by a terminated process")
+                .expect("write partial archive");
+            temporary
+                .as_file()
+                .set_times(
+                    fs::FileTimes::new()
+                        .set_modified(SystemTime::now() - Duration::from_secs(3600)),
+                )
+                .expect("age interrupted temp file");
+
+            // Deliberately bypass all Rust destructors, matching abrupt process
+            // termination after a temporary archive has been written.
+            std::process::exit(0);
+        }
+
+        let workspace = tempdir().expect("workspace");
+        let child = std::process::Command::new(
+            std::env::current_exe().expect("current test executable"),
+        )
+        .arg("--exact")
+        .arg("file_store::tests::cleanup_recovers_temp_file_left_by_abrupt_process_exit")
+        .arg("--nocapture")
+        .env(WORKSPACE_ENV, workspace.path())
+        .spawn()
+        .expect("spawn crash simulation process");
+        let status = child.wait().expect("wait for crash simulation process");
+        assert!(status.success(), "crash simulation child must exit successfully");
+
+        let removed = cleanup_stale_atomic_temps(workspace.path(), Duration::from_secs(600))
+            .expect("recover stale temp file after child exit");
+        assert_eq!(removed, 1);
+        let archive_dir = workspace.path().join("assets/taobao/123");
+        assert!(
+            fs::read_dir(&archive_dir)
+                .expect("read archive directory")
+                .next()
+                .is_none(),
+            "stale temp file from terminated child must be removed"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn cleanup_never_follows_symlinked_workspace_subdirectories() {
