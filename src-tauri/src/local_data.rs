@@ -430,16 +430,19 @@ mod tests {
             )
             .expect("read migrated review");
         assert!(user_nick.is_none());
-        let value: serde_json::Value = serde_json::from_str(&raw_json).expect("valid sanitized JSON");
+        let value: serde_json::Value =
+            serde_json::from_str(&raw_json).expect("valid sanitized JSON");
         assert!(value.get("user_nick").is_none());
         assert!(value.get("head_pic_url").is_none());
         assert_eq!(value["review_word_content"], "质量不错");
-        assert_eq!(
-            connection
-                .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row.get::<_, i64>(0))
-                .expect("schema version"),
-            6
-        );
+        let schema_version = connection
+            .query_row(
+                "SELECT MAX(version) FROM schema_migrations",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .expect("schema version");
+        assert_eq!(schema_version, 6);
     }
 
     #[test]
