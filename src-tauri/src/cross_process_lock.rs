@@ -149,6 +149,11 @@ mod tests {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "the child test must actually execute: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
 
         drop(permit);
         let second = CrossProcessPermit::acquire(directory.path(), LockDomain::ReviewQuery)
@@ -159,10 +164,13 @@ mod tests {
     #[test]
     fn file_lock_is_released_when_the_owning_process_exits() {
         const CHILD_EXIT_LOCK_DIR: &str = "ECW_CROSS_PROCESS_LOCK_EXIT_DIR";
+        const CHILD_EXIT_LOCK_SIGNAL: &str = "ECW_CROSS_PROCESS_LOCK_EXIT_SIGNAL";
         if let Some(path) = std::env::var_os(CHILD_EXIT_LOCK_DIR) {
             let _permit =
                 CrossProcessPermit::acquire(std::path::Path::new(&path), LockDomain::MediaMutation)
                     .expect("child process lock");
+            let signal = std::env::var_os(CHILD_EXIT_LOCK_SIGNAL).expect("child signal path");
+            std::fs::write(signal, b"locked").expect("write child lock signal");
             // Deliberately bypass Rust Drop to verify the operating system
             // releases the file lock when the process exits.
             std::process::exit(0);
@@ -170,6 +178,7 @@ mod tests {
 
         let directory = tempdir().expect("app data directory");
         std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
+        let signal = directory.path().join("child-locked");
         let output = Command::new(std::env::current_exe().expect("test executable"))
             .args([
                 "--exact",
@@ -177,6 +186,7 @@ mod tests {
                 "--nocapture",
             ])
             .env(CHILD_EXIT_LOCK_DIR, directory.path())
+            .env(CHILD_EXIT_LOCK_SIGNAL, &signal)
             .output()
             .expect("spawn lock-owning child process");
         assert!(
@@ -185,6 +195,7 @@ mod tests {
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );
+        assert!(signal.exists(), "child process must acquire the lock before exit");
 
         let permit = CrossProcessPermit::acquire(directory.path(), LockDomain::MediaMutation)
             .expect("OS must release the lock after child process exit");
