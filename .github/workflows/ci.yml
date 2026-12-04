@@ -43,6 +43,9 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Test installer startup event detection
+        run: python scripts/smoke_startup_events.py --self-test
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
