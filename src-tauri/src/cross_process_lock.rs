@@ -78,10 +78,6 @@ pub(crate) struct CrossProcessPermit {
 }
 
 impl CrossProcessPermit {
-    pub(crate) fn release(&self) {
-        let _ = self._file.unlock();
-    }
-
     /// Acquires a lock without waiting. Use for user-triggered operations that
     /// should return a retryable busy message instead of blocking the UI.
     pub(crate) fn acquire(app_data_dir: &Path, domain: LockDomain) -> Result<Self, String> {
@@ -102,6 +98,12 @@ impl CrossProcessPermit {
         file.lock()
             .map_err(|error| format!("{}：{}", domain.error_context(), error.kind()))?;
         Ok(Self { _file: file })
+    }
+}
+
+impl Drop for CrossProcessPermit {
+    fn drop(&mut self) {
+        let _ = self._file.unlock();
     }
 }
 
