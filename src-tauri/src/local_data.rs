@@ -380,6 +380,33 @@ mod tests {
     }
 
     #[test]
+    fn stale_temp_cleanup_retries_after_a_failed_attempt() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let workspace = tempdir().expect("temporary workspace");
+        let calls = AtomicUsize::new(0);
+
+        super::cleanup_workspace_once_with(workspace.path(), |_| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("injected cleanup failure".to_string())
+        });
+        super::cleanup_workspace_once_with(workspace.path(), |_| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+        super::cleanup_workspace_once_with(workspace.path(), |_| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "failed cleanup must be retried once, then marked complete"
+        );
+    }
+
+    #[test]
     fn stale_temp_cleanup_runs_once_per_workspace_per_process() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
