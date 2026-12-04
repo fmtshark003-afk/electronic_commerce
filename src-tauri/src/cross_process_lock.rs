@@ -40,6 +40,10 @@ pub struct CrossProcessPermit {
 }
 
 impl CrossProcessPermit {
+    pub(crate) fn release(&self) {
+        let _ = self._file.unlock();
+    }
+
     pub fn acquire(app_data_dir: &Path, domain: LockDomain) -> Result<Self, String> {
         let database_dir = app_data_dir.join("database");
         let metadata = fs::symlink_metadata(&database_dir)
