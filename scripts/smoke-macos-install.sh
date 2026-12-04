@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then
+  echo "Installer smoke is restricted to disposable GitHub-hosted runners." >&2
+  exit 1
+fi
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 bundle_root="$repo_root/src-tauri/target/release/bundle"
 shopt -s nullglob
@@ -47,11 +51,15 @@ workspace_dir="$app_data_dir/workspace"
 sentinel_path="$workspace_dir/g3-install-smoke-persistence.txt"
 sentinel_value="G3-PERSISTENCE-CHECK-20261203"
 launch_log="$RUNNER_TEMP/electronic-commerce-app-launch.log"
-if [[ -e "$app_data_dir" ]]; then rm -rf "$app_data_dir"; fi
+if [[ -e "$app_data_dir" ]]; then echo "Unexpected existing application data; refusing deletion." >&2; exit 1; fi
+startup_counter="$repo_root/scripts/smoke_startup_events.py"
+log_dir="$app_data_dir/logs"
 
 launch_and_assert() {
   label="$1"
   echo "Launching $label: $executable"
+  local baseline current initialized app_pid
+  baseline="$(python "$startup_counter" "$log_dir")"
   "$executable" >"$launch_log" 2>&1 &
   app_pid=$!
   initialized=0
@@ -62,11 +70,13 @@ launch_and_assert() {
       echo "$label exited before local data initialization (PID $app_pid)" >&2
       return 1
     fi
-    if [[ -s "$database_path" ]]; then initialized=1; break; fi
+    if [[ -s "$database_path" ]] && current="$(python "$startup_counter" "$log_dir")" && [[ "$current" -gt "$baseline" ]]; then
+      if kill -0 "$app_pid" 2>/dev/null; then initialized=1; break; fi
+    fi
     sleep 1
   done
   if [[ "$initialized" -ne 1 ]]; then
-    echo "SQLite was not created within 30 seconds: $database_path" >&2
+    echo "No fresh successful startup event and database within 30 seconds: $database_path" >&2
     echo "HOME=$HOME; expected app-data directory=$app_data_dir" >&2
     ps -p "$app_pid" -o pid=,comm=,etime=,state= || true
     ls -la "$app_data_dir" "$app_data_dir/database" 2>/dev/null || true
@@ -105,9 +115,10 @@ launch_and_assert() {
       return 1
     fi
   done
-  if ! grep -R -q '"event"[[:space:]]*:[[:space:]]*"application_started"' "$app_data_dir/logs"; then
+  current="$(python "$startup_counter" "$log_dir")"
+  if [[ "$current" -le "$baseline" ]]; then
     tail -n 60 "$launch_log" 2>/dev/null || true
-    echo "Startup event missing from log" >&2
+    echo "Fresh startup event missing from log" >&2
     return 1
   fi
 }
