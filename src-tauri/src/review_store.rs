@@ -1,5 +1,4 @@
 use crate::taobao_item::TaobaoItem;
-use crate::taobao_item::TaobaoItem;
 use crate::taobao_reviews::{ReviewRecord, ReviewVideoList};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
@@ -691,7 +690,9 @@ pub fn delete_review_history(
         .map_err(|_| "无法统计待清除的评价数据".to_string())?;
 
     if downloading_count > 0 {
-        return Err("该商品仍有媒体下载任务，暂不能清除评价数据；请等待下载结束后重试".to_string());
+        return Err(
+            "该商品仍有媒体下载任务，暂不能清除评价数据；请等待下载结束后重试".to_string(),
+        );
     }
 
     // Preserve user-downloaded files and their asset-library records, but remove
