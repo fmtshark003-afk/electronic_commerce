@@ -28,9 +28,9 @@ The CI run must pass all three jobs on the same combined candidate SHA. A G3 pas
 
 | ID | Device | Installer | Required checks |
 |---|---|---|---|
-| G3-HW-01 | Windows 10/11 x64 | MSI or NSIS | Install, launch, schema v5, custom workspace persistence, Credential Manager round-trip, upgrade, uninstall/data retention |
-| G3-HW-02 | Apple Silicon Mac | ARM64 DMG | Gatekeeper behavior, launch, schema v5, custom workspace persistence, Keychain round-trip, replacement, uninstall/data retention |
-| G3-HW-03 | Intel Mac | Intel DMG | Gatekeeper behavior, launch, schema v5, custom workspace persistence, Keychain round-trip, replacement, uninstall/data retention |
+| G3-HW-01 | Windows 10/11 x64 | MSI or NSIS | Install, launch, schema v6, custom workspace persistence, Credential Manager round-trip, upgrade, uninstall/data retention |
+| G3-HW-02 | Apple Silicon Mac | ARM64 DMG | Gatekeeper behavior, launch, schema v6, custom workspace persistence, Keychain round-trip, replacement, uninstall/data retention |
+| G3-HW-03 | Intel Mac | Intel DMG | Gatekeeper behavior, launch, schema v6, custom workspace persistence, Keychain round-trip, replacement, uninstall/data retention |
 
 Record OS build, CPU architecture, installer SHA-256, each result, and redacted logs. Do not capture or share actual secrets.
 
@@ -55,3 +55,9 @@ All three GitHub-hosted jobs passed on that same commit:
 The startup diagnostic records confirmed the app-reported data directory and the `setup_started`, `local_data_initialized`, and `application_started` stages for successful launches.
 
 This closes the cloud-runner installer gate for this candidate only. The real-device acceptance matrix below remains open and must not be marked complete based on GitHub-hosted runner results.
+
+## G6.2 privacy migration candidate — schema v6 revalidation pending
+
+The G6.2 privacy branch adds migration `0006_review_personal_data_minimization.sql`. It clears the legacy buyer nickname column and removes buyer nickname/avatar URL fields from existing review JSON. New review writes omit both fields, and installer smoke checks now require schema version 6.
+
+This is a new application candidate. The earlier PR #17 run #266 evidence above is schema v5 and does **not** validate the v6 migration. The v6 candidate must pass Rust migration tests plus the full Windows MSI/NSIS and macOS ARM64/Intel DMG installer matrix before its cloud-runner gate can be marked passed.

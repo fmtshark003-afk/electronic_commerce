@@ -252,6 +252,19 @@ pub(crate) fn apply_migrations(connection: &mut Connection) -> rusqlite::Result<
             [5_i64],
         )?;
         transaction.commit()?;
+        current_version = 5;
+    }
+
+    if current_version < 6 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(include_str!(
+            "../migrations/0006_review_personal_data_minimization.sql"
+        ))?;
+        transaction.execute(
+            "INSERT INTO schema_migrations(version) VALUES (?1)",
+            [6_i64],
+        )?;
+        transaction.commit()?;
     }
 
     Ok(())
@@ -372,11 +385,62 @@ mod tests {
         let status = initialize_at(directory.path()).expect("initialize local data");
 
         assert!(status.database_ready);
-        assert_eq!(status.schema_version, 5);
+        assert_eq!(status.schema_version, 6);
         assert!(directory.path().join("database/workbench.sqlite").exists());
         assert!(directory.path().join("workspace/assets").is_dir());
         assert!(directory.path().join("workspace/exports").is_dir());
         assert!(directory.path().join("workspace/temp").is_dir());
+    }
+
+    #[test]
+    fn migration_six_removes_buyer_nickname_and_avatar_from_existing_reviews() {
+        let directory = tempdir().expect("app data directory");
+        fs::create_dir_all(directory.path().join("database")).expect("database dir");
+        let db = directory.path().join("database/workbench.sqlite");
+        let mut connection = Connection::open(&db).expect("database");
+        apply_migrations(&mut connection).expect("initial migrations");
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', '123', 'https://item.taobao.com/item.htm?id=123')",
+                [],
+            )
+            .expect("source item");
+        let source_item_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_reviews
+                 (source_item_id, review_fingerprint, user_nick, raw_json)
+                 VALUES (?1, 'legacy-fingerprint', '买家昵称',
+                         '{\"user_nick\":\"买家昵称\",\"head_pic_url\":\"https://avatar.example/a.jpg\",\"review_word_content\":\"质量不错\"}')",
+                [source_item_id],
+            )
+            .expect("legacy review");
+        connection
+            .execute("DELETE FROM schema_migrations WHERE version = 6", [])
+            .expect("reset schema version to 5");
+
+        apply_migrations(&mut connection).expect("privacy migration");
+
+        let (user_nick, raw_json): (Option<String>, String) = connection
+            .query_row(
+                "SELECT user_nick, raw_json FROM taobao_reviews WHERE review_fingerprint = 'legacy-fingerprint'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("read migrated review");
+        assert!(user_nick.is_none());
+        let value: serde_json::Value =
+            serde_json::from_str(&raw_json).expect("valid sanitized JSON");
+        assert!(value.get("user_nick").is_none());
+        assert!(value.get("head_pic_url").is_none());
+        assert_eq!(value["review_word_content"], "质量不错");
+        let schema_version = connection
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .expect("schema version");
+        assert_eq!(schema_version, 6);
     }
 
     #[test]
@@ -459,7 +523,7 @@ mod tests {
                 row.get::<_, i64>(0)
             })
             .expect("schema version");
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
 
         let table_count = connection
             .query_row(
@@ -486,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn v2_database_migrates_through_v5_without_losing_existing_data() {
+    fn v2_database_migrates_through_v6_without_losing_existing_data() {
         let mut connection = Connection::open_in_memory().expect("in-memory database");
         connection
             .execute_batch(
@@ -519,7 +583,7 @@ mod tests {
             )
             .expect("existing app setting");
 
-        apply_migrations(&mut connection).expect("v3 upgrade");
+        apply_migrations(&mut connection).expect("latest upgrade");
 
         let existing_item: String = connection
             .query_row(
@@ -543,11 +607,11 @@ mod tests {
 
         assert_eq!(existing_item, "existing-123");
         assert_eq!(existing_setting, "light");
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
     }
 
     #[test]
-    fn v3_database_migrates_through_v5_without_changing_existing_assets() {
+    fn v3_database_migrates_through_v6_without_changing_existing_assets() {
         let mut connection = Connection::open_in_memory().expect("in-memory database");
         connection
             .execute_batch(
@@ -593,7 +657,7 @@ mod tests {
             .expect("legacy media asset");
         let asset_id = connection.last_insert_rowid();
 
-        apply_migrations(&mut connection).expect("v5 upgrade");
+        apply_migrations(&mut connection).expect("latest upgrade");
 
         let (
             relative_path,
@@ -635,7 +699,7 @@ mod tests {
         assert_eq!(rights_confirmed_at, "2026-12-01 12:00:00");
         assert_eq!(integrity_status, "pending");
         assert_eq!(integrity_checked_at, None);
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
     }
 
     #[test]
@@ -704,7 +768,7 @@ mod tests {
             .expect("read migrated rights state");
         assert_eq!(confirmed, 0);
         assert_eq!(confirmed_at, None);
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
     }
 
     #[cfg(unix)]

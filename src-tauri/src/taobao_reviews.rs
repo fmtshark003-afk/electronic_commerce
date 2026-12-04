@@ -32,7 +32,9 @@ pub struct ReviewRecord {
     pub item_id: Option<String>,
     pub sku_text: Option<String>,
     pub review_word_content: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub user_nick: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub head_pic_url: Option<String>,
     pub review_date: Option<String>,
     pub review_pic_path_list: Option<Vec<String>>,

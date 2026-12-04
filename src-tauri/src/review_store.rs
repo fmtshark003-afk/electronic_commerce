@@ -234,20 +234,26 @@ pub fn save_success(
 
     let mut inserted_count = 0_usize;
     for review in reviews {
-        let raw_json =
+        // Preserve the existing deduplication fingerprint, but never persist
+        // buyer nicknames or avatar URLs in columns or the serialized payload.
+        let fingerprint_json =
             serde_json::to_string(review).map_err(|_| "无法序列化评价记录".to_string())?;
-        let review_fingerprint = fingerprint(&raw_json);
+        let review_fingerprint = fingerprint(&fingerprint_json);
+        let mut stored_review = review.clone();
+        stored_review.user_nick = None;
+        stored_review.head_pic_url = None;
+        let raw_json =
+            serde_json::to_string(&stored_review).map_err(|_| "无法脱敏评价记录".to_string())?;
 
         transaction
             .execute(
                 "INSERT OR IGNORE INTO taobao_reviews
                  (source_item_id, review_fingerprint, user_nick, sku_text,
                   review_word_content, review_date, raw_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                 VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6)",
                 params![
                     source_item_id,
                     review_fingerprint,
-                    review.user_nick,
                     review.sku_text,
                     review.review_word_content,
                     review.review_date,
@@ -262,11 +268,10 @@ pub fn save_success(
             transaction
                 .execute(
                     "UPDATE taobao_reviews
-                     SET user_nick = ?1, sku_text = ?2, review_word_content = ?3,
-                         review_date = ?4, raw_json = ?5, last_seen_at = CURRENT_TIMESTAMP
-                     WHERE source_item_id = ?6 AND review_fingerprint = ?7",
+                     SET user_nick = NULL, sku_text = ?1, review_word_content = ?2,
+                         review_date = ?3, raw_json = ?4, last_seen_at = CURRENT_TIMESTAMP
+                     WHERE source_item_id = ?5 AND review_fingerprint = ?6",
                     params![
-                        review.user_nick,
                         review.sku_text,
                         review.review_word_content,
                         review.review_date,
@@ -959,7 +964,7 @@ mod tests {
             sku_text: Some("蓝色 M".to_string()),
             review_word_content: Some(content.to_string()),
             user_nick: Some("测试买家".to_string()),
-            head_pic_url: None,
+            head_pic_url: Some("https://avatar.example/buyer.jpg".to_string()),
             review_date: Some("2026-12-03".to_string()),
             review_pic_path_list: Some(vec!["https://img.alicdn.com/test.jpg".to_string()]),
             append: Some(ReviewAppend {
@@ -1357,6 +1362,21 @@ mod tests {
 
         let snapshot = snapshot(directory.path(), &item).expect("snapshot");
         assert_eq!(snapshot.reviews.len(), 1);
+        assert!(snapshot.reviews[0].user_nick.is_none());
+        assert!(snapshot.reviews[0].head_pic_url.is_none());
+        let (stored_nick, stored_json): (Option<String>, String) = Connection::open(&db)
+            .expect("database")
+            .query_row(
+                "SELECT user_nick, raw_json FROM taobao_reviews LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("stored review");
+        assert!(stored_nick.is_none());
+        let stored_value: serde_json::Value =
+            serde_json::from_str(&stored_json).expect("sanitized review JSON");
+        assert!(stored_value.get("user_nick").is_none());
+        assert!(stored_value.get("head_pic_url").is_none());
         assert_eq!(snapshot.history.len(), 2);
         assert_eq!(snapshot.media.len(), 3);
         assert_eq!(

@@ -21,7 +21,7 @@ type LocalDataStatus = {
 type TaobaoReviewVideo = { url?: string | null; conver_url?: string | null; height?: string | null; width?: string | null };
 type TaobaoReviewVideoList = { video?: TaobaoReviewVideo[] | null } | null;
 type TaobaoReviewAppend = { appended_word_content?: string | null; interval_day?: string | null; review_pic_path_list?: string[] | null; video_list?: TaobaoReviewVideoList };
-type TaobaoReview = { item_id?: string | null; sku_text?: string | null; review_word_content?: string | null; user_nick?: string | null; head_pic_url?: string | null; review_date?: string | null; review_pic_path_list?: string[] | null; append?: TaobaoReviewAppend | null; video_list?: TaobaoReviewVideoList };
+type TaobaoReview = { item_id?: string | null; sku_text?: string | null; review_word_content?: string | null; review_date?: string | null; review_pic_path_list?: string[] | null; append?: TaobaoReviewAppend | null; video_list?: TaobaoReviewVideoList };
 type TaobaoReviewQuerySummary = { queryId: number; returnedCount: number; insertedCount: number; storedCount: number };
 type TaobaoReviewHistory = { id: number; status: string; returnedCount: number; insertedCount: number; errorMessage: string | null; createdAt: string };
 type TaobaoReviewMedia = { id: number; reviewId: number; mediaRole: string; mediaKind: string; status: string; relativePath: string | null; byteSize: number | null; mimeType: string | null; errorCode: string | null; sourceHost: string; rightsConfirmed: boolean };
@@ -66,6 +66,7 @@ const taobaoSource = ref("");
 const taobaoCredentialStatus = ref("尚未检查");
 const taobaoCredentialMessage = ref("");
 const taobaoCredentialBusy = ref(false);
+const taobaoCredentialDeletePending = ref(false);
 const taobaoReviews = ref<TaobaoReview[]>([]);
 const taobaoReviewHistory = ref<TaobaoReviewHistory[]>([]);
 const taobaoReviewMedia = ref<TaobaoReviewMedia[]>([]);
@@ -186,8 +187,45 @@ async function refreshTaobaoCredentials() {
   }
 }
 
+async function deleteTaobaoCredentials() {
+  if (!isDesktop.value || taobaoCredentialBusy.value || !taobaoCredentialDeletePending.value) return;
+
+  taobaoCredentialBusy.value = true;
+  taobaoCredentialMessage.value = "";
+  let deletedCount = 0;
+  let failedCount = 0;
+  try {
+    for (const credentialName of ["app_key", "app_secret", "source"]) {
+      try {
+        const deleted = await invoke<boolean>("delete_platform_credential", {
+          platform: "taobao",
+          credentialName,
+        });
+        if (deleted) deletedCount += 1;
+      } catch {
+        failedCount += 1;
+      }
+    }
+
+    if (failedCount === 0) {
+      taobaoAppKey.value = "";
+      taobaoAppSecret.value = "";
+      taobaoSource.value = "";
+      taobaoCredentialMessage.value = deletedCount > 0
+        ? `已从本机系统凭证库删除 ${deletedCount} 项淘宝凭证。`
+        : "本机没有发现已保存的淘宝凭证。";
+    } else {
+      taobaoCredentialMessage.value = `已删除 ${deletedCount} 项，另有 ${failedCount} 项删除失败；请检查配置状态后重试。`;
+    }
+    await refreshTaobaoCredentials();
+  } finally {
+    taobaoCredentialDeletePending.value = false;
+    taobaoCredentialBusy.value = false;
+  }
+}
+
 async function saveTaobaoCredentials() {
-  if (!isDesktop.value || taobaoCredentialBusy.value) return;
+  if (!isDesktop.value || taobaoCredentialBusy.value || taobaoCredentialDeletePending.value) return;
   const entries = [
     ["app_key", taobaoAppKey.value.trim()],
     ["app_secret", taobaoAppSecret.value],
@@ -671,7 +709,7 @@ onMounted(async () => {
           <div v-if="taobaoReviews.length" class="review-results" aria-live="polite">
             <article v-for="(review, index) in taobaoReviews" :key="`${review.item_id || taobaoResult?.itemId}-${index}`" class="review-card">
               <header class="review-card-header">
-                <strong>{{ review.user_nick || "匿名用户" }}</strong>
+                <strong>匿名用户</strong>
                 <span>{{ review.review_date || "时间未提供" }}</span>
               </header>
               <p v-if="review.sku_text" class="review-sku">规格：{{ review.sku_text }}</p>
@@ -773,12 +811,26 @@ onMounted(async () => {
             <label for="taobao-source">source（接口管理员分配）</label>
             <input id="taobao-source" v-model="taobaoSource" autocomplete="off" placeholder="输入管理员分配的 source" />
             <div class="workspace-actions">
-              <button class="back-button" type="submit" :disabled="!isDesktop || taobaoCredentialBusy">
+              <button class="back-button" type="submit" :disabled="!isDesktop || taobaoCredentialBusy || taobaoCredentialDeletePending">
                 {{ taobaoCredentialBusy ? "正在保存..." : "安全保存凭证" }}
               </button>
               <button class="secondary-button" type="button" :disabled="!isDesktop || taobaoCredentialBusy" @click="refreshTaobaoCredentials">
                 检查配置状态
               </button>
+              <button class="secondary-button" type="button" :disabled="!isDesktop || taobaoCredentialBusy || taobaoCredentialDeletePending" @click="taobaoCredentialDeletePending = true">
+                删除本机凭证
+              </button>
+            </div>
+            <div v-if="taobaoCredentialDeletePending" class="workspace-message" role="alert">
+              确认删除本机保存的 AppKey、AppSecret 和 source？删除后需要重新录入才能查询。
+              <div class="workspace-actions">
+                <button class="back-button" type="button" :disabled="taobaoCredentialBusy" @click="deleteTaobaoCredentials">
+                  {{ taobaoCredentialBusy ? "正在删除..." : "确认删除" }}
+                </button>
+                <button class="secondary-button" type="button" :disabled="taobaoCredentialBusy" @click="taobaoCredentialDeletePending = false">
+                  取消
+                </button>
+              </div>
             </div>
           </form>
           <p v-if="taobaoCredentialMessage" class="workspace-message" role="status">{{ taobaoCredentialMessage }}</p>
