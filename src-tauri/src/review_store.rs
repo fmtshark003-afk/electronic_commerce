@@ -148,6 +148,83 @@ fn fingerprint(raw_json: &str) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn sanitized_review_json(review: &ReviewRecord) -> serde_json::Result<String> {
+    let mut stored_review = review.clone();
+    stored_review.user_nick = None;
+    stored_review.head_pic_url = None;
+    serde_json::to_string(&stored_review)
+}
+
+fn sanitized_stored_review_json(raw_json: &str) -> serde_json::Result<String> {
+    match serde_json::from_str::<ReviewRecord>(raw_json) {
+        Ok(review) => sanitized_review_json(&review),
+        Err(_) => {
+            // Preserve valid legacy JSON even if a future/unknown field shape is
+            // not understood by this version. Remove identity fields before
+            // re-serializing; such rows remain safe even if they cannot be
+            // deduplicated against a typed incoming ReviewRecord.
+            let mut value: serde_json::Value = serde_json::from_str(raw_json)?;
+            if let Some(object) = value.as_object_mut() {
+                object.remove("user_nick");
+                object.remove("head_pic_url");
+            }
+            serde_json::to_string(&value)
+        }
+    }
+}
+
+/// Replaces legacy fingerprints that were computed before buyer identity fields
+/// were removed. Duplicate sanitized payloads retain separate rows using a
+/// row-specific legacy suffix, while the first row keeps the canonical digest
+/// so subsequent queries update it instead of inserting another copy.
+pub(crate) fn backfill_review_fingerprints(
+    transaction: &Transaction<'_>,
+) -> rusqlite::Result<()> {
+    use std::collections::HashSet;
+
+    let rows = {
+        let mut statement = transaction.prepare(
+            "SELECT id, source_item_id, raw_json
+             FROM taobao_reviews
+             ORDER BY source_item_id, id",
+        )?;
+        let mapped = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        mapped.collect::<Result<Vec<_>, _>>()?
+    };
+
+    let mut seen = HashSet::new();
+    for (id, source_item_id, raw_json) in rows {
+        let sanitized_json = sanitized_stored_review_json(&raw_json).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                2,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?;
+        let digest = fingerprint(&sanitized_json);
+        let fingerprint = if seen.insert((source_item_id, digest.clone())) {
+            digest
+        } else {
+            format!("legacy-duplicate-{id}-{digest}")
+        };
+
+        transaction.execute(
+            "UPDATE taobao_reviews
+             SET review_fingerprint = ?1, user_nick = NULL, raw_json = ?2
+             WHERE id = ?3",
+            params![fingerprint, sanitized_json, id],
+        )?;
+    }
+
+    Ok(())
+}
+
 fn insert_media_candidate(
     transaction: &Transaction<'_>,
     review_id: i64,
@@ -248,16 +325,11 @@ pub fn save_success(
 
     let mut inserted_count = 0_usize;
     for review in reviews {
-        // Preserve the existing deduplication fingerprint, but never persist
-        // buyer nicknames or avatar URLs in columns or the serialized payload.
-        let fingerprint_json =
-            serde_json::to_string(review).map_err(|_| "无法序列化评价记录".to_string())?;
-        let review_fingerprint = fingerprint(&fingerprint_json);
-        let mut stored_review = review.clone();
-        stored_review.user_nick = None;
-        stored_review.head_pic_url = None;
+        // Build both the persisted payload and its deduplication fingerprint
+        // from the same identity-free representation.
         let raw_json =
-            serde_json::to_string(&stored_review).map_err(|_| "无法脱敏评价记录".to_string())?;
+            sanitized_review_json(review).map_err(|_| "无法脱敏评价记录".to_string())?;
+        let review_fingerprint = fingerprint(&raw_json);
 
         transaction
             .execute(
