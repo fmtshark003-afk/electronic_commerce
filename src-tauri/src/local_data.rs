@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 static CLEANED_WORKSPACES: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
@@ -77,6 +78,9 @@ pub fn set_workspace_directory(
     let database_path = app_data_dir.join("database/workbench.sqlite");
     let connection = Connection::open(&database_path)
         .map_err(|_| "无法打开本地数据库以保存素材目录设置".to_string())?;
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(|_| "无法设置本地数据库等待策略".to_string())?;
 
     if selected == default_workspace {
         connection
@@ -106,6 +110,9 @@ pub fn reset_workspace_directory(app: &AppHandle) -> Result<LocalDataStatus, Str
     let database_path = Path::new(&current.app_data_dir).join("database/workbench.sqlite");
     let connection = Connection::open(&database_path)
         .map_err(|_| "无法打开本地数据库以恢复默认素材目录".to_string())?;
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(|_| "无法设置本地数据库等待策略".to_string())?;
     connection
         .execute("DELETE FROM app_settings WHERE key = 'workspace_dir'", [])
         .map_err(|_| "无法恢复默认素材目录设置".to_string())?;
@@ -140,6 +147,9 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
     let database_path = database_dir.join("workbench.sqlite");
     let mut connection =
         Connection::open(&database_path).map_err(|_| "无法打开本地 SQLite 数据库".to_string())?;
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(|_| "无法设置本地数据库等待策略".to_string())?;
 
     connection
         .execute_batch(
