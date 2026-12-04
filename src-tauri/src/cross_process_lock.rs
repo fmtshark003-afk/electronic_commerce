@@ -1,7 +1,7 @@
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::path::Path;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum LockDomain {
