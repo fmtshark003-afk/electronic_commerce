@@ -239,10 +239,10 @@ fn persist_or_reuse(
             if !canonical_parent.starts_with(&canonical_root) {
                 return Err("已存在的素材目标超出工作目录范围".to_string());
             }
-            if let Some(existing) = read_file_limited(&target, bytes.len())? {
-                if existing.len() == bytes.len() && sha256_hex(&existing) == expected_sha256 {
-                    return Ok((target, false));
-                }
+            if read_file_limited(&target, bytes.len())?.is_some_and(|existing| {
+                existing.len() == bytes.len() && sha256_hex(&existing) == expected_sha256
+            }) {
+                return Ok((target, false));
             }
             // The deterministic path can already exist with corrupted bytes.
             // Replace only this validated regular file, using a same-directory
