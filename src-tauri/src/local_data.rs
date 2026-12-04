@@ -1,4 +1,5 @@
 use rusqlite::{Connection, OptionalExtension};
+use crate::cross_process_lock::{CrossProcessPermit, LockDomain};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
@@ -58,6 +59,8 @@ pub fn set_workspace_directory(
     selected_path: &str,
 ) -> Result<LocalDataStatus, String> {
     let current = initialize(app)?;
+    let _media_permit =
+        CrossProcessPermit::acquire(Path::new(&current.app_data_dir), LockDomain::MediaMutation)?;
     let app_data_dir =
         fs::canonicalize(&current.app_data_dir).map_err(|_| "无法解析应用数据目录".to_string())?;
     let default_workspace = fs::canonicalize(app_data_dir.join("workspace"))
@@ -98,6 +101,8 @@ pub fn set_workspace_directory(
 
 pub fn reset_workspace_directory(app: &AppHandle) -> Result<LocalDataStatus, String> {
     let current = initialize(app)?;
+    let _media_permit =
+        CrossProcessPermit::acquire(Path::new(&current.app_data_dir), LockDomain::MediaMutation)?;
     let database_path = Path::new(&current.app_data_dir).join("database/workbench.sqlite");
     let connection = Connection::open(&database_path)
         .map_err(|_| "无法打开本地数据库以恢复默认素材目录".to_string())?;
