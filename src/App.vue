@@ -74,6 +74,7 @@ const taobaoReviewMedia = ref<TaobaoReviewMedia[]>([]);
 const taobaoStoredCount = ref(0);
 const taobaoReviewDeletePending = ref(false);
 const taobaoReviewDeleteBusy = ref(false);
+const taobaoReviewDeleteItemInput = ref("");
 const taobaoMediaBusyId = ref<number | null>(null);
 const taobaoArchivedAssets = ref<TaobaoArchivedAsset[]>([]);
 const taobaoAssetsBusy = ref(false);
@@ -268,6 +269,7 @@ function clearTaobaoResult() {
   taobaoReviewMedia.value = [];
   taobaoStoredCount.value = 0;
   taobaoReviewDeletePending.value = false;
+  taobaoReviewDeleteItemInput.value = "";
   taobaoQueryMessage.value = "";
   taobaoQueryError.value = "";
 }
@@ -291,12 +293,33 @@ async function loadTaobaoReviewSnapshot() {
   }
 }
 
+function beginTaobaoReviewHistoryDeletion() {
+  if (
+    !isDesktop.value ||
+    !taobaoResult.value ||
+    taobaoReviewDeletePending.value ||
+    taobaoReviewDeleteBusy.value ||
+    taobaoQueryBusy.value ||
+    taobaoMediaBusyId.value !== null
+  ) return;
+
+  taobaoReviewDeleteItemInput.value = taobaoInput.value;
+  taobaoReviewDeletePending.value = true;
+}
+
+function cancelTaobaoReviewHistoryDeletion() {
+  if (taobaoReviewDeleteBusy.value) return;
+  taobaoReviewDeletePending.value = false;
+  taobaoReviewDeleteItemInput.value = "";
+}
+
 async function deleteTaobaoReviewHistory() {
   if (
     !isDesktop.value ||
     !taobaoResult.value ||
     taobaoReviewDeleteBusy.value ||
     !taobaoReviewDeletePending.value ||
+    !taobaoReviewDeleteItemInput.value ||
     taobaoQueryBusy.value ||
     taobaoMediaBusyId.value !== null
   ) return;
@@ -305,13 +328,14 @@ async function deleteTaobaoReviewHistory() {
   taobaoQueryError.value = "";
   try {
     const summary = await invoke<TaobaoReviewDeletionSummary>("delete_taobao_review_history", {
-      itemInput: taobaoInput.value,
+      itemInput: taobaoReviewDeleteItemInput.value,
     });
     taobaoReviews.value = [];
     taobaoReviewHistory.value = [];
     taobaoReviewMedia.value = [];
     taobaoStoredCount.value = 0;
     taobaoReviewDeletePending.value = false;
+    taobaoReviewDeleteItemInput.value = "";
     taobaoQueryMessage.value = summary.sourceItemFound
       ? "已清除 " + summary.deletedReviews + " 条评价、" + summary.deletedQueries + " 次查询记录及 " + summary.deletedMediaReferences + " 条媒体来源记录；" + summary.preservedAssets + " 个已归档文件仍保留在素材库。"
       : "没有找到该商品的本地评价记录。";
@@ -707,13 +731,13 @@ onMounted(async () => {
         <section class="workspace-settings-card">
           <form class="taobao-input-form" @submit.prevent="recognizeTaobaoItem">
             <label for="taobao-item-input">商品链接或 ID</label>
-            <input id="taobao-item-input" v-model="taobaoInput" type="text" maxlength="4096" :disabled="taobaoReviewDeleteBusy"
+            <input id="taobao-item-input" v-model="taobaoInput" type="text" maxlength="4096" :disabled="taobaoReviewDeletePending || taobaoReviewDeleteBusy"
               placeholder="https://item.taobao.com/item.htm?id=..." autocomplete="off"
               @input="clearTaobaoResult" aria-describedby="taobao-input-help" :aria-invalid="!!taobaoError" />
             <p id="taobao-input-help">支持完整商品详情链接或纯数字 ID。暂不支持短链接。</p>
             <div class="workspace-actions">
-              <button class="back-button" type="submit" :disabled="!taobaoInput.trim() || taobaoReviewDeleteBusy">识别商品</button>
-              <button class="secondary-button" type="button" :disabled="taobaoReviewDeleteBusy" @click="taobaoInput = ''; clearTaobaoResult()">清空</button>
+              <button class="back-button" type="submit" :disabled="!taobaoInput.trim() || taobaoReviewDeletePending || taobaoReviewDeleteBusy">识别商品</button>
+              <button class="secondary-button" type="button" :disabled="taobaoReviewDeletePending || taobaoReviewDeleteBusy" @click="taobaoInput = ''; clearTaobaoResult()">清空</button>
             </div>
           </form>
           <p v-if="taobaoError" class="workspace-warning" role="alert">{{ taobaoError }}</p>
@@ -737,13 +761,13 @@ onMounted(async () => {
               </div>
               <div class="workspace-actions">
                 <button class="secondary-button" type="button" :disabled="taobaoReviewDeletePending || taobaoReviewDeleteBusy || taobaoQueryBusy || taobaoMediaBusyId !== null" @click="loadTaobaoReviewSnapshot">刷新历史</button>
-                <button class="secondary-button" type="button" :disabled="!isDesktop || taobaoReviewDeletePending || taobaoReviewDeleteBusy || taobaoQueryBusy || taobaoMediaBusyId !== null" @click="taobaoReviewDeletePending = true">
+                <button class="secondary-button" type="button" :disabled="!isDesktop || taobaoReviewDeletePending || taobaoReviewDeleteBusy || taobaoQueryBusy || taobaoMediaBusyId !== null" @click="beginTaobaoReviewHistoryDeletion">
                   清除本地评价记录
                 </button>
               </div>
             </div>
             <div v-if="taobaoReviewDeletePending" class="workspace-warning" role="alert">
-              <p>确认清除本商品保存在本机的评价文字、查询历史和媒体来源索引？已下载的图片、视频及素材库记录会保留，不会删除或移动文件；原文件路径可能仍包含商品 ID。此操作无法恢复评价记录。</p>
+              <p>确认清除{{ taobaoResult?.platform === "tmall" ? "天猫" : "淘宝" }}商品 ID {{ taobaoResult?.itemId }} 保存在本机的评价文字、查询历史和媒体来源索引？已下载的图片、视频及素材库记录会保留，不会删除或移动文件；原文件路径可能仍包含商品 ID。此操作无法恢复评价记录。</p>
               <div class="workspace-actions">
                 <button class="back-button" type="button" :disabled="taobaoReviewDeleteBusy || taobaoQueryBusy || taobaoMediaBusyId !== null" @click="deleteTaobaoReviewHistory">
                   {{ taobaoReviewDeleteBusy ? "正在清除..." : "确认清除评价记录" }}
