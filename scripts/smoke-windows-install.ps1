@@ -52,8 +52,8 @@ function Assert-FirstLaunchData {
     if ([System.Text.Encoding]::ASCII.GetString($bytes, 0, 15) -ne "SQLite format 3" -or $bytes[15] -ne 0) { throw "Invalid SQLite database header" }
     $pythonCode = 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute(''SELECT COALESCE(MAX(version),0) FROM schema_migrations'').fetchone()[0])'
     $schemaVersion = & python -c $pythonCode $databasePath
-    if ($LASTEXITCODE -ne 0 -or [int]$schemaVersion -ne 6) {
-        throw "Expected SQLite schema version 6; got '$schemaVersion'"
+    if ($LASTEXITCODE -ne 0 -or [int]$schemaVersion -ne 7) {
+        throw "Expected SQLite schema version 7; got '$schemaVersion'"
     }
     if (-not (Test-Path -LiteralPath $workspaceDir -PathType Container)) { throw "Default workspace was not created" }
     $logsDir = Join-Path $appDataDir "logs"
