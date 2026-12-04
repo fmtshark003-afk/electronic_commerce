@@ -1109,11 +1109,12 @@ onMounted(async () => {
               v-model="workbenchTaskSearch"
               type="search"
               maxlength="128"
+              :disabled="!isDesktop || workbenchTasksLoading || workbenchTasksLoadingMore"
               placeholder="按商品 ID 搜索"
               aria-label="按商品 ID 搜索任务"
               @keyup.enter="loadWorkbenchTasks(true)"
             />
-            <select v-model="workbenchTaskStatusFilter" aria-label="任务状态筛选" @change="loadWorkbenchTasks(true)">
+            <select v-model="workbenchTaskStatusFilter" :disabled="!isDesktop || workbenchTasksLoading || workbenchTasksLoadingMore" aria-label="任务状态筛选" @change="loadWorkbenchTasks(true)">
               <option value="all">全部状态</option>
               <option value="running">进行中</option>
               <option value="pending">待下载</option>
@@ -1121,7 +1122,7 @@ onMounted(async () => {
               <option value="blocked">安全拦截</option>
               <option value="completed">已完成</option>
             </select>
-            <select v-model="workbenchTaskPlatformFilter" aria-label="平台筛选" @change="loadWorkbenchTasks(true)">
+            <select v-model="workbenchTaskPlatformFilter" :disabled="!isDesktop || workbenchTasksLoading || workbenchTasksLoadingMore" aria-label="平台筛选" @change="loadWorkbenchTasks(true)">
               <option value="all">全部平台</option>
               <option value="taobao">淘宝</option>
               <option value="tmall">天猫</option>
