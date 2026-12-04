@@ -1165,6 +1165,7 @@ mod tests {
             )
             .expect("legacy duplicate source item");
         let duplicate_source_item_id = connection.last_insert_rowid();
+        let mut review_id = None;
         for duplicate_id in [source_item_id, duplicate_source_item_id] {
             connection
                 .execute(
@@ -1182,8 +1183,11 @@ mod tests {
                     params![duplicate_id, format!("fingerprint-{duplicate_id}")],
                 )
                 .expect("review");
+            if duplicate_id == source_item_id {
+                review_id = Some(connection.last_insert_rowid());
+            }
         }
-        let review_id = connection.last_insert_rowid();
+        let review_id = review_id.expect("primary review ID");
         connection
             .execute(
                 "INSERT INTO media_assets
