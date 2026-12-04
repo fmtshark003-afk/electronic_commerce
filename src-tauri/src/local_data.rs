@@ -607,7 +607,7 @@ mod tests {
 
         assert_eq!(existing_item, "existing-123");
         assert_eq!(existing_setting, "light");
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
     }
 
     #[test]
@@ -699,7 +699,7 @@ mod tests {
         assert_eq!(rights_confirmed_at, "2026-12-01 12:00:00");
         assert_eq!(integrity_status, "pending");
         assert_eq!(integrity_checked_at, None);
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
     }
 
     #[test]
@@ -768,7 +768,7 @@ mod tests {
             .expect("read migrated rights state");
         assert_eq!(confirmed, 0);
         assert_eq!(confirmed_at, None);
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
     }
 
     #[cfg(unix)]
