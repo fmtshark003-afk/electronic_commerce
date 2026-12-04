@@ -167,12 +167,6 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
         }
     }
 
-    // initialize() is called by multiple desktop commands, not only during
-    // application startup. Run crash-temp cleanup once per workspace per
-    // process so large archives are not rescanned on every UI action.
-    // Cleanup remains best-effort and never blocks app startup on failure.
-    cleanup_stale_workspace_temps_once(&workspace_dir);
-
     let schema_version = connection
         .query_row(
             "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
@@ -183,6 +177,18 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
 
     drop(connection);
     set_private_file(&database_path).map_err(|_| "无法设置本地数据库文件权限".to_string())?;
+    // Release the initialization lock before attempting the media lock. This
+    // avoids lock-order inversion with workspace changes that already hold the
+    // media lock while refreshing their local-data status.
+    drop(_database_permit);
+
+    // Cleanup is best-effort and only runs while no process is writing media or
+    // workspace files. If another process owns the media lock, defer cleanup.
+    if let Ok(_media_permit) =
+        CrossProcessPermit::acquire(app_data_dir, LockDomain::MediaMutation)
+    {
+        cleanup_stale_workspace_temps_once(&workspace_dir);
+    }
 
     Ok(LocalDataStatus {
         app_data_dir: app_data_dir.to_string_lossy().into_owned(),
