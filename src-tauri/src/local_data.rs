@@ -717,6 +717,67 @@ mod tests {
     }
 
     #[test]
+    fn migration_seven_backfills_large_review_history_in_bounded_batches() {
+        let directory = tempdir().expect("app data directory");
+        fs::create_dir_all(directory.path().join("database")).expect("database dir");
+        let db = directory.path().join("database/workbench.sqlite");
+        let mut connection = Connection::open(&db).expect("database");
+        apply_migrations(&mut connection).expect("initial migrations");
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', '123', 'https://item.taobao.com/item.htm?id=123')",
+                [],
+            )
+            .expect("source item");
+        let source_item_id = connection.last_insert_rowid();
+
+        for index in 0..257 {
+            let raw_json = format!(
+                r#"{{"item_id":"123","sku_text":null,"review_word_content":"review-{index}","user_nick":"buyer-{index}","head_pic_url":"https://avatar.example/{index}.jpg","review_date":null,"review_pic_path_list":null,"append":null,"video_list":null}}"#
+            );
+            connection
+                .execute(
+                    "INSERT INTO taobao_reviews
+                     (source_item_id, review_fingerprint, user_nick, raw_json)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![
+                        source_item_id,
+                        format!("legacy-{index}"),
+                        format!("buyer-{index}"),
+                        raw_json
+                    ],
+                )
+                .expect("legacy review");
+        }
+
+        connection
+            .execute("DELETE FROM schema_migrations WHERE version = 7", [])
+            .expect("reset schema version to 6");
+        apply_migrations(&mut connection).expect("batched fingerprint migration");
+
+        let (total, canonical, temporary, personal_data): (i64, i64, i64, i64) = connection
+            .query_row(
+                "SELECT
+                    COUNT(*),
+                    SUM(CASE WHEN length(review_fingerprint) = 64 THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN review_fingerprint LIKE 'g7-migrating-%' THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN user_nick IS NOT NULL
+                               OR raw_json LIKE '%buyer-%'
+                               OR raw_json LIKE '%avatar.example%'
+                             THEN 1 ELSE 0 END)
+                 FROM taobao_reviews",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .expect("migration summary");
+        assert_eq!(total, 257);
+        assert_eq!(canonical, 257);
+        assert_eq!(temporary, 0);
+        assert_eq!(personal_data, 0);
+    }
+
+    #[test]
     fn stale_temp_cleanup_retries_after_a_failed_attempt() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
