@@ -132,6 +132,13 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
         create_private_dir(directory).map_err(|_| "无法初始化本地工作目录".to_string())?;
     }
 
+    // Serialize startup and schema migrations across processes. This lock is
+    // held only for local initialization and never spans network operations.
+    let _database_permit = CrossProcessPermit::acquire_wait(
+        app_data_dir,
+        LockDomain::DatabaseInitialization,
+    )?;
+
     let database_path = database_dir.join("workbench.sqlite");
     let mut connection =
         Connection::open(&database_path).map_err(|_| "无法打开本地 SQLite 数据库".to_string())?;
