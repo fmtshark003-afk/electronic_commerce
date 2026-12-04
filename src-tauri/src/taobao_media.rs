@@ -36,7 +36,6 @@ impl MediaMutationPermit {
 
 impl Drop for MediaMutationPermit {
     fn drop(&mut self) {
-        self.cross_process.release();
         MEDIA_MUTATION_IN_FLIGHT.store(false, Ordering::Release);
     }
 }
