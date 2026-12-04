@@ -1,5 +1,5 @@
 use crate::review_store::open_database;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 use serde::Serialize;
 use std::path::Path;
 
@@ -40,7 +40,6 @@ pub struct WorkbenchTaskPage {
 struct RawWorkbenchTask {
     id: String,
     kind: String,
-    sort_id: i64,
     platform: String,
     item_id: String,
     status: String,
@@ -188,7 +187,7 @@ pub fn list_tasks(
 
     let list_sql = format!(
         "{TASK_ROWS_CTE}
-         SELECT id, kind, sort_id, platform, item_id, status, created_at, updated_at,
+         SELECT id, kind, platform, item_id, status, created_at, updated_at,
                 error_code, error_message, returned_count, inserted_count, media_id,
                 review_id, media_role, media_kind, relative_path, byte_size, mime_type,
                 source_url, rights_confirmed
@@ -213,25 +212,24 @@ pub fn list_tasks(
                 Ok(RawWorkbenchTask {
                     id: row.get(0)?,
                     kind: row.get(1)?,
-                    sort_id: row.get(2)?,
-                    platform: row.get(3)?,
-                    item_id: row.get(4)?,
-                    status: row.get(5)?,
-                    created_at: row.get(6)?,
-                    updated_at: row.get(7)?,
-                    error_code: row.get(8)?,
-                    error_message: row.get(9)?,
-                    returned_count: row.get(10)?,
-                    inserted_count: row.get(11)?,
-                    media_id: row.get(12)?,
-                    review_id: row.get(13)?,
-                    media_role: row.get(14)?,
-                    media_kind: row.get(15)?,
-                    relative_path: row.get(16)?,
-                    byte_size: row.get(17)?,
-                    mime_type: row.get(18)?,
-                    source_url: row.get(19)?,
-                    rights_confirmed: row.get(20)?,
+                    platform: row.get(2)?,
+                    item_id: row.get(3)?,
+                    status: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                    error_code: row.get(7)?,
+                    error_message: row.get(8)?,
+                    returned_count: row.get(9)?,
+                    inserted_count: row.get(10)?,
+                    media_id: row.get(11)?,
+                    review_id: row.get(12)?,
+                    media_role: row.get(13)?,
+                    media_kind: row.get(14)?,
+                    relative_path: row.get(15)?,
+                    byte_size: row.get(16)?,
+                    mime_type: row.get(17)?,
+                    source_url: row.get(18)?,
+                    rights_confirmed: row.get(19)?,
                 })
             },
         )
