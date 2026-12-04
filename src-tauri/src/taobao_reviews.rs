@@ -34,7 +34,6 @@ impl TopQueryPermit {
 
 impl Drop for TopQueryPermit {
     fn drop(&mut self) {
-        self.cross_process.release();
         TOP_QUERY_IN_FLIGHT.store(false, Ordering::Release);
     }
 }
