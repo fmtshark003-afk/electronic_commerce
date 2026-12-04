@@ -102,7 +102,14 @@ mod tests {
                 std::path::Path::new(&path),
                 LockDomain::ReviewQuery,
             );
-            assert!(result.is_err(), "a child process must not bypass a held OS lock");
+            let message = match result {
+                Err(message) => message,
+                Ok(_) => panic!("a child process must not bypass a held OS lock"),
+            };
+            assert!(
+                message.contains("另一个应用进程"),
+                "expected an OS lock conflict, got: {message}"
+            );
             return;
         }
 
