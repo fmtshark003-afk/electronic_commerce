@@ -164,10 +164,7 @@ fn sanitize_string_field(object: &mut serde_json::Map<String, serde_json::Value>
     }
 }
 
-fn sanitize_string_array_field(
-    object: &mut serde_json::Map<String, serde_json::Value>,
-    key: &str,
-) {
+fn sanitize_string_array_field(object: &mut serde_json::Map<String, serde_json::Value>, key: &str) {
     if let Some(value) = object.get_mut(key) {
         if let Some(values) = value.as_array_mut() {
             values.retain(serde_json::Value::is_string);
@@ -1385,10 +1382,9 @@ mod tests {
             "https://video.alicdn.com/review.mp4"
         );
 
-        let malformed_nested =
-            r#"{"item_id":"123","review_word_content":"safe text","append":"buyer=private","video_list":["private"]}"#;
-        let sanitized_nested =
-            super::sanitized_stored_review_json(malformed_nested).expect("sanitize malformed nested values");
+        let malformed_nested = r#"{"item_id":"123","review_word_content":"safe text","append":"buyer=private","video_list":["private"]}"#;
+        let sanitized_nested = super::sanitized_stored_review_json(malformed_nested)
+            .expect("sanitize malformed nested values");
         let nested_value: serde_json::Value =
             serde_json::from_str(&sanitized_nested).expect("valid nested sanitized JSON");
         assert!(nested_value["append"].is_null());
