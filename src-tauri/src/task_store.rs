@@ -393,27 +393,30 @@ mod tests {
                 && task.status == "pending"
                 && task.source_host.as_deref() == Some("video.alicdn.com")
         }));
-        assert!(page
-            .tasks
-            .iter()
-            .all(|task| !task.error_message.as_deref().unwrap_or("").contains("AppSecret")));
+        assert!(page.tasks.iter().all(|task| {
+            !task
+                .error_message
+                .as_deref()
+                .unwrap_or("")
+                .contains("AppSecret")
+        }));
     }
 
     #[test]
     fn filters_tasks_by_status_platform_and_item_id() {
         let (directory, _, _) = test_database();
 
-        let failed = list_tasks(directory.path(), Some("failed"), None, None, 50, 0)
-            .expect("failed tasks");
+        let failed =
+            list_tasks(directory.path(), Some("failed"), None, None, 50, 0).expect("failed tasks");
         assert_eq!(failed.total, 2);
 
-        let tmall = list_tasks(directory.path(), None, Some("tmall"), None, 50, 0)
-            .expect("tmall tasks");
+        let tmall =
+            list_tasks(directory.path(), None, Some("tmall"), None, 50, 0).expect("tmall tasks");
         assert_eq!(tmall.total, 2);
         assert!(tmall.tasks.iter().all(|task| task.platform == "tmall"));
 
-        let item = list_tasks(directory.path(), None, None, Some("1001"), 50, 0)
-            .expect("item tasks");
+        let item =
+            list_tasks(directory.path(), None, None, Some("1001"), 50, 0).expect("item tasks");
         assert_eq!(item.total, 2);
         assert!(item.tasks.iter().all(|task| task.item_id == "1001"));
     }
@@ -430,8 +433,8 @@ mod tests {
         assert_eq!(second.tasks.len(), 2);
         assert_ne!(first.tasks[0].id, second.tasks[0].id);
 
-        let capped = list_tasks(directory.path(), None, None, None, 10_000, 0)
-            .expect("capped page");
+        let capped =
+            list_tasks(directory.path(), None, None, None, 10_000, 0).expect("capped page");
         assert_eq!(capped.limit, 100);
 
         assert!(list_tasks(directory.path(), Some("unknown"), None, None, 50, 0).is_err());
