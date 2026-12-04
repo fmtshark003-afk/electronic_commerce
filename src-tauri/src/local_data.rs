@@ -568,6 +568,7 @@ mod tests {
     fn migration_seven_rebuilds_review_fingerprints_without_buyer_identity() {
         use crate::taobao_item::TaobaoItem;
         use crate::taobao_reviews::ReviewRecord;
+        use sha2::{Digest, Sha256};
 
         let directory = tempdir().expect("app data directory");
         fs::create_dir_all(directory.path().join("database")).expect("database dir");
@@ -584,7 +585,11 @@ mod tests {
             .expect("source item");
         let source_item_id = connection.last_insert_rowid();
         let first_raw = r#"{"item_id":"123","sku_text":null,"review_word_content":"质量不错","user_nick":"买家甲","head_pic_url":"https://avatar.example/a.jpg","review_date":null,"review_pic_path_list":null,"append":null,"video_list":null}"#;
-        let second_raw = r#"{"item_id":"123","sku_text":null,"review_word_content":"质量不错","user_nick":"买家乙","head_pic_url":"https://avatar.example/b.jpg","review_date":null,"review_pic_path_list":null,"append":null,"video_list":null}"#;
+        let second_raw = r#"{"item_id":"123","sku_text":null,"review_word_content":"质量不错","review_date":null,"review_pic_path_list":null,"append":null,"video_list":null}"#;
+        let second_fingerprint = Sha256::digest(second_raw.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
         connection
             .execute(
                 "INSERT INTO taobao_reviews
@@ -606,8 +611,8 @@ mod tests {
             .execute(
                 "INSERT INTO taobao_reviews
                  (source_item_id, review_fingerprint, user_nick, raw_json)
-                 VALUES (?1, 'legacy-buyer-b', '买家乙', ?2)",
-                rusqlite::params![source_item_id, second_raw],
+                 VALUES (?1, ?2, NULL, ?3)",
+                rusqlite::params![source_item_id, second_fingerprint, second_raw],
             )
             .expect("second legacy review");
         let second_review_id = connection.last_insert_rowid();
