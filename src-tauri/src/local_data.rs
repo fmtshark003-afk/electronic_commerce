@@ -436,11 +436,9 @@ mod tests {
         assert!(value.get("head_pic_url").is_none());
         assert_eq!(value["review_word_content"], "质量不错");
         let schema_version = connection
-            .query_row(
-                "SELECT MAX(version) FROM schema_migrations",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get::<_, i64>(0)
+            })
             .expect("schema version");
         assert_eq!(schema_version, 6);
     }
