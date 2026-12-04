@@ -184,9 +184,7 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
 
     // Cleanup is best-effort and only runs while no process is writing media or
     // workspace files. If another process owns the media lock, defer cleanup.
-    if let Ok(_media_permit) =
-        CrossProcessPermit::acquire(app_data_dir, LockDomain::MediaMutation)
-    {
+    if let Ok(_media_permit) = CrossProcessPermit::acquire(app_data_dir, LockDomain::MediaMutation) {
         cleanup_stale_workspace_temps_once(&workspace_dir);
     }
 
