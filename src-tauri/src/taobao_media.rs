@@ -25,7 +25,9 @@ impl MediaMutationPermit {
             .map_err(|_| "已有媒体数据操作正在进行，请稍后重试".to_string())?;
 
         match CrossProcessPermit::acquire(app_data_dir, LockDomain::MediaMutation) {
-            Ok(cross_process) => Ok(Self { _cross_process: cross_process }),
+            Ok(cross_process) => Ok(Self {
+                _cross_process: cross_process,
+            }),
             Err(error) => {
                 MEDIA_MUTATION_IN_FLIGHT.store(false, Ordering::Release);
                 Err(error)
