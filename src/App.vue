@@ -1077,6 +1077,139 @@ onMounted(async () => {
         </section>
       </div>
 
+      <div v-else-if="selected === 'tasks'" class="page-content subpage-content task-center-page">
+        <div class="subpage-heading">
+          <div class="eyebrow">LOCAL TASK HISTORY</div>
+          <h1>采集任务</h1>
+          <p>查看本机真实执行过的评价查询和媒体归档记录。当前仅展示已接入的淘宝、天猫流程。</p>
+        </div>
+        <section class="workspace-settings-card task-center-card">
+          <div class="review-section-heading">
+            <div>
+              <h2>任务记录</h2>
+              <p>共 {{ workbenchTasksTotal }} 条 · 每页最多 {{ workbenchTaskPageSize }} 条</p>
+            </div>
+            <button
+              class="secondary-button"
+              type="button"
+              :disabled="!isDesktop || workbenchTasksLoading || workbenchTasksLoadingMore"
+              @click="loadWorkbenchTasks(true)"
+            >
+              {{ workbenchTasksLoading ? "正在刷新..." : "刷新任务" }}
+            </button>
+          </div>
+
+          <div class="task-filter-bar">
+            <input
+              v-model="workbenchTaskSearch"
+              type="search"
+              maxlength="128"
+              placeholder="按商品 ID 搜索"
+              aria-label="按商品 ID 搜索任务"
+              @keyup.enter="loadWorkbenchTasks(true)"
+            />
+            <select v-model="workbenchTaskStatusFilter" aria-label="任务状态筛选" @change="loadWorkbenchTasks(true)">
+              <option value="all">全部状态</option>
+              <option value="running">进行中</option>
+              <option value="pending">待下载</option>
+              <option value="failed">失败</option>
+              <option value="blocked">安全拦截</option>
+              <option value="completed">已完成</option>
+            </select>
+            <select v-model="workbenchTaskPlatformFilter" aria-label="平台筛选" @change="loadWorkbenchTasks(true)">
+              <option value="all">全部平台</option>
+              <option value="taobao">淘宝</option>
+              <option value="tmall">天猫</option>
+            </select>
+            <button
+              class="back-button"
+              type="button"
+              :disabled="!isDesktop || workbenchTasksLoading || workbenchTasksLoadingMore"
+              @click="loadWorkbenchTasks(true)"
+            >筛选</button>
+          </div>
+
+          <p v-if="workbenchTaskMessage" class="workspace-message" role="status">{{ workbenchTaskMessage }}</p>
+          <p v-if="workbenchTasksError" class="workspace-warning" role="alert">{{ workbenchTasksError }}</p>
+
+          <div v-if="!isDesktop" class="task-center-empty">
+            <strong>任务记录仅在桌面版可用</strong>
+            <p>本地任务数据保存在这台设备的 SQLite 数据库中。</p>
+          </div>
+          <div v-else-if="workbenchTasksLoading && workbenchTasks.length === 0" class="task-center-empty" role="status">
+            <strong>正在读取本地任务...</strong>
+          </div>
+          <div v-else-if="workbenchTasks.length" class="task-list">
+            <article v-for="task in workbenchTasks" :key="task.id" class="task-row">
+              <div class="task-row-main">
+                <div class="task-row-heading">
+                  <div class="task-row-title">
+                    <strong>{{ workbenchTaskTypeLabel(task) }}</strong>
+                    <span>{{ workbenchTaskPlatformLabel(task.platform) }} · 商品 {{ task.itemId || "未知" }}</span>
+                  </div>
+                  <span class="task-status-pill" :class="'status-' + task.status">
+                    {{ workbenchTaskStatusLabel(task) }}
+                  </span>
+                </div>
+                <div class="task-row-meta">
+                  <span>创建于 {{ task.createdAt }}</span>
+                  <span v-if="task.kind === 'review_query'">
+                    返回 {{ task.returnedCount ?? 0 }} 条 · 新增 {{ task.insertedCount ?? 0 }} 条
+                  </span>
+                  <span v-else>{{ task.mediaKind === "video" ? "视频" : "图片" }} · {{ task.mediaRole ? mediaRoleLabel(task.mediaRole) : "评价媒体" }}</span>
+                  <span v-if="task.sourceHost">来源 {{ task.sourceHost }}</span>
+                </div>
+                <p v-if="task.errorMessage" class="task-row-error">{{ task.errorMessage }}</p>
+                <details class="task-row-details">
+                  <summary>查看任务详情</summary>
+                  <dl>
+                    <div><dt>任务编号</dt><dd><code>{{ task.id }}</code></dd></div>
+                    <div><dt>最近更新</dt><dd>{{ task.updatedAt }}</dd></div>
+                    <div v-if="task.kind === 'media_download'"><dt>保存权限</dt><dd>{{ task.rightsConfirmed ? "已确认" : "待确认" }}</dd></div>
+                    <div v-if="task.relativePath"><dt>归档路径</dt><dd><code>{{ task.relativePath }}</code></dd></div>
+                    <div v-if="task.byteSize !== null"><dt>文件大小</dt><dd>{{ (task.byteSize / 1024 / 1024).toFixed(2) }} MB</dd></div>
+                    <div v-if="task.mimeType"><dt>文件类型</dt><dd>{{ task.mimeType }}</dd></div>
+                    <div v-if="task.errorCode"><dt>错误代码</dt><dd><code>{{ task.errorCode }}</code></dd></div>
+                  </dl>
+                </details>
+              </div>
+              <div class="task-row-actions">
+                <button
+                  v-if="workbenchTaskCanRetry(task)"
+                  class="secondary-button"
+                  type="button"
+                  :disabled="!isDesktop || workbenchTaskActionId !== null || taobaoQueryBusy || taobaoMediaBusyId !== null"
+                  @click="retryWorkbenchTask(task)"
+                >
+                  {{ workbenchTaskActionId === task.id || taobaoMediaBusyId === task.mediaId ? "处理中..." : task.kind === "review_query" ? "重新查询" : task.status === "pending" ? "下载并归档" : "重试下载" }}
+                </button>
+                <span v-else class="task-no-action">
+                  {{ task.status === "blocked" ? "需先处理安全拦截" : task.status === "downloading" ? "正在处理" : task.status === "saved" ? "已完成" : "无可用操作" }}
+                </span>
+              </div>
+            </article>
+          </div>
+          <div v-else-if="!workbenchTasksLoading" class="task-center-empty">
+            <strong>{{ workbenchTaskSearch || workbenchTaskStatusFilter !== "all" || workbenchTaskPlatformFilter !== "all" ? "没有符合条件的任务" : "还没有任务记录" }}</strong>
+            <p>先到「淘宝评价」识别商品并查询评价，任务记录会自动出现在这里。媒体下载前仍需逐项确认保存权限。</p>
+            <button class="back-button" type="button" @click="selectPage('taobao')">前往淘宝评价</button>
+          </div>
+
+          <div v-if="workbenchTasks.length < workbenchTasksTotal" class="task-load-more">
+            <button
+              class="secondary-button"
+              type="button"
+              :disabled="workbenchTasksLoadingMore || workbenchTasksLoading"
+              @click="loadWorkbenchTasks(false)"
+            >
+              {{ workbenchTasksLoadingMore ? "正在加载..." : "加载更多任务" }}
+            </button>
+            <span>已显示 {{ workbenchTasks.length }} / {{ workbenchTasksTotal }}</span>
+          </div>
+        </section>
+        <p class="task-center-note">任务记录来自本机 SQLite，不包含模拟任务或虚构进度。当前未接入 1688、抖音、小红书等平台任务；媒体任务受来源校验和保存权限确认约束。</p>
+      </div>
+
       <div v-else-if="selected === 'assets'" class="page-content subpage-content">
         <div class="subpage-heading">
           <h1>本地素材库</h1>
