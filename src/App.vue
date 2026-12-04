@@ -29,6 +29,29 @@ type TaobaoReviewSnapshot = { reviews: TaobaoReview[]; history: TaobaoReviewHist
 type TaobaoReviewDeletionSummary = { sourceItemFound: boolean; deletedReviews: number; deletedQueries: number; deletedMediaReferences: number; preservedAssets: number };
 type TaobaoMediaDownloadResult = { mediaId: number; status: string; relativePath: string | null; byteSize: number | null; sha256: string | null; message: string };
 type TaobaoArchivedAsset = { id: number; itemId: string; platform: string; mediaType: string; relativePath: string; mimeType: string | null; byteSize: number; sha256: string; rightsConfirmed: boolean; integrityStatus: "pending" | "verified" | "missing" | "corrupt"; createdAt: string; mediaRole: string; sourceHost: string };
+type WorkbenchTask = {
+  id: string;
+  kind: "review_query" | "media_download";
+  platform: "taobao" | "tmall" | string;
+  itemId: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  errorCode: string | null;
+  errorMessage: string | null;
+  returnedCount: number | null;
+  insertedCount: number | null;
+  mediaId: number | null;
+  reviewId: number | null;
+  mediaRole: string | null;
+  mediaKind: string | null;
+  relativePath: string | null;
+  byteSize: number | null;
+  mimeType: string | null;
+  sourceHost: string | null;
+  rightsConfirmed: boolean | null;
+};
+type WorkbenchTaskPage = { tasks: WorkbenchTask[]; total: number; limit: number; offset: number };
 
 type NavItem = {
   id: string;
@@ -79,6 +102,17 @@ const taobaoMediaBusyId = ref<number | null>(null);
 const taobaoArchivedAssets = ref<TaobaoArchivedAsset[]>([]);
 const taobaoAssetsBusy = ref(false);
 const taobaoAssetsError = ref("");
+const workbenchTasks = ref<WorkbenchTask[]>([]);
+const workbenchTasksTotal = ref(0);
+const workbenchTasksLoading = ref(false);
+const workbenchTasksLoadingMore = ref(false);
+const workbenchTasksError = ref("");
+const workbenchTaskMessage = ref("");
+const workbenchTaskSearch = ref("");
+const workbenchTaskStatusFilter = ref("all");
+const workbenchTaskPlatformFilter = ref("all");
+const workbenchTaskActionId = ref<string | null>(null);
+const workbenchTaskPageSize = 50;
 const taobaoQueryBusy = ref(false);
 const taobaoQueryMessage = ref("");
 const taobaoQueryError = ref("");
@@ -161,9 +195,125 @@ async function loadTaobaoArchivedAssets() {
   }
 }
 
+async function loadWorkbenchTasks(reset = true) {
+  if (!isDesktop.value) return;
+  if (reset ? workbenchTasksLoading.value : workbenchTasksLoadingMore.value) return;
+  if (!reset && workbenchTasks.value.length >= workbenchTasksTotal.value) return;
+
+  const offset = reset ? 0 : workbenchTasks.value.length;
+  if (reset) {
+    workbenchTasksLoading.value = true;
+    workbenchTaskMessage.value = "";
+    workbenchTasksError.value = "";
+  } else {
+    workbenchTasksLoadingMore.value = true;
+    workbenchTasksError.value = "";
+  }
+
+  try {
+    const page = await invoke<WorkbenchTaskPage>("list_workbench_tasks", {
+      statusFilter: workbenchTaskStatusFilter.value,
+      platformFilter: workbenchTaskPlatformFilter.value,
+      search: workbenchTaskSearch.value.trim() || null,
+      limit: workbenchTaskPageSize,
+      offset,
+    });
+    if (reset) {
+      workbenchTasks.value = page.tasks;
+    } else {
+      const existing = new Set(workbenchTasks.value.map((task) => task.id));
+      workbenchTasks.value.push(...page.tasks.filter((task) => !existing.has(task.id)));
+    }
+    workbenchTasksTotal.value = page.total;
+  } catch {
+    workbenchTasksError.value = "读取本地任务失败，请检查数据库状态后重试。";
+  } finally {
+    workbenchTasksLoading.value = false;
+    workbenchTasksLoadingMore.value = false;
+  }
+}
+
+function workbenchTaskTypeLabel(task: WorkbenchTask) {
+  return task.kind === "review_query" ? "评价查询" : "媒体下载";
+}
+
+function workbenchTaskPlatformLabel(platform: string) {
+  return platform === "tmall" ? "天猫" : platform === "taobao" ? "淘宝" : platform;
+}
+
+function workbenchTaskStatusLabel(task: WorkbenchTask) {
+  if (task.kind === "review_query") {
+    return task.status === "success" ? "查询完成" : task.status === "empty" ? "无评价结果" : "查询失败";
+  }
+  const labels: Record<string, string> = {
+    pending: "待下载",
+    downloading: "下载中",
+    saved: "已归档",
+    failed: "下载失败",
+    blocked: "安全拦截",
+  };
+  return labels[task.status] ?? "状态未知";
+}
+
+function workbenchTaskCanRetry(task: WorkbenchTask) {
+  if (task.kind === "review_query") return task.status === "failed";
+  return task.kind === "media_download"
+    && (task.status === "pending" || task.status === "failed")
+    && task.mediaId !== null;
+}
+
+function workbenchTaskMedia(task: WorkbenchTask): TaobaoReviewMedia | null {
+  if (task.kind !== "media_download" || task.mediaId === null || task.reviewId === null) return null;
+  return {
+    id: task.mediaId,
+    reviewId: task.reviewId,
+    mediaRole: task.mediaRole || "review_image",
+    mediaKind: task.mediaKind || "image",
+    status: task.status,
+    relativePath: task.relativePath,
+    byteSize: task.byteSize,
+    mimeType: task.mimeType,
+    errorCode: task.errorCode,
+    sourceHost: task.sourceHost || "未知来源",
+    rightsConfirmed: task.rightsConfirmed === true,
+  };
+}
+
+async function retryWorkbenchTask(task: WorkbenchTask) {
+  if (!isDesktop.value || workbenchTaskActionId.value !== null) return;
+  if (task.kind === "media_download") {
+    const media = workbenchTaskMedia(task);
+    if (!media || !workbenchTaskCanRetry(task)) return;
+    requestTaobaoMediaDownload(media);
+    return;
+  }
+  if (task.kind !== "review_query" || task.status !== "failed" || !task.itemId) return;
+
+  workbenchTaskActionId.value = task.id;
+  taobaoQueryBusy.value = true;
+  workbenchTaskMessage.value = "";
+  workbenchTasksError.value = "";
+  try {
+    const itemInput = task.platform === "tmall"
+      ? "https://detail.tmall.com/item.htm?id=" + encodeURIComponent(task.itemId)
+      : "https://item.taobao.com/item.htm?id=" + encodeURIComponent(task.itemId);
+    await invoke<TaobaoReviewQuerySummary>("fetch_taobao_reviews", { itemInput });
+    workbenchTaskMessage.value = "已重新查询。新结果已写入本地任务记录。";
+    await loadWorkbenchTasks(true);
+  } catch {
+    workbenchTasksError.value = "重新查询失败。请检查淘宝开放平台凭证及接口状态后重试。";
+    await loadWorkbenchTasks(true);
+  } finally {
+    taobaoQueryBusy.value = false;
+    workbenchTaskActionId.value = null;
+  }
+}
+
 function selectPage(pageId: string) {
   selected.value = pageId;
-  if (pageId === "assets") {
+  if (pageId === "tasks") {
+    void loadWorkbenchTasks(true);
+  } else if (pageId === "assets") {
     void loadTaobaoArchivedAssets();
   } else if (pageId === "taobao" && taobaoResult.value) {
     // The assets page reconciles files against SQLite. Refresh the selected
