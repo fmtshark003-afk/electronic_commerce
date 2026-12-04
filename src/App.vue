@@ -123,7 +123,12 @@ const rightsConfirmBusy = ref(false);
 const rightsConfirmError = ref("");
 
 function requestTaobaoMediaDownload(media: TaobaoReviewMedia) {
-  if (taobaoQueryBusy.value || workbenchTaskActionId.value !== null) return;
+  if (
+    taobaoQueryBusy.value ||
+    workbenchTaskActionId.value !== null ||
+    taobaoReviewDeletePending.value ||
+    taobaoReviewDeleteBusy.value
+  ) return;
   if (media.rightsConfirmed) {
     void downloadTaobaoMedia(media.id);
     return;
@@ -285,7 +290,9 @@ async function retryWorkbenchTask(task: WorkbenchTask) {
     !isDesktop.value ||
     workbenchTaskActionId.value !== null ||
     taobaoQueryBusy.value ||
-    taobaoMediaBusyId.value !== null
+    taobaoMediaBusyId.value !== null ||
+    taobaoReviewDeletePending.value ||
+    taobaoReviewDeleteBusy.value
   ) return;
   if (task.kind === "media_download") {
     const media = workbenchTaskMedia(task);
@@ -1184,7 +1191,7 @@ onMounted(async () => {
                   v-if="workbenchTaskCanRetry(task)"
                   class="secondary-button"
                   type="button"
-                  :disabled="!isDesktop || workbenchTasksLoading || workbenchTasksLoadingMore || workbenchTaskActionId !== null || taobaoQueryBusy || taobaoMediaBusyId !== null"
+                  :disabled="!isDesktop || workbenchTasksLoading || workbenchTasksLoadingMore || workbenchTaskActionId !== null || taobaoQueryBusy || taobaoMediaBusyId !== null || taobaoReviewDeletePending || taobaoReviewDeleteBusy"
                   @click="retryWorkbenchTask(task)"
                 >
                   {{ workbenchTaskActionId === task.id || (task.mediaId !== null && taobaoMediaBusyId === task.mediaId) ? "处理中..." : task.kind === "review_query" ? "重新查询" : task.status === "pending" ? "下载并归档" : "重试下载" }}
