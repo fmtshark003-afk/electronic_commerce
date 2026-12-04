@@ -26,7 +26,25 @@ where
     }
 }
 
-fn cleanup_stale_workspace_temps_once(workspace_dir: &Path) {
+fn workspace_needs_temp_cleanup(workspace_dir: &Path) -> bool {
+    let cleaned_workspaces = CLEANED_WORKSPACES.get_or_init(|| Mutex::new(HashSet::new()));
+    let Ok(cleaned) = cleaned_workspaces.lock() else {
+        return false;
+    };
+    !cleaned.contains(workspace_dir)
+}
+
+fn cleanup_stale_workspace_temps_once(app_data_dir: &Path, workspace_dir: &Path) {
+    if !workspace_needs_temp_cleanup(workspace_dir) {
+        return;
+    }
+
+    let Ok(_media_permit) =
+        CrossProcessPermit::acquire(app_data_dir, LockDomain::MediaMutation)
+    else {
+        return;
+    };
+
     cleanup_workspace_once_with(workspace_dir, |workspace| {
         crate::file_store::cleanup_stale_atomic_temps(
             workspace,
@@ -194,10 +212,7 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
 
     // Cleanup is best-effort and only runs while no process is writing media or
     // workspace files. If another process owns the media lock, defer cleanup.
-    if let Ok(_media_permit) = CrossProcessPermit::acquire(app_data_dir, LockDomain::MediaMutation)
-    {
-        cleanup_stale_workspace_temps_once(&workspace_dir);
-    }
+    cleanup_stale_workspace_temps_once(app_data_dir, &workspace_dir);
 
     Ok(LocalDataStatus {
         app_data_dir: app_data_dir.to_string_lossy().into_owned(),
