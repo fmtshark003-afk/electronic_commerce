@@ -100,6 +100,11 @@ pub fn set_workspace_directory(
     }
 
     ensure_workspace_directories(&selected)?;
+    // Workspace changes take MediaMutation first, then DatabaseInitialization.
+    // Initialization always releases DatabaseInitialization before attempting
+    // MediaMutation cleanup, so this order cannot form a lock cycle.
+    let database_permit =
+        CrossProcessPermit::acquire_wait(&app_data_dir, LockDomain::DatabaseInitialization)?;
     let database_path = app_data_dir.join("database/workbench.sqlite");
     let connection = Connection::open(&database_path)
         .map_err(|_| "无法打开本地数据库以保存素材目录设置".to_string())?;
@@ -125,6 +130,7 @@ pub fn set_workspace_directory(
     }
 
     drop(connection);
+    drop(database_permit);
     initialize_for_media_operation(app)
 }
 
@@ -132,7 +138,10 @@ pub fn reset_workspace_directory(app: &AppHandle) -> Result<LocalDataStatus, Str
     let current = initialize(app)?;
     let _media_permit =
         CrossProcessPermit::acquire(Path::new(&current.app_data_dir), LockDomain::MediaMutation)?;
-    let database_path = Path::new(&current.app_data_dir).join("database/workbench.sqlite");
+    let app_data_dir = Path::new(&current.app_data_dir);
+    let database_permit =
+        CrossProcessPermit::acquire_wait(app_data_dir, LockDomain::DatabaseInitialization)?;
+    let database_path = app_data_dir.join("database/workbench.sqlite");
     let connection = Connection::open(&database_path)
         .map_err(|_| "无法打开本地数据库以恢复默认素材目录".to_string())?;
     connection
@@ -142,6 +151,7 @@ pub fn reset_workspace_directory(app: &AppHandle) -> Result<LocalDataStatus, Str
         .execute("DELETE FROM app_settings WHERE key = 'workspace_dir'", [])
         .map_err(|_| "无法恢复默认素材目录设置".to_string())?;
     drop(connection);
+    drop(database_permit);
     initialize_for_media_operation(app)
 }
 
