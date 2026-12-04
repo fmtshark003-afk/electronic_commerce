@@ -811,7 +811,7 @@ mod tests {
     }
 
     #[test]
-    fn v2_database_migrates_through_v6_without_losing_existing_data() {
+    fn v2_database_migrates_through_v7_without_losing_existing_data() {
         let mut connection = Connection::open_in_memory().expect("in-memory database");
         connection
             .execute_batch(
@@ -868,11 +868,11 @@ mod tests {
 
         assert_eq!(existing_item, "existing-123");
         assert_eq!(existing_setting, "light");
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
     }
 
     #[test]
-    fn v3_database_migrates_through_v6_without_changing_existing_assets() {
+    fn v3_database_migrates_through_v7_without_changing_existing_assets() {
         let mut connection = Connection::open_in_memory().expect("in-memory database");
         connection
             .execute_batch(
@@ -960,11 +960,11 @@ mod tests {
         assert_eq!(rights_confirmed_at, "2026-12-01 12:00:00");
         assert_eq!(integrity_status, "pending");
         assert_eq!(integrity_checked_at, None);
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
     }
 
     #[test]
-    fn v4_database_adds_review_media_rights_confirmation_with_safe_defaults() {
+    fn v4_database_migrates_through_v7_with_safe_rights_defaults() {
         let mut connection = Connection::open_in_memory().expect("in-memory database");
         connection
             .execute_batch(
@@ -1029,7 +1029,7 @@ mod tests {
             .expect("read migrated rights state");
         assert_eq!(confirmed, 0);
         assert_eq!(confirmed_at, None);
-        assert_eq!(version, 6);
+        assert_eq!(version, 7);
     }
 
     #[cfg(unix)]
