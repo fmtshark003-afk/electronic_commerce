@@ -743,7 +743,7 @@ onMounted(async () => {
               </div>
             </div>
             <div v-if="taobaoReviewDeletePending" class="workspace-warning" role="alert">
-              <p>确认清除本商品保存在本机的评价文字、查询历史和媒体来源索引？已下载的图片、视频及素材库记录会保留，不会删除文件。此操作无法恢复评价记录。</p>
+              <p>确认清除本商品保存在本机的评价文字、查询历史和媒体来源索引？已下载的图片、视频及素材库记录会保留，不会删除或移动文件；原文件路径可能仍包含商品 ID。此操作无法恢复评价记录。</p>
               <div class="workspace-actions">
                 <button class="back-button" type="button" :disabled="taobaoReviewDeleteBusy || taobaoQueryBusy || taobaoMediaBusyId !== null" @click="deleteTaobaoReviewHistory">
                   {{ taobaoReviewDeleteBusy ? "正在清除..." : "确认清除评价记录" }}
