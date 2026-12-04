@@ -15,7 +15,7 @@ const MAX_VIDEO_BYTES: usize = 60 * 1024 * 1024;
 static MEDIA_MUTATION_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 pub(crate) struct MediaMutationPermit {
-    cross_process: CrossProcessPermit,
+    _cross_process: CrossProcessPermit,
 }
 
 impl MediaMutationPermit {
@@ -25,7 +25,7 @@ impl MediaMutationPermit {
             .map_err(|_| "已有媒体数据操作正在进行，请稍后重试".to_string())?;
 
         match CrossProcessPermit::acquire(app_data_dir, LockDomain::MediaMutation) {
-            Ok(cross_process) => Ok(Self { cross_process }),
+            Ok(cross_process) => Ok(Self { _cross_process: cross_process }),
             Err(error) => {
                 MEDIA_MUTATION_IN_FLIGHT.store(false, Ordering::Release);
                 Err(error)
