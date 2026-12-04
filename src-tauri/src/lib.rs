@@ -241,7 +241,8 @@ fn list_taobao_media_assets(
     app: tauri::AppHandle,
 ) -> Result<Vec<review_store::ArchivedMediaAsset>, String> {
     let initial = local_data::initialize(&app)?;
-    let media_permit = taobao_media::MediaMutationPermit::acquire(Path::new(&initial.app_data_dir))?;
+    let media_permit =
+        taobao_media::MediaMutationPermit::acquire(Path::new(&initial.app_data_dir))?;
     let local = local_data::initialize(&app)?;
     taobao_media::reconcile_archived_media(
         Path::new(&local.app_data_dir),
@@ -261,7 +262,8 @@ fn get_taobao_review_snapshot(
     let mut item = taobao_item::parse(&item_input)?;
     normalize_taobao_platform(&mut item);
     let initial = local_data::initialize(&app)?;
-    let media_permit = taobao_media::MediaMutationPermit::acquire(Path::new(&initial.app_data_dir))?;
+    let media_permit =
+        taobao_media::MediaMutationPermit::acquire(Path::new(&initial.app_data_dir))?;
     let local = local_data::initialize(&app)?;
     taobao_media::reconcile_archived_media(
         Path::new(&local.app_data_dir),
@@ -305,7 +307,8 @@ async fn download_taobao_review_media(
         return Err("媒体记录编号无效".to_string());
     }
     let initial = local_data::initialize(&app)?;
-    let media_permit = taobao_media::MediaMutationPermit::acquire(Path::new(&initial.app_data_dir))?;
+    let media_permit =
+        taobao_media::MediaMutationPermit::acquire(Path::new(&initial.app_data_dir))?;
     let local = local_data::initialize(&app)?;
     let result = taobao_media::download_review_media(
         Path::new(&local.app_data_dir),
