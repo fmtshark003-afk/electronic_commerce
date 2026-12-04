@@ -93,7 +93,7 @@ fn database_path(app_data_dir: &Path) -> std::path::PathBuf {
     app_data_dir.join("database").join("workbench.sqlite")
 }
 
-fn open_database(app_data_dir: &Path) -> Result<Connection, String> {
+pub(crate) fn open_database(app_data_dir: &Path) -> Result<Connection, String> {
     let connection = Connection::open(database_path(app_data_dir))
         .map_err(|_| "无法打开本地评价数据库".to_string())?;
     connection
