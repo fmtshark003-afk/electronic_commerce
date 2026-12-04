@@ -252,6 +252,19 @@ pub(crate) fn apply_migrations(connection: &mut Connection) -> rusqlite::Result<
             [5_i64],
         )?;
         transaction.commit()?;
+        current_version = 5;
+    }
+
+    if current_version < 6 {
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(include_str!(
+            "../migrations/0006_review_personal_data_minimization.sql"
+        ))?;
+        transaction.execute(
+            "INSERT INTO schema_migrations(version) VALUES (?1)",
+            [6_i64],
+        )?;
+        transaction.commit()?;
     }
 
     Ok(())
@@ -372,11 +385,61 @@ mod tests {
         let status = initialize_at(directory.path()).expect("initialize local data");
 
         assert!(status.database_ready);
-        assert_eq!(status.schema_version, 5);
+        assert_eq!(status.schema_version, 6);
         assert!(directory.path().join("database/workbench.sqlite").exists());
         assert!(directory.path().join("workspace/assets").is_dir());
         assert!(directory.path().join("workspace/exports").is_dir());
         assert!(directory.path().join("workspace/temp").is_dir());
+    }
+
+    #[test]
+    fn migration_six_removes_buyer_nickname_and_avatar_from_existing_reviews() {
+        let directory = tempdir().expect("app data directory");
+        fs::create_dir_all(directory.path().join("database")).expect("database dir");
+        let db = directory.path().join("database/workbench.sqlite");
+        let mut connection = Connection::open(&db).expect("database");
+        apply_migrations(&mut connection).expect("initial migrations");
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', '123', 'https://item.taobao.com/item.htm?id=123')",
+                [],
+            )
+            .expect("source item");
+        let source_item_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_reviews
+                 (source_item_id, review_fingerprint, user_nick, raw_json)
+                 VALUES (?1, 'legacy-fingerprint', '买家昵称',
+                         '{\"user_nick\":\"买家昵称\",\"head_pic_url\":\"https://avatar.example/a.jpg\",\"review_word_content\":\"质量不错\"}')",
+                [source_item_id],
+            )
+            .expect("legacy review");
+        connection
+            .execute("DELETE FROM schema_migrations WHERE version = 6", [])
+            .expect("reset schema version to 5");
+
+        apply_migrations(&mut connection).expect("privacy migration");
+
+        let (user_nick, raw_json): (Option<String>, String) = connection
+            .query_row(
+                "SELECT user_nick, raw_json FROM taobao_reviews WHERE review_fingerprint = 'legacy-fingerprint'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("read migrated review");
+        assert!(user_nick.is_none());
+        let value: serde_json::Value = serde_json::from_str(&raw_json).expect("valid sanitized JSON");
+        assert!(value.get("user_nick").is_none());
+        assert!(value.get("head_pic_url").is_none());
+        assert_eq!(value["review_word_content"], "质量不错");
+        assert_eq!(
+            connection
+                .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row.get::<_, i64>(0))
+                .expect("schema version"),
+            6
+        );
     }
 
     #[test]
