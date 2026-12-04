@@ -1,5 +1,5 @@
-use rusqlite::{Connection, OptionalExtension};
 use crate::cross_process_lock::{CrossProcessPermit, LockDomain};
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
