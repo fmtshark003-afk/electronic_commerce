@@ -72,9 +72,7 @@ pub fn initialize(app: &AppHandle) -> Result<LocalDataStatus, String> {
     initialize_at(&app_data_dir, true)
 }
 
-pub(crate) fn initialize_for_media_operation(
-    app: &AppHandle,
-) -> Result<LocalDataStatus, String> {
+pub(crate) fn initialize_for_media_operation(app: &AppHandle) -> Result<LocalDataStatus, String> {
     let app_data_dir = app
         .path()
         .app_data_dir()
