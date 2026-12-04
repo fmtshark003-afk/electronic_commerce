@@ -134,10 +134,8 @@ fn initialize_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
 
     // Serialize startup and schema migrations across processes. This lock is
     // held only for local initialization and never spans network operations.
-    let _database_permit = CrossProcessPermit::acquire_wait(
-        app_data_dir,
-        LockDomain::DatabaseInitialization,
-    )?;
+    let _database_permit =
+        CrossProcessPermit::acquire_wait(app_data_dir, LockDomain::DatabaseInitialization)?;
 
     let database_path = database_dir.join("workbench.sqlite");
     let mut connection =
