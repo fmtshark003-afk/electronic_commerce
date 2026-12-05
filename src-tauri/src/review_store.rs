@@ -677,6 +677,22 @@ const COLLECTION_TASKS_CTE: &str = r#"
     LEFT JOIN media_assets a ON a.id = m.media_asset_id
 "#;
 
+/// Marks downloads left in progress by a terminated process as retryable failures.
+/// The caller must hold MediaMutationPermit; task listing itself remains read-only.
+pub fn recover_stale_media_downloads(app_data_dir: &Path) -> Result<usize, String> {
+    let connection = open_database(app_data_dir)?;
+    connection
+        .execute(
+            "UPDATE taobao_review_media
+             SET status = 'failed', error_code = 'media_download_interrupted',
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE status = 'downloading'
+               AND updated_at < datetime('now', '-10 minutes')",
+            [],
+        )
+        .map_err(|_| "无法恢复中断的媒体下载任务".to_string())
+}
+
 pub fn list_collection_tasks(
     app_data_dir: &Path,
     status_filter: &str,
@@ -684,7 +700,6 @@ pub fn list_collection_tasks(
     search: Option<&str>,
     limit: usize,
     offset: usize,
-    recover_stale_media: bool,
 ) -> Result<CollectionTaskPage, String> {
     if !matches!(
         status_filter,
@@ -711,21 +726,6 @@ pub fn list_collection_tasks(
         });
 
     let connection = open_database(app_data_dir)?;
-    // A desktop process may exit while a media row is marked downloading.
-    // Only recover stale rows when the caller holds the exclusive media permit.
-    // A busy permit must never prevent the task center from reading live states.
-    if recover_stale_media {
-        connection
-            .execute(
-                "UPDATE taobao_review_media
-                 SET status = 'failed', error_code = 'media_download_interrupted',
-                     updated_at = CURRENT_TIMESTAMP
-                 WHERE status = 'downloading'
-                   AND updated_at < datetime('now', '-10 minutes')",
-                [],
-            )
-            .map_err(|_| "无法恢复中断的媒体下载任务".to_string())?;
-    }
 
     let count_sql = format!(
         "WITH tasks AS ({COLLECTION_TASKS_CTE})
@@ -2536,7 +2536,7 @@ mod tests {
         drop(connection);
 
         let read_only =
-            super::list_collection_tasks(directory.path(), "all", None, None, 100, 0, false)
+            super::list_collection_tasks(directory.path(), "all", None, None, 100, 0)
                 .expect("read tasks while media mutation is active");
         let still_running = read_only
             .tasks
@@ -2545,8 +2545,10 @@ mod tests {
             .expect("unrecovered downloading task");
         assert_eq!(still_running.state, "running");
 
-        let all = super::list_collection_tasks(directory.path(), "all", None, None, 100, 0, true)
-            .expect("all tasks with stale recovery");
+        super::recover_stale_media_downloads(directory.path())
+            .expect("recover stale media downloads");
+        let all = super::list_collection_tasks(directory.path(), "all", None, None, 100, 0)
+            .expect("all tasks after stale recovery");
         assert_eq!(all.total, 9);
         assert_eq!(all.tasks.len(), 9);
 
@@ -2606,7 +2608,6 @@ mod tests {
             None,
             100,
             0,
-            true,
         )
         .expect("tmall tasks");
         assert_eq!(tmall_tasks.total, 1);
@@ -2653,12 +2654,12 @@ mod tests {
         assert_eq!(blocked_media.state, "blocked");
 
         let completed =
-            super::list_collection_tasks(directory.path(), "completed", None, None, 100, 0, true)
+            super::list_collection_tasks(directory.path(), "completed", None, None, 100, 0)
                 .expect("completed tasks");
         assert_eq!(completed.total, 2);
 
         let active =
-            super::list_collection_tasks(directory.path(), "active", None, None, 100, 0, true)
+            super::list_collection_tasks(directory.path(), "active", None, None, 100, 0)
                 .expect("active tasks");
         assert_eq!(active.total, 1);
 
@@ -2674,7 +2675,7 @@ mod tests {
         assert!(interrupted.can_retry);
 
         let failed =
-            super::list_collection_tasks(directory.path(), "failed", None, None, 100, 0, true)
+            super::list_collection_tasks(directory.path(), "failed", None, None, 100, 0)
                 .expect("failed tasks");
         assert_eq!(failed.total, 4);
 
@@ -2685,7 +2686,6 @@ mod tests {
             Some("123456"),
             2,
             2,
-            true,
         )
         .expect("second page");
         // The Tmall task is excluded by the Taobao platform + product filter.
