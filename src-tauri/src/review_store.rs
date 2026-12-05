@@ -1569,8 +1569,8 @@ pub fn finish_media_download(
 #[cfg(test)]
 mod tests {
     use super::{
-        claim_media_download, confirm_archived_asset_rights, confirm_media_rights,
-        list_collection_tasks, save_success, snapshot,
+        claim_media_download, confirm_archived_asset_rights, confirm_media_rights, save_success,
+        snapshot,
     };
     use crate::local_data::apply_migrations;
     use crate::taobao_item::TaobaoItem;
