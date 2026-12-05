@@ -148,6 +148,190 @@ fn fingerprint(raw_json: &str) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn sanitized_review_json(review: &ReviewRecord) -> serde_json::Result<String> {
+    let mut stored_review = review.clone();
+    stored_review.user_nick = None;
+    stored_review.head_pic_url = None;
+    serde_json::to_string(&stored_review)
+}
+
+fn sanitize_string_field(object: &mut serde_json::Map<String, serde_json::Value>, key: &str) {
+    if let Some(value) = object.get_mut(key)
+        && !value.is_string()
+        && !value.is_null()
+    {
+        *value = serde_json::Value::Null;
+    }
+}
+
+fn sanitize_string_array_field(object: &mut serde_json::Map<String, serde_json::Value>, key: &str) {
+    if let Some(value) = object.get_mut(key) {
+        if let Some(values) = value.as_array_mut() {
+            values.retain(serde_json::Value::is_string);
+        } else if !value.is_null() {
+            *value = serde_json::Value::Null;
+        }
+    }
+}
+
+fn sanitize_video_list_value(value: &mut serde_json::Value) {
+    if !value.is_object() {
+        *value = serde_json::Value::Null;
+        return;
+    }
+    let object = value.as_object_mut().expect("object checked above");
+    object.retain(|key, _| key == "video");
+    if let Some(video_value) = object.get_mut("video") {
+        if let Some(videos) = video_value.as_array_mut() {
+            for video in videos {
+                if let Some(video_object) = video.as_object_mut() {
+                    video_object.retain(|key, _| {
+                        ["url", "conver_url", "height", "width"].contains(&key.as_str())
+                    });
+                    for key in ["url", "conver_url", "height", "width"] {
+                        sanitize_string_field(video_object, key);
+                    }
+                } else {
+                    *video = serde_json::Value::Null;
+                }
+            }
+        } else if !video_value.is_null() {
+            *video_value = serde_json::Value::Null;
+        }
+    }
+}
+
+fn sanitize_append_value(value: &mut serde_json::Value) {
+    if !value.is_object() {
+        *value = serde_json::Value::Null;
+        return;
+    }
+    let object = value.as_object_mut().expect("object checked above");
+    object.retain(|key, _| {
+        [
+            "appended_word_content",
+            "interval_day",
+            "review_pic_path_list",
+            "video_list",
+        ]
+        .contains(&key.as_str())
+    });
+    for key in ["appended_word_content", "interval_day"] {
+        sanitize_string_field(object, key);
+    }
+    sanitize_string_array_field(object, "review_pic_path_list");
+    if let Some(video_list) = object.get_mut("video_list") {
+        sanitize_video_list_value(video_list);
+    }
+}
+
+fn sanitized_stored_review_json(raw_json: &str) -> serde_json::Result<String> {
+    match serde_json::from_str::<ReviewRecord>(raw_json) {
+        Ok(review) => sanitized_review_json(&review),
+        Err(_) => {
+            // If a legacy field has an unexpected type, retain only the known
+            // review schema and validate each nested shape before persistence.
+            let mut value: serde_json::Value = serde_json::from_str(raw_json)?;
+            let Some(object) = value.as_object_mut() else {
+                return Ok("{}".to_string());
+            };
+            object.retain(|key, _| {
+                [
+                    "item_id",
+                    "sku_text",
+                    "review_word_content",
+                    "review_date",
+                    "review_pic_path_list",
+                    "append",
+                    "video_list",
+                ]
+                .contains(&key.as_str())
+            });
+            for key in ["item_id", "sku_text", "review_word_content", "review_date"] {
+                sanitize_string_field(object, key);
+            }
+            sanitize_string_array_field(object, "review_pic_path_list");
+            if let Some(append) = object.get_mut("append") {
+                sanitize_append_value(append);
+            }
+            if let Some(video_list) = object.get_mut("video_list") {
+                sanitize_video_list_value(video_list);
+            }
+            serde_json::to_string(&value)
+        }
+    }
+}
+
+/// Replaces legacy fingerprints that were computed before buyer identity fields
+/// were removed. Duplicate sanitized payloads retain separate rows using a
+/// row-specific legacy suffix, while the first row keeps the canonical digest
+/// so subsequent queries update it instead of inserting another copy.
+pub(crate) fn backfill_review_fingerprints(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
+    // Move every legacy value out of the 64-hex digest namespace first.
+    // Otherwise a row that was already identity-free could still occupy the
+    // canonical digest another row is about to receive, violating the unique
+    // (source_item_id, review_fingerprint) constraint during the backfill.
+    // This SQL update does not materialize the legacy review payloads in memory.
+    transaction.execute(
+        "UPDATE taobao_reviews
+         SET review_fingerprint = 'g7-migrating-' || id",
+        [],
+    )?;
+
+    // Read one raw payload at a time so even a large local archive has bounded
+    // migration memory usage.
+    let mut last_id = 0_i64;
+    loop {
+        let next_row: Option<(i64, i64, String)> = transaction
+            .query_row(
+                "SELECT id, source_item_id, raw_json
+                 FROM taobao_reviews
+                 WHERE id > ?1
+                 ORDER BY id
+                 LIMIT 1",
+                [last_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((id, source_item_id, raw_json)) = next_row else {
+            break;
+        };
+
+        let sanitized_json = sanitized_stored_review_json(&raw_json).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                2,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?;
+        let digest = fingerprint(&sanitized_json);
+        let canonical_exists: Option<i64> = transaction
+            .query_row(
+                "SELECT id FROM taobao_reviews
+                 WHERE source_item_id = ?1 AND review_fingerprint = ?2
+                 LIMIT 1",
+                params![source_item_id, digest],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let review_fingerprint = if canonical_exists.is_some() {
+            format!("legacy-duplicate-{id}-{digest}")
+        } else {
+            digest
+        };
+
+        transaction.execute(
+            "UPDATE taobao_reviews
+             SET review_fingerprint = ?1, user_nick = NULL, raw_json = ?2
+             WHERE id = ?3",
+            params![review_fingerprint, sanitized_json, id],
+        )?;
+        last_id = id;
+    }
+
+    Ok(())
+}
+
 fn insert_media_candidate(
     transaction: &Transaction<'_>,
     review_id: i64,
@@ -248,16 +432,10 @@ pub fn save_success(
 
     let mut inserted_count = 0_usize;
     for review in reviews {
-        // Preserve the existing deduplication fingerprint, but never persist
-        // buyer nicknames or avatar URLs in columns or the serialized payload.
-        let fingerprint_json =
-            serde_json::to_string(review).map_err(|_| "无法序列化评价记录".to_string())?;
-        let review_fingerprint = fingerprint(&fingerprint_json);
-        let mut stored_review = review.clone();
-        stored_review.user_nick = None;
-        stored_review.head_pic_url = None;
-        let raw_json =
-            serde_json::to_string(&stored_review).map_err(|_| "无法脱敏评价记录".to_string())?;
+        // Build both the persisted payload and its deduplication fingerprint
+        // from the same identity-free representation.
+        let raw_json = sanitized_review_json(review).map_err(|_| "无法脱敏评价记录".to_string())?;
+        let review_fingerprint = fingerprint(&raw_json);
 
         transaction
             .execute(
@@ -1146,6 +1324,78 @@ mod tests {
                 }]),
             }),
         }
+    }
+
+    #[test]
+    fn fallback_sanitizer_drops_unknown_identity_fields_at_every_review_level() {
+        let raw = r#"{
+            "item_id": "123",
+            "sku_text": 42,
+            "review_word_content": "质量不错",
+            "user_nick": "买家昵称",
+            "head_pic_url": "https://avatar.example/buyer.jpg",
+            "user_id": "private-user-id",
+            "append": {
+                "appended_word_content": "追评",
+                "user_nick": "nested-buyer",
+                "private_profile": "must-not-survive",
+                "video_list": {
+                    "video": [{
+                        "url": "https://video.alicdn.com/review.mp4",
+                        "user_id": "nested-user-id",
+                        "private_token": "must-not-survive"
+                    }],
+                    "private_metadata": "must-not-survive"
+                }
+            },
+            "video_list": {
+                "video": [{
+                    "url": "https://video.alicdn.com/main.mp4",
+                    "avatar": "must-not-survive"
+                }],
+                "private_metadata": "must-not-survive"
+            }
+        }"#;
+
+        let sanitized = super::sanitized_stored_review_json(raw).expect("sanitize legacy JSON");
+        let value: serde_json::Value =
+            serde_json::from_str(&sanitized).expect("valid sanitized JSON");
+        assert!(value.get("user_nick").is_none());
+        assert!(value.get("head_pic_url").is_none());
+        assert!(value.get("user_id").is_none());
+        assert!(value["append"].get("user_nick").is_none());
+        assert!(value["append"].get("private_profile").is_none());
+        assert!(
+            value["append"]["video_list"]
+                .get("private_metadata")
+                .is_none()
+        );
+        assert!(
+            value["append"]["video_list"]["video"][0]
+                .get("user_id")
+                .is_none()
+        );
+        assert!(
+            value["append"]["video_list"]["video"][0]
+                .get("private_token")
+                .is_none()
+        );
+        assert!(value["video_list"].get("private_metadata").is_none());
+        assert!(value["video_list"]["video"][0].get("avatar").is_none());
+        assert_eq!(value["review_word_content"], "质量不错");
+        assert!(value["sku_text"].is_null());
+        assert_eq!(
+            value["append"]["video_list"]["video"][0]["url"],
+            "https://video.alicdn.com/review.mp4"
+        );
+
+        let malformed_nested = r#"{"item_id":"123","review_word_content":"safe text","append":"buyer=private","video_list":["private"]}"#;
+        let sanitized_nested = super::sanitized_stored_review_json(malformed_nested)
+            .expect("sanitize malformed nested values");
+        let nested_value: serde_json::Value =
+            serde_json::from_str(&sanitized_nested).expect("valid nested sanitized JSON");
+        assert!(nested_value["append"].is_null());
+        assert!(nested_value["video_list"].is_null());
     }
 
     #[test]
