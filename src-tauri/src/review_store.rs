@@ -2568,9 +2568,11 @@ mod tests {
         let failed_tmall_query = all
             .tasks
             .iter()
-            .find(|task| task.task_type == "review_query"
-                && task.platform == "tmall"
-                && task.status == "failed")
+            .find(|task| {
+                task.task_type == "review_query"
+                    && task.platform == "tmall"
+                    && task.status == "failed"
+            })
             .expect("failed tmall query task");
         let tmall_retry_input = failed_tmall_query.retry_input.as_deref().unwrap();
         assert_eq!(
@@ -2578,13 +2580,15 @@ mod tests {
             "https://detail.tmall.com/item.htm?id=987654"
         );
         assert_eq!(
-            crate::taobao_item::parse(tmall_retry_input).expect("safe tmall retry URL").platform,
+            crate::taobao_item::parse(tmall_retry_input)
+                .expect("safe tmall retry URL")
+                .platform,
             "tmall"
         );
 
-        let tmall_tasks = super::list_collection_tasks(
-            directory.path(), "all", Some("tmall"), None, 100, 0
-        ).expect("tmall tasks");
+        let tmall_tasks =
+            super::list_collection_tasks(directory.path(), "all", Some("tmall"), None, 100, 0)
+                .expect("tmall tasks");
         assert_eq!(tmall_tasks.total, 1);
         assert_eq!(tmall_tasks.tasks[0].product_id, "987654");
 
