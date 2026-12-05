@@ -264,6 +264,10 @@ fn list_collection_tasks(
     offset: Option<usize>,
 ) -> Result<review_store::CollectionTaskPage, String> {
     let local = local_data::initialize(&app)?;
+    // Listing may recover stale media rows; serialize that mutation with downloads
+    // and archive reconciliation so a live download cannot be marked interrupted.
+    let _media_permit =
+        taobao_media::MediaMutationPermit::acquire(Path::new(&local.app_data_dir))?;
     review_store::list_collection_tasks(
         Path::new(&local.app_data_dir),
         status_filter.as_deref().unwrap_or("all"),
