@@ -11,7 +11,6 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 const TEST_ITEM_ID: &str = "987654321012345";
-const TEST_IDENTIFIER: &str = "com.electroniccommerce.workbench.ipc-test";
 
 enum HeldPermit {
     Query(TopQueryPermit),
@@ -107,7 +106,7 @@ pub struct IpcTestBootstrap {
     pub schema_version: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IpcTestFixture {
     pub item_id: String,
@@ -179,11 +178,26 @@ pub fn ipc_test_prepare(app: AppHandle) -> Result<IpcTestFixture, String> {
     std::fs::create_dir_all(&workspace)
         .map_err(|_| "无法创建 IPC 测试自定义素材目录".to_string())?;
 
-    Ok(IpcTestFixture {
+    let fixture = IpcTestFixture {
         item_id: TEST_ITEM_ID.to_string(),
         item_input: format!("https://item.taobao.com/item.htm?id={TEST_ITEM_ID}"),
         workspace_dir: workspace.to_string_lossy().into_owned(),
-    })
+    };
+    let fixture_bytes = serde_json::to_vec(&fixture)
+        .map_err(|_| "无法序列化 IPC 测试夹具".to_string())?;
+    std::fs::write(result_dir()?.join("fixture.json"), fixture_bytes)
+        .map_err(|_| "无法保存 IPC 测试夹具".to_string())?;
+    Ok(fixture)
+}
+
+#[tauri::command]
+pub fn ipc_test_get_fixture() -> Result<IpcTestFixture, String> {
+    if role()? != "worker" {
+        return Err("只有工作进程可以读取 IPC 测试夹具".to_string());
+    }
+    let bytes = std::fs::read(result_dir()?.join("fixture.json"))
+        .map_err(|_| "IPC 测试夹具尚未准备好".to_string())?;
+    serde_json::from_slice(&bytes).map_err(|_| "IPC 测试夹具格式无效".to_string())
 }
 
 #[tauri::command]
