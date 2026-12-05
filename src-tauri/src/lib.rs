@@ -255,6 +255,26 @@ fn list_taobao_media_assets(
 }
 
 #[tauri::command]
+fn list_collection_tasks(
+    app: tauri::AppHandle,
+    status_filter: Option<String>,
+    platform_filter: Option<String>,
+    search: Option<String>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> Result<review_store::CollectionTaskPage, String> {
+    let local = local_data::initialize(&app)?;
+    review_store::list_collection_tasks(
+        Path::new(&local.app_data_dir),
+        status_filter.as_deref().unwrap_or("all"),
+        platform_filter.as_deref(),
+        search.as_deref(),
+        limit.unwrap_or(50),
+        offset.unwrap_or(0),
+    )
+}
+
+#[tauri::command]
 fn get_taobao_review_snapshot(
     app: tauri::AppHandle,
     item_input: String,
@@ -411,6 +431,7 @@ pub fn run() {
             fetch_taobao_reviews,
             list_taobao_media_assets,
             get_taobao_review_snapshot,
+            list_collection_tasks,
             delete_taobao_review_history,
             confirm_taobao_review_media_rights,
             confirm_taobao_archived_asset_rights,
