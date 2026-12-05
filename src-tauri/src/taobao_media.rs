@@ -952,4 +952,67 @@ mod tests {
         );
         assert!(inspect_payload("image", "image/svg+xml", b"<svg/>").is_err());
     }
+
+
+    #[test]
+    fn media_mutation_permit_blocks_a_second_process_and_recovers_after_exit() {
+        const CHILD_DIR: &str = "ECW_MEDIA_MUTATION_CHILD_APP_DATA";
+        const CHILD_SIGNAL: &str = "ECW_MEDIA_MUTATION_CHILD_SIGNAL";
+        if let Some(path) = std::env::var_os(CHILD_DIR) {
+            let _permit = MediaMutationPermit::acquire(std::path::Path::new(&path))
+                .expect("child process acquires media mutation permit");
+            let signal = std::env::var_os(CHILD_SIGNAL).expect("child signal path");
+            std::fs::write(signal, b"media-mutation-held")
+                .expect("signal held media mutation permit");
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            return;
+        }
+
+        let directory = tempdir().expect("shared app data directory");
+        std::fs::create_dir_all(directory.path().join("database"))
+            .expect("create shared database directory");
+        let signal = directory.path().join("media-mutation-held");
+        let executable = std::env::current_exe().expect("test executable");
+        let mut child = std::process::Command::new(executable)
+            .args([
+                "--exact",
+                "taobao_media::tests::media_mutation_permit_blocks_a_second_process_and_recovers_after_exit",
+                "--nocapture",
+            ])
+            .env(CHILD_DIR, directory.path())
+            .env(CHILD_SIGNAL, &signal)
+            .spawn()
+            .expect("spawn second application process");
+
+        let mut acquired = false;
+        for _ in 0..200 {
+            if signal.exists() {
+                acquired = true;
+                break;
+            }
+            if let Some(status) = child.try_wait().expect("poll child process") {
+                panic!("child exited before acquiring media mutation permit: {status}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(acquired, "child process did not acquire media mutation permit");
+
+        assert!(
+            MediaMutationPermit::acquire(directory.path()).is_err(),
+            "a second process must not mutate media while the first holds the permit"
+        );
+        assert!(
+            MediaMutationPermit::try_acquire(directory.path())
+                .expect("best-effort media permit while another process is active")
+                .is_none(),
+            "read-only task listing must skip stale recovery while media is busy"
+        );
+
+        let status = child.wait().expect("wait for child media process");
+        assert!(status.success(), "child media process failed: {status}");
+        let recovered = MediaMutationPermit::acquire(directory.path())
+            .expect("media mutation permit must be available after child exits");
+        drop(recovered);
+    }
+
 }
