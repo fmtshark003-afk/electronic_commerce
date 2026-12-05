@@ -440,6 +440,7 @@ async function downloadTaobaoMedia(mediaId: number) {
         ? error
         : "媒体下载失败，请稍后重试。";
     await loadTaobaoReviewSnapshot();
+    if (selected.value === "tasks") await loadCollectionTasks();
   } finally {
     taobaoMediaBusyId.value = null;
   }
@@ -1057,7 +1058,7 @@ onMounted(async () => {
                   v-if="task.canRetry"
                   class="secondary-button"
                   type="button"
-                  :disabled="collectionTaskActionId !== null || collectionTasksBusy"
+                  :disabled="collectionTaskActionId !== null || collectionTasksBusy || taobaoMediaBusyId !== null"
                   @click="retryCollectionTask(task)"
                 >
                   {{ collectionTaskActionId === task.id ? "处理中..." : task.requiresRightsConfirmation ? "确认权限并下载" : task.taskType === "review_query" ? "重新查询" : "重试下载" }}
