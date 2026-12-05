@@ -2665,7 +2665,8 @@ mod tests {
             2,
         )
         .expect("second page");
-        assert_eq!(page.total, 9);
+        // The Tmall task is excluded by the Taobao platform + product filter.
+        assert_eq!(page.total, 8);
         assert_eq!(page.tasks.len(), 2);
         assert_eq!(page.limit, 2);
         assert_eq!(page.offset, 2);
