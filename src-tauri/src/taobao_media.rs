@@ -662,7 +662,9 @@ mod tests {
 
     #[test]
     fn media_permit_serializes_operations_and_supports_best_effort_listing() {
-        let _guard = PERMIT_TEST_LOCK.lock().expect("serialize media permit tests");
+        let _guard = PERMIT_TEST_LOCK
+            .lock()
+            .expect("serialize media permit tests");
         let directory = tempdir().expect("app data directory");
         std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
         let first = MediaMutationPermit::acquire(directory.path()).expect("first media permit");
@@ -956,7 +958,6 @@ mod tests {
         assert!(inspect_payload("image", "image/svg+xml", b"<svg/>").is_err());
     }
 
-
     #[test]
     fn media_mutation_permit_blocks_a_second_process_and_recovers_after_exit() {
         let _guard = PERMIT_TEST_LOCK.lock().expect("serialize media permit tests");
@@ -999,7 +1000,10 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(acquired, "child process did not acquire media mutation permit");
+        assert!(
+            acquired,
+            "child process did not acquire media mutation permit"
+        );
 
         assert!(
             MediaMutationPermit::acquire(directory.path()).is_err(),
@@ -1018,5 +1022,4 @@ mod tests {
             .expect("media mutation permit must be available after child exits");
         drop(recovered);
     }
-
 }
