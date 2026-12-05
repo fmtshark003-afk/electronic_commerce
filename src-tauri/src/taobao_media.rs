@@ -652,7 +652,7 @@ pub(crate) async fn download_review_media(
 mod tests {
     use super::{
         MediaMutationPermit, allowed_media_host, delete_review_history, inspect_payload,
-        persist_or_reuse, public_ip, validate_media_url,
+        persist_or_reuse, public_ip, sha256_hex, validate_media_url,
     };
     use crate::file_store;
     use crate::review_store::{
