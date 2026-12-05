@@ -610,7 +610,7 @@ const COLLECTION_TASKS_CTE: &str = r#"
         NULL AS mime_type,
         1 AS rights_confirmed,
         s.source_url AS retry_input,
-        NULL AS source_host
+        NULL AS source_host_url
     FROM taobao_review_queries q
     JOIN source_items s ON s.id = q.source_item_id
 
