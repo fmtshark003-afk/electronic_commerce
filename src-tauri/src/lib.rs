@@ -264,9 +264,11 @@ fn list_collection_tasks(
     offset: Option<usize>,
 ) -> Result<review_store::CollectionTaskPage, String> {
     let local = local_data::initialize(&app)?;
-    // Listing may recover stale media rows; serialize that mutation with downloads
-    // and archive reconciliation so a live download cannot be marked interrupted.
-    let _media_permit = taobao_media::MediaMutationPermit::acquire(Path::new(&local.app_data_dir))?;
+    // Task listing is read-only and remains available during a live download.
+    // Recover stale rows opportunistically only when the exclusive media permit
+    // is available; otherwise preserve the current running state for this read.
+    let recovery_permit =
+        taobao_media::MediaMutationPermit::try_acquire(Path::new(&local.app_data_dir))?;
     review_store::list_collection_tasks(
         Path::new(&local.app_data_dir),
         status_filter.as_deref().unwrap_or("all"),
@@ -274,6 +276,7 @@ fn list_collection_tasks(
         search.as_deref(),
         limit.unwrap_or(50),
         offset.unwrap_or(0),
+        recovery_permit.is_some(),
     )
 }
 
