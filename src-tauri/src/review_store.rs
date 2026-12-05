@@ -679,7 +679,7 @@ const COLLECTION_TASKS_CTE: &str = r#"
 
 /// Marks downloads left in progress by a terminated process as retryable failures.
 /// The caller must hold MediaMutationPermit; task listing itself remains read-only.
-pub fn recover_stale_media_downloads(app_data_dir: &Path) -> Result<usize, String> {
+pub(crate) fn recover_stale_media_downloads(app_data_dir: &Path) -> Result<usize, String> {
     let connection = open_database(app_data_dir)?;
     connection
         .execute(
