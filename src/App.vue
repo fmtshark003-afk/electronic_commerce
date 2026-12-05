@@ -499,15 +499,22 @@ async function loadCollectionTasks(resetOffset = false) {
   collectionTasksBusy.value = true;
   collectionTasksError.value = "";
   try {
-    const page = await invoke<CollectionTaskPage>("list_collection_tasks", {
+    const requestPage = (offset: number) => invoke<CollectionTaskPage>("list_collection_tasks", {
       statusFilter: collectionTaskStatusFilter.value,
       platformFilter: collectionTaskPlatformFilter.value === "all"
         ? null
         : collectionTaskPlatformFilter.value,
       search: collectionTaskSearch.value.trim() || null,
       limit: collectionTaskPageSize,
-      offset: collectionTaskOffset.value,
+      offset,
     });
+    let page = await requestPage(collectionTaskOffset.value);
+    const lastValidOffset = page.total === 0
+      ? 0
+      : Math.floor((page.total - 1) / page.limit) * page.limit;
+    if (page.offset > lastValidOffset) {
+      page = await requestPage(lastValidOffset);
+    }
     collectionTasks.value = page.tasks;
     collectionTaskTotal.value = page.total;
     collectionTaskOffset.value = page.offset;
@@ -570,10 +577,11 @@ async function retryCollectionTask(task: CollectionTask) {
   try {
     if (task.taskType === "review_query") {
       if (!task.retryInput) throw new Error("缺少可重试的商品来源");
-      await invoke<TaobaoReviewQuerySummary>("fetch_taobao_reviews", {
+      const summary = await invoke<TaobaoReviewQuerySummary>("fetch_taobao_reviews", {
         itemInput: task.retryInput,
       });
-      collectionTasksMessage.value = `商品 ${task.productId} 的评价查询已完成。`;
+      collectionTasksMessage.value =
+        `查询成功：返回 ${summary.returnedCount} 条评价，新增 ${summary.insertedCount} 条。`;
       await loadCollectionTasks();
     } else if (task.mediaId !== null) {
       const media: TaobaoReviewMedia = {
