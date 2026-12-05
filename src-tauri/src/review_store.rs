@@ -2540,7 +2540,11 @@ mod tests {
         let failed_query = all
             .tasks
             .iter()
-            .find(|task| task.task_type == "review_query" && task.status == "failed")
+            .find(|task| {
+                task.task_type == "review_query"
+                    && task.platform == "taobao"
+                    && task.status == "failed"
+            })
             .expect("failed query task");
         assert_eq!(failed_query.state, "failed");
         assert!(failed_query.can_retry);
