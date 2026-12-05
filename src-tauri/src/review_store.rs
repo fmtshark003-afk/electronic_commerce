@@ -609,7 +609,7 @@ const COLLECTION_TASKS_CTE: &str = r#"
         NULL AS byte_size,
         NULL AS mime_type,
         1 AS rights_confirmed,
-        s.source_url AS retry_input,
+        s.external_id AS retry_input,
         NULL AS source_host_url
     FROM taobao_review_queries q
     JOIN source_items s ON s.id = q.source_item_id
@@ -2515,6 +2515,7 @@ mod tests {
             .expect("failed query task");
         assert_eq!(failed_query.state, "failed");
         assert!(failed_query.can_retry);
+        assert_eq!(failed_query.retry_input.as_deref(), Some("123456"));
         let safe_error = failed_query.error_message.as_deref().unwrap_or_default();
         assert!(!safe_error.contains("TOPSECRET"));
         assert!(!safe_error.contains("PRIVATE"));
