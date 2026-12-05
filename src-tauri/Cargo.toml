@@ -10,6 +10,14 @@ rust-version = "1.89"
 name = "electronic_commerce_workbench_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+ipc-test = []
+
+[[bin]]
+name = "ipc-test-runner"
+path = "src/bin/ipc-test-runner.rs"
+required-features = ["ipc-test"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
