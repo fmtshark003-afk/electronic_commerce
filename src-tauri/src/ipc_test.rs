@@ -151,7 +151,7 @@ pub fn ipc_test_prepare(app: AppHandle) -> Result<IpcTestFixture, String> {
     };
     // The test app has a dedicated bundle identifier and its data directory is
     // removed before the controller starts. This also makes retries idempotent.
-    taobao_media::delete_review_history(Path::new(&local.app_data_dir), &item)?;
+    crate::taobao_media::delete_review_history(Path::new(&local.app_data_dir), &item)?;
 
     let review = ReviewRecord {
         item_id: Some(TEST_ITEM_ID.to_string()),
