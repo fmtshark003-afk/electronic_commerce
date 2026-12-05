@@ -9,7 +9,7 @@
   "app": {
     "windows": [
       {
-        "label": "ipc-test",
+        "label": "main",
         "title": "电商工作台 · 双实例 IPC 验收",
         "width": 720,
         "height": 480,
