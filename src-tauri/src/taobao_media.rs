@@ -658,8 +658,11 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use tempfile::tempdir;
 
+    static PERMIT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn media_permit_serializes_operations_and_supports_best_effort_listing() {
+        let _guard = PERMIT_TEST_LOCK.lock().expect("serialize media permit tests");
         let directory = tempdir().expect("app data directory");
         std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
         let first = MediaMutationPermit::acquire(directory.path()).expect("first media permit");
@@ -956,6 +959,7 @@ mod tests {
 
     #[test]
     fn media_mutation_permit_blocks_a_second_process_and_recovers_after_exit() {
+        let _guard = PERMIT_TEST_LOCK.lock().expect("serialize media permit tests");
         const CHILD_DIR: &str = "ECW_MEDIA_MUTATION_CHILD_APP_DATA";
         const CHILD_SIGNAL: &str = "ECW_MEDIA_MUTATION_CHILD_SIGNAL";
         if let Some(path) = std::env::var_os(CHILD_DIR) {
