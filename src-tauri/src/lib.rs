@@ -410,9 +410,7 @@ fn confirm_taobao_archived_asset_rights(
     result
 }
 
-fn setup_application(
-    app: &mut tauri::App<tauri::Wry>,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn setup_application(app: &mut tauri::App<tauri::Wry>) -> Result<(), Box<dyn std::error::Error>> {
     startup_diagnostic("setup_started", None);
 
     #[cfg(feature = "ipc-test")]
