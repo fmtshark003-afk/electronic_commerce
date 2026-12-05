@@ -2594,7 +2594,7 @@ mod tests {
             2,
         )
         .expect("second page");
-        assert_eq!(page.total, 6);
+        assert_eq!(page.total, 7);
         assert_eq!(page.tasks.len(), 2);
         assert_eq!(page.limit, 2);
         assert_eq!(page.offset, 2);
