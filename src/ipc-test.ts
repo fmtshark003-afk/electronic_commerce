@@ -89,14 +89,12 @@ async function runController(report: Report, bootstrap: Bootstrap): Promise<void
 
 async function runWorker(report: Report, bootstrap: Bootstrap): Promise<void> {
   await waitFor("fixture-ready");
-  const fixture = await invoke<Fixture>("ipc_test_prepare").catch(() => null);
-  // The controller owns fixture creation. The worker receives the same
-  // deterministic fixture identifiers without invoking any setup mutation.
-  const itemId = fixture?.itemId ?? "987654321012345";
-  const itemInput = fixture?.itemInput
-    ?? "https://item.taobao.com/item.htm?id=" + itemId;
-  const workspaceDir = fixture?.workspaceDir
-    ?? await invoke<string>("ipc_test_get_workspace_path");
+  // The controller owns fixture creation. The worker reads the exact fixture
+  // descriptor from the shared test-run directory; it never seeds data itself.
+  const fixture = await invoke<Fixture>("ipc_test_get_fixture");
+  const itemId = fixture.itemId;
+  const itemInput = fixture.itemInput;
+  const workspaceDir = fixture.workspaceDir;
 
   await waitFor("query-lock-held");
   const queryError = await captureFailure(() =>
