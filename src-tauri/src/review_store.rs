@@ -1555,8 +1555,8 @@ pub fn finish_media_download(
 #[cfg(test)]
 mod tests {
     use super::{
-        claim_media_download, confirm_archived_asset_rights, confirm_media_rights, save_success,
-        snapshot,
+        claim_media_download, confirm_archived_asset_rights, confirm_media_rights,
+        list_collection_tasks, save_success, snapshot,
     };
     use crate::local_data::apply_migrations;
     use crate::taobao_item::TaobaoItem;
@@ -2389,4 +2389,121 @@ mod tests {
         assert!(asset_id.is_none());
         assert_eq!(asset_count, 0);
     }
+    #[test]
+    fn collection_task_center_merges_real_query_and_media_states_without_exposing_raw_errors() {
+        let directory = tempdir().expect("app data directory");
+        fs::create_dir_all(directory.path().join("database")).expect("database dir");
+        let db = directory.path().join("database/workbench.sqlite");
+        let mut connection = Connection::open(&db).expect("database");
+        apply_migrations(&mut connection).expect("migrations");
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', '123456', 'https://item.taobao.com/item.htm?id=123456')",
+                [],
+            )
+            .expect("source item");
+        let source_item_id = connection.last_insert_rowid();
+
+        connection
+            .execute(
+                "INSERT INTO taobao_review_queries
+                 (source_item_id, status, returned_count, inserted_count, error_message)
+                 VALUES (?1, 'failed', 0, 0, 'app_secret=TOPSECRET token=PRIVATE')",
+                [source_item_id],
+            )
+            .expect("failed query task");
+        connection
+            .execute(
+                "INSERT INTO taobao_review_queries
+                 (source_item_id, status, returned_count, inserted_count)
+                 VALUES (?1, 'success', 8, 3)",
+                [source_item_id],
+            )
+            .expect("successful query task");
+
+        connection
+            .execute(
+                "INSERT INTO taobao_reviews
+                 (source_item_id, review_fingerprint, raw_json)
+                 VALUES (?1, 'task-test-review', '{\"review_word_content\":\"safe\"}')",
+                [source_item_id],
+            )
+            .expect("review row");
+        let review_id = connection.last_insert_rowid();
+
+        for (status, error_code, rights_confirmed) in [
+            ("pending", None, 0_i64),
+            ("failed", Some("media_download_failed"), 1_i64),
+            ("blocked", Some("media_policy_blocked"), 0_i64),
+            ("downloading", None, 1_i64),
+        ] {
+            connection
+                .execute(
+                    "INSERT INTO taobao_review_media
+                     (review_id, media_role, media_kind, source_url, status, error_code, rights_confirmed)
+                     VALUES (?1, 'review_image', 'image', 'https://img.alicdn.com/test.jpg', ?2, ?3, ?4)",
+                    params![review_id, status, error_code, rights_confirmed],
+                )
+                .expect("media task");
+        }
+        drop(connection);
+
+        let all = super::list_collection_tasks(directory.path(), "all", None, None, 100, 0)
+            .expect("all tasks");
+        assert_eq!(all.total, 6);
+        assert_eq!(all.tasks.len(), 6);
+
+        let failed_query = all
+            .tasks
+            .iter()
+            .find(|task| task.task_type == "review_query" && task.status == "failed")
+            .expect("failed query task");
+        assert_eq!(failed_query.state, "failed");
+        assert!(failed_query.can_retry);
+        let safe_error = failed_query.error_message.as_deref().unwrap_or_default();
+        assert!(!safe_error.contains("TOPSECRET"));
+        assert!(!safe_error.contains("PRIVATE"));
+        assert!(!safe_error.contains("app_secret"));
+
+        let pending_media = all
+            .tasks
+            .iter()
+            .find(|task| task.task_type == "media_download" && task.status == "pending")
+            .expect("pending media task");
+        assert!(pending_media.can_retry);
+        assert!(pending_media.requires_rights_confirmation);
+
+        let retryable_media = all
+            .tasks
+            .iter()
+            .find(|task| task.task_type == "media_download" && task.status == "failed")
+            .expect("failed media task");
+        assert!(retryable_media.can_retry);
+        assert!(!retryable_media.requires_rights_confirmation);
+
+        let blocked_media = all
+            .tasks
+            .iter()
+            .find(|task| task.task_type == "media_download" && task.status == "blocked")
+            .expect("blocked media task");
+        assert!(!blocked_media.can_retry);
+        assert_eq!(blocked_media.state, "blocked");
+
+        let active = super::list_collection_tasks(directory.path(), "active", None, None, 100, 0)
+            .expect("active tasks");
+        assert_eq!(active.total, 2);
+
+        let failed = super::list_collection_tasks(directory.path(), "failed", None, None, 100, 0)
+            .expect("failed tasks");
+        assert_eq!(failed.total, 2);
+
+        let page = super::list_collection_tasks(directory.path(), "all", Some("taobao"), Some("123456"), 2, 2)
+            .expect("second page");
+        assert_eq!(page.total, 6);
+        assert_eq!(page.tasks.len(), 2);
+        assert_eq!(page.limit, 2);
+        assert_eq!(page.offset, 2);
+    }
+
 }
