@@ -659,32 +659,24 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn permits_only_one_media_operation_at_a_time_and_releases_after_completion() {
+    fn media_permit_serializes_operations_and_supports_best_effort_listing() {
         let directory = tempdir().expect("app data directory");
         std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
         let first = MediaMutationPermit::acquire(directory.path()).expect("first media permit");
+
         assert!(MediaMutationPermit::acquire(directory.path()).is_err());
-        drop(first);
-        assert!(MediaMutationPermit::acquire(directory.path()).is_ok());
-    }
-
-    #[test]
-    fn task_list_can_skip_recovery_while_a_media_mutation_is_active() {
-        let directory = tempdir().expect("app data directory");
-        std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
-        let active = MediaMutationPermit::acquire(directory.path()).expect("active media permit");
-
         assert!(
             MediaMutationPermit::try_acquire(directory.path())
-                .expect("best-effort permit")
+                .expect("best-effort permit while busy")
                 .is_none(),
             "task listing must be able to continue without the mutation permit"
         );
 
-        drop(active);
+        drop(first);
+        assert!(MediaMutationPermit::acquire(directory.path()).is_ok());
         assert!(
             MediaMutationPermit::try_acquire(directory.path())
-                .expect("permit after completion")
+                .expect("best-effort permit after completion")
                 .is_some(),
             "stale task recovery should acquire the permit once media work finishes"
         );
