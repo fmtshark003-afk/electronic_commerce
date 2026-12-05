@@ -3,6 +3,10 @@ import { computed, onMounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { parseTaobaoItem, type TaobaoItem } from "./domain/taobao-item.mjs";
+import {
+  collectionTaskRetryMessage,
+  lastValidCollectionTaskOffset,
+} from "./domain/collection-task.mjs";
 
 type AppStatus = {
   appName: string;
@@ -24,11 +28,39 @@ type TaobaoReviewAppend = { appended_word_content?: string | null; interval_day?
 type TaobaoReview = { item_id?: string | null; sku_text?: string | null; review_word_content?: string | null; review_date?: string | null; review_pic_path_list?: string[] | null; append?: TaobaoReviewAppend | null; video_list?: TaobaoReviewVideoList };
 type TaobaoReviewQuerySummary = { queryId: number; returnedCount: number; insertedCount: number; storedCount: number };
 type TaobaoReviewHistory = { id: number; status: string; returnedCount: number; insertedCount: number; errorMessage: string | null; createdAt: string };
-type TaobaoReviewMedia = { id: number; reviewId: number; mediaRole: string; mediaKind: string; status: string; relativePath: string | null; byteSize: number | null; mimeType: string | null; errorCode: string | null; sourceHost: string; rightsConfirmed: boolean };
+type TaobaoReviewMedia = { id: number; reviewId: number; mediaRole: string; mediaKind: string; status: string; relativePath: string | null; byteSize: number | null; mimeType: string | null; errorCode: string | null; sourceHost: string; rightsConfirmed: boolean; itemId?: string; platform?: string };
 type TaobaoReviewSnapshot = { reviews: TaobaoReview[]; history: TaobaoReviewHistory[]; media: TaobaoReviewMedia[]; storedCount: number };
 type TaobaoReviewDeletionSummary = { sourceItemFound: boolean; deletedReviews: number; deletedQueries: number; deletedMediaReferences: number; preservedAssets: number };
 type TaobaoMediaDownloadResult = { mediaId: number; status: string; relativePath: string | null; byteSize: number | null; sha256: string | null; message: string };
 type TaobaoArchivedAsset = { id: number; itemId: string; platform: string; mediaType: string; relativePath: string; mimeType: string | null; byteSize: number; sha256: string; rightsConfirmed: boolean; integrityStatus: "pending" | "verified" | "missing" | "corrupt"; createdAt: string; mediaRole: string; sourceHost: string };
+type CollectionTask = {
+  id: string;
+  taskType: "review_query" | "media_download";
+  platform: string;
+  productId: string;
+  status: string;
+  state: "completed" | "empty" | "failed" | "pending" | "running" | "blocked";
+  createdAt: string;
+  updatedAt: string;
+  errorCode: string | null;
+  errorMessage: string | null;
+  returnedCount: number;
+  insertedCount: number;
+  mediaId: number | null;
+  reviewId: number | null;
+  mediaRole: string | null;
+  mediaKind: string | null;
+  relativePath: string | null;
+  byteSize: number | null;
+  mimeType: string | null;
+  rightsConfirmed: boolean;
+  retryInput: string | null;
+  sourceHost: string | null;
+  canRetry: boolean;
+  requiresRightsConfirmation: boolean;
+};
+type CollectionTaskPage = { tasks: CollectionTask[]; total: number; limit: number; offset: number };
+
 
 type NavItem = {
   id: string;
@@ -87,6 +119,24 @@ const pendingRightsAsset = ref<TaobaoArchivedAsset | null>(null);
 const rightsConfirmChecked = ref(false);
 const rightsConfirmBusy = ref(false);
 const rightsConfirmError = ref("");
+const collectionTasks = ref<CollectionTask[]>([]);
+const collectionTasksBusy = ref(false);
+const collectionTasksError = ref("");
+const collectionTasksMessage = ref("");
+const collectionTaskActionId = ref<string | null>(null);
+const collectionTaskStatusFilter = ref("all");
+const collectionTaskPlatformFilter = ref("all");
+const collectionTaskSearch = ref("");
+const collectionTaskOffset = ref(0);
+const collectionTaskTotal = ref(0);
+const collectionTaskPageSize = 30;
+const collectionTaskPageNumber = computed(
+  () => Math.floor(collectionTaskOffset.value / collectionTaskPageSize) + 1,
+);
+const collectionTaskPageCount = computed(
+  () => Math.max(1, Math.ceil(collectionTaskTotal.value / collectionTaskPageSize)),
+);
+
 
 function requestTaobaoMediaDownload(media: TaobaoReviewMedia) {
   if (media.rightsConfirmed) {
@@ -163,7 +213,9 @@ async function loadTaobaoArchivedAssets() {
 
 function selectPage(pageId: string) {
   selected.value = pageId;
-  if (pageId === "assets") {
+  if (pageId === "tasks") {
+    void loadCollectionTasks(true);
+  } else if (pageId === "assets") {
     void loadTaobaoArchivedAssets();
   } else if (pageId === "taobao" && taobaoResult.value) {
     // The assets page reconciles files against SQLite. Refresh the selected
@@ -385,6 +437,7 @@ async function downloadTaobaoMedia(mediaId: number) {
     taobaoQueryMessage.value = result.message;
     await loadTaobaoReviewSnapshot();
     await loadTaobaoArchivedAssets();
+    if (selected.value === "tasks") await loadCollectionTasks();
   } catch (error) {
     taobaoQueryError.value = error instanceof Error
       ? error.message
@@ -392,6 +445,7 @@ async function downloadTaobaoMedia(mediaId: number) {
         ? error
         : "媒体下载失败，请稍后重试。";
     await loadTaobaoReviewSnapshot();
+    if (selected.value === "tasks") await loadCollectionTasks();
   } finally {
     taobaoMediaBusyId.value = null;
   }
@@ -442,6 +496,130 @@ async function queryTaobaoReviews() {
   }
 }
 
+
+async function loadCollectionTasks(resetOffset = false) {
+  if (!isDesktop.value || collectionTasksBusy.value) return;
+  if (resetOffset) collectionTaskOffset.value = 0;
+  collectionTasksBusy.value = true;
+  collectionTasksError.value = "";
+  try {
+    const requestPage = (offset: number) => invoke<CollectionTaskPage>("list_collection_tasks", {
+      statusFilter: collectionTaskStatusFilter.value,
+      platformFilter: collectionTaskPlatformFilter.value === "all"
+        ? null
+        : collectionTaskPlatformFilter.value,
+      search: collectionTaskSearch.value.trim() || null,
+      limit: collectionTaskPageSize,
+      offset,
+    });
+    let page = await requestPage(collectionTaskOffset.value);
+    const lastValidOffset = lastValidCollectionTaskOffset(page.total, page.limit);
+    if (page.offset > lastValidOffset) {
+      page = await requestPage(lastValidOffset);
+    }
+    collectionTasks.value = page.tasks;
+    collectionTaskTotal.value = page.total;
+    collectionTaskOffset.value = page.offset;
+  } catch (error) {
+    const message = error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "";
+    collectionTasksError.value = message.includes("正在处理媒体")
+      || message.includes("已有媒体数据操作")
+      ? "媒体下载或素材校验正在进行，请稍后刷新任务。"
+      : "读取本地任务失败，请检查数据库状态后重试。";
+  } finally {
+    collectionTasksBusy.value = false;
+  }
+}
+
+function collectionTaskTypeLabel(task: CollectionTask) {
+  return task.taskType === "review_query" ? "评价查询" : "媒体下载";
+}
+
+function collectionTaskStatusLabel(task: CollectionTask) {
+  if (task.state === "completed") return "已完成";
+  if (task.state === "empty") return "无结果";
+  if (task.state === "failed") return "失败";
+  if (task.state === "pending") return "待处理";
+  if (task.state === "running") return "处理中";
+  if (task.state === "blocked") return "安全拦截";
+  return task.status;
+}
+
+function collectionTaskStatusClass(task: CollectionTask) {
+  if (task.state === "completed") return "completed";
+  if (task.state === "empty") return "empty";
+  if (task.state === "failed" || task.state === "blocked") return "failed";
+  if (task.state === "running") return "running";
+  return "pending";
+}
+
+function collectionTaskTime(value: string) {
+  const date = new Date(value.replace(" ", "T") + (value.endsWith("Z") ? "" : "Z"));
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+async function retryCollectionTask(task: CollectionTask) {
+  if (
+    !isDesktop.value ||
+    !task.canRetry ||
+    collectionTaskActionId.value ||
+    taobaoReviewDeletePending.value ||
+    taobaoReviewDeleteBusy.value ||
+    pendingRightsMedia.value !== null ||
+    pendingRightsAsset.value !== null ||
+    rightsConfirmBusy.value
+  ) return;
+  collectionTaskActionId.value = task.id;
+  collectionTasksMessage.value = "";
+  collectionTasksError.value = "";
+  try {
+    if (task.taskType === "review_query") {
+      if (!task.retryInput) throw new Error("缺少可重试的商品来源");
+      const summary = await invoke<TaobaoReviewQuerySummary>("fetch_taobao_reviews", {
+        itemInput: task.retryInput,
+      });
+      collectionTasksMessage.value = collectionTaskRetryMessage(summary);
+      await loadCollectionTasks();
+    } else if (task.mediaId !== null) {
+      const media: TaobaoReviewMedia = {
+        id: task.mediaId,
+        reviewId: task.reviewId ?? 0,
+        itemId: task.productId,
+        platform: task.platform,
+        mediaRole: task.mediaRole ?? "review_image",
+        mediaKind: task.mediaKind ?? "image",
+        status: task.status,
+        relativePath: task.relativePath,
+        byteSize: task.byteSize,
+        mimeType: task.mimeType,
+        errorCode: task.errorCode,
+        sourceHost: task.sourceHost ?? "未知来源",
+        rightsConfirmed: task.rightsConfirmed,
+      };
+      requestTaobaoMediaDownload(media);
+      if (task.rightsConfirmed) {
+        collectionTasksMessage.value = "已提交媒体下载，完成后会自动刷新任务状态。";
+      }
+    }
+  } catch {
+    collectionTasksError.value = "任务操作未完成。请检查淘宝开放平台配置、网络和本地素材目录后重试。";
+    await loadCollectionTasks();
+  } finally {
+    collectionTaskActionId.value = null;
+  }
+}
+
+async function changeCollectionTaskPage(direction: -1 | 1) {
+  const nextOffset = collectionTaskOffset.value + direction * collectionTaskPageSize;
+  if (nextOffset < 0 || nextOffset >= collectionTaskTotal.value) return;
+  collectionTaskOffset.value = nextOffset;
+  await loadCollectionTasks();
+}
+
 const selectedPage = computed(
   () => navItems.find((item) => item.id === selected.value) ?? navItems[0],
 );
@@ -464,8 +642,8 @@ const pageDescriptions: Record<string, { title: string; description: string; sta
   },
   tasks: {
     title: "采集任务",
-    description: "查看任务进度、失败原因、重试记录和文件完整性。",
-    status: "基础能力待实现",
+    description: "统一查看当前已接入的淘宝评价查询和媒体归档任务，支持筛选、分页及安全重试。",
+    status: "G7.1 · 首批真实任务已接入",
   },
   publishing: {
     title: "内容发布",
@@ -840,6 +1018,111 @@ onMounted(async () => {
         </section>
       </div>
 
+      <div v-else-if="selected === 'tasks'" class="page-content subpage-content">
+        <div class="subpage-heading">
+          <div class="eyebrow">COLLECTION TASKS</div>
+          <h1>采集任务</h1>
+          <p>这里只展示本机真实记录的淘宝评价查询和媒体归档任务。其他平台尚未接入，不会生成模拟任务或虚假进度。</p>
+        </div>
+        <section class="task-center-card">
+          <div class="task-center-toolbar">
+            <div class="task-center-filters">
+              <select v-model="collectionTaskPlatformFilter" aria-label="按平台筛选">
+                <option value="all">全部平台</option>
+                <option value="taobao">淘宝</option>
+                <option value="tmall">天猫</option>
+              </select>
+              <select v-model="collectionTaskStatusFilter" aria-label="按任务状态筛选">
+                <option value="all">全部状态</option>
+                <option value="active">进行中 / 待处理</option>
+                <option value="pending">待处理</option>
+                <option value="failed">失败</option>
+                <option value="completed">已完成</option>
+                <option value="empty">无结果</option>
+                <option value="blocked">安全拦截</option>
+              </select>
+              <input
+                v-model="collectionTaskSearch"
+                type="search"
+                maxlength="64"
+                placeholder="搜索商品 ID"
+                aria-label="搜索商品 ID"
+                @keyup.enter="loadCollectionTasks(true)"
+              />
+              <button class="secondary-button" type="button" :disabled="collectionTasksBusy" @click="loadCollectionTasks(true)">
+                筛选
+              </button>
+            </div>
+            <button class="back-button task-refresh-button" type="button" :disabled="collectionTasksBusy || !isDesktop" @click="loadCollectionTasks()">
+              {{ collectionTasksBusy ? "正在刷新..." : "刷新任务" }}
+            </button>
+          </div>
+          <div class="task-center-summary">
+            <span>共 {{ collectionTaskTotal }} 条真实任务</span>
+            <span>第 {{ collectionTaskPageNumber }} / {{ collectionTaskPageCount }} 页</span>
+          </div>
+          <p v-if="collectionTasksMessage" class="workspace-message" role="status">{{ collectionTasksMessage }}</p>
+          <p v-if="collectionTasksError" class="workspace-warning" role="alert">{{ collectionTasksError }}</p>
+          <div v-if="!isDesktop" class="task-center-empty">
+            <strong>请在 Windows / macOS 桌面客户端查看任务</strong>
+            <p>浏览器预览不会连接本地 SQLite，也不会展示模拟任务数据。</p>
+          </div>
+          <div v-else-if="collectionTasks.length" class="collection-task-list">
+            <article v-for="task in collectionTasks" :key="task.id" class="collection-task-row">
+              <div class="collection-task-main">
+                <div class="collection-task-meta">
+                  <span class="collection-task-type">{{ collectionTaskTypeLabel(task) }}</span>
+                  <span class="collection-task-state" :class="collectionTaskStatusClass(task)">{{ collectionTaskStatusLabel(task) }}</span>
+                  <span class="collection-task-platform">{{ task.platform === "tmall" ? "天猫" : "淘宝" }}</span>
+                </div>
+                <strong>商品 {{ task.productId }}</strong>
+                <small>任务编号：{{ task.id }}</small>
+                <small>创建：{{ collectionTaskTime(task.createdAt) }} · 更新：{{ collectionTaskTime(task.updatedAt) }}</small>
+                <p v-if="task.errorMessage" class="collection-task-error">{{ task.errorMessage }}</p>
+                <p v-else-if="task.taskType === 'review_query' && task.state === 'completed'" class="collection-task-detail">
+                  返回 {{ task.returnedCount }} 条评价 · 新增 {{ task.insertedCount }} 条
+                </p>
+                <p v-else-if="task.taskType === 'review_query' && task.state === 'empty'" class="collection-task-detail">接口查询成功，但没有返回评价。</p>
+                <p v-else-if="task.relativePath" class="collection-task-detail">归档文件：{{ task.relativePath }}</p>
+                <button
+                  v-if="task.state === 'completed' && task.taskType === 'media_download'"
+                  class="collection-task-asset-link"
+                  type="button"
+                  @click="selectPage('assets')"
+                >查看本地素材库</button>
+                <small v-if="task.taskType === 'media_download' && task.sourceHost" class="collection-task-detail">
+                  来源：{{ task.sourceHost }} · {{ task.rightsConfirmed ? "保存权限已确认" : "尚未确认保存权限" }}
+                </small>
+                <small v-if="task.errorCode" class="collection-task-code">错误代码：{{ task.errorCode }}</small>
+              </div>
+              <div class="collection-task-actions">
+                <button
+                  v-if="task.canRetry"
+                  class="secondary-button"
+                  type="button"
+                  :disabled="collectionTaskActionId !== null || collectionTasksBusy || taobaoMediaBusyId !== null || taobaoReviewDeletePending || taobaoReviewDeleteBusy || pendingRightsMedia !== null || pendingRightsAsset !== null || rightsConfirmBusy"
+                  @click="retryCollectionTask(task)"
+                >
+                  {{ collectionTaskActionId === task.id ? "处理中..." : task.requiresRightsConfirmation ? "确认权限并下载" : task.taskType === "review_query" ? "重新查询" : "重试下载" }}
+                </button>
+                <span v-else-if="task.state === 'running'" class="collection-task-action-muted">正在处理</span>
+                <span v-else class="collection-task-action-muted">无需操作</span>
+              </div>
+            </article>
+          </div>
+          <div v-else-if="!collectionTasksBusy && isDesktop" class="task-center-empty">
+            <strong>{{ collectionTaskSearch || collectionTaskStatusFilter !== "all" ? "没有符合条件的任务" : "还没有采集任务" }}</strong>
+            <p>先到「淘宝评价」识别商品并查询评价；成功、无结果、失败及媒体下载记录都会自动出现在这里。</p>
+            <button class="back-button" type="button" @click="selectPage('taobao')">前往淘宝评价</button>
+          </div>
+          <div v-if="isDesktop" class="task-center-pagination">
+            <button class="secondary-button" type="button" :disabled="collectionTasksBusy || collectionTaskOffset === 0" @click="changeCollectionTaskPage(-1)">上一页</button>
+            <span>{{ collectionTaskPageNumber }} / {{ collectionTaskPageCount }}</span>
+            <button class="secondary-button" type="button" :disabled="collectionTasksBusy || collectionTaskPageNumber >= collectionTaskPageCount" @click="changeCollectionTaskPage(1)">下一页</button>
+          </div>
+        </section>
+      </div>
+
       <div v-else-if="selected === 'settings'" class="page-content subpage-content">
         <div class="subpage-heading">
           <div class="eyebrow">APPLICATION SETTINGS</div>
@@ -996,11 +1279,11 @@ onMounted(async () => {
         <dl class="rights-confirm-details">
           <div>
             <dt>平台</dt>
-            <dd>{{ pendingRightsAsset?.platform === 'tmall' || taobaoResult?.platform === 'tmall' ? '天猫' : '淘宝' }}</dd>
+            <dd>{{ pendingRightsMedia?.platform === 'tmall' || pendingRightsAsset?.platform === 'tmall' || taobaoResult?.platform === 'tmall' ? '天猫' : '淘宝' }}</dd>
           </div>
           <div>
             <dt>商品 ID</dt>
-            <dd>{{ taobaoResult?.itemId || pendingRightsAsset?.itemId || '本地历史素材' }}</dd>
+            <dd>{{ pendingRightsMedia?.itemId || taobaoResult?.itemId || pendingRightsAsset?.itemId || '本地历史素材' }}</dd>
           </div>
           <div>
             <dt>素材类型</dt>

@@ -260,3 +260,146 @@ button { font: inherit; }
   .rights-confirm-actions { flex-direction: column-reverse; }
   .rights-confirm-actions button { width: 100%; }
 }
+
+
+.task-center-card {
+  padding: 22px;
+  border: 1px solid #eceef4;
+  border-radius: 16px;
+  background: #fff;
+}
+.task-center-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.task-center-filters {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+}
+.task-center-filters select,
+.task-center-filters input {
+  min-width: 0;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid #e5e7ef;
+  border-radius: 8px;
+  color: #4d5369;
+  background: #fff;
+  font: inherit;
+  font-size: 11px;
+}
+.task-center-filters select { flex: 0 0 150px; }
+.task-center-filters input { flex: 1; max-width: 280px; }
+.task-center-filters select:focus,
+.task-center-filters input:focus {
+  outline: 2px solid #8279ed;
+  outline-offset: 1px;
+}
+.task-refresh-button { margin-top: 0; white-space: nowrap; }
+.task-center-summary {
+  display: flex;
+  justify-content: space-between;
+  margin: 18px 0 12px;
+  color: #9297a8;
+  font-size: 10px;
+}
+.collection-task-list { display: grid; gap: 10px; }
+.collection-task-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 15px 16px;
+  border: 1px solid #eceef4;
+  border-radius: 12px;
+  background: #fff;
+}
+.collection-task-main {
+  min-width: 0;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.collection-task-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 2px;
+}
+.collection-task-type,
+.collection-task-platform,
+.collection-task-state {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 20px;
+  font-size: 9px;
+  white-space: nowrap;
+}
+.collection-task-type { color: #6660bd; background: #f0efff; }
+.collection-task-platform { color: #858ba1; background: #f3f4f7; }
+.collection-task-state.completed { color: #39866e; background: #eaf7f1; }
+.collection-task-state.empty { color: #8b7040; background: #fbf4e5; }
+.collection-task-state.failed { color: #a45142; background: #fff0ed; }
+.collection-task-state.pending { color: #8b7040; background: #fbf4e5; }
+.collection-task-state.running { color: #5e64b1; background: #f0efff; }
+.collection-task-main > strong { color: #3e4358; font-size: 12px; }
+.collection-task-main > small { color: #858ba1; font-size: 10px; overflow-wrap: anywhere; }
+.collection-task-detail { margin: 0; color: #6f768b; font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
+.collection-task-error { margin: 0; color: #a45142; font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
+.collection-task-code { color: #a0a5b3 !important; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.collection-task-actions { flex: 0 0 auto; display: flex; align-items: center; }
+.collection-task-actions button { white-space: nowrap; }
+.collection-task-action-muted { color: #a0a5b3; font-size: 10px; white-space: nowrap; }
+.task-center-empty {
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 28px;
+  border: 1px dashed #e2e3ee;
+  border-radius: 12px;
+  color: #858ba1;
+  text-align: center;
+}
+.task-center-empty strong { color: #484e64; font-size: 13px; }
+.task-center-empty p { max-width: 480px; margin: 0; font-size: 11px; line-height: 1.7; }
+.task-center-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin-top: 18px;
+}
+.task-center-pagination span { color: #858ba1; font-size: 10px; font-variant-numeric: tabular-nums; }
+.task-center-pagination button:disabled { opacity: .45; cursor: not-allowed; }
+@media (max-width: 900px) {
+  .task-center-toolbar { align-items: stretch; flex-direction: column; }
+  .task-center-filters { flex-wrap: wrap; }
+  .task-center-filters select { flex: 1 1 130px; }
+  .task-center-filters input { flex: 2 1 180px; max-width: none; }
+  .task-refresh-button { align-self: flex-end; }
+  .collection-task-row { align-items: flex-start; flex-direction: column; }
+  .collection-task-actions { width: 100%; justify-content: flex-end; }
+}
+
+.collection-task-asset-link {
+  padding: 0;
+  border: 0;
+  color: #655bd8;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 10px;
+}
+.collection-task-asset-link:hover { text-decoration: underline; }

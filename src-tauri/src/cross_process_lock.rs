@@ -81,10 +81,19 @@ impl CrossProcessPermit {
     /// Acquires a lock without waiting. Use for user-triggered operations that
     /// should return a retryable busy message instead of blocking the UI.
     pub(crate) fn acquire(app_data_dir: &Path, domain: LockDomain) -> Result<Self, String> {
+        Self::try_acquire(app_data_dir, domain)?.ok_or_else(|| domain.busy_message().to_string())
+    }
+
+    /// Attempts to acquire a lock without waiting and distinguishes contention
+    /// from filesystem/OS errors so read-only callers can proceed safely.
+    pub(crate) fn try_acquire(
+        app_data_dir: &Path,
+        domain: LockDomain,
+    ) -> Result<Option<Self>, String> {
         let file = open_lock_file(app_data_dir, domain)?;
         match file.try_lock() {
-            Ok(()) => Ok(Self { _file: file }),
-            Err(TryLockError::WouldBlock) => Err(domain.busy_message().to_string()),
+            Ok(()) => Ok(Some(Self { _file: file })),
+            Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(error)) => {
                 Err(format!("{}：{}", domain.error_context(), error.kind()))
             }
@@ -118,8 +127,14 @@ mod tests {
     #[test]
     fn file_lock_is_exclusive_across_processes_and_releases_on_drop() {
         if let Some(path) = std::env::var_os(CHILD_LOCK_TEST_DIR) {
-            let result =
-                CrossProcessPermit::acquire(std::path::Path::new(&path), LockDomain::ReviewQuery);
+            let directory = std::path::Path::new(&path);
+            assert!(
+                CrossProcessPermit::try_acquire(directory, LockDomain::ReviewQuery)
+                    .expect("nonblocking lock attempt")
+                    .is_none(),
+                "a busy cross-process lock should be reported as contention"
+            );
+            let result = CrossProcessPermit::acquire(directory, LockDomain::ReviewQuery);
             let message = match result {
                 Err(message) => message,
                 Ok(_) => panic!("a child process must not bypass a held OS lock"),
