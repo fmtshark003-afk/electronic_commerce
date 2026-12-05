@@ -768,8 +768,9 @@ mod tests {
         let error = delete_review_history(app_data.path(), &item)
             .expect_err("history deletion must not race a live TOP query");
         assert!(
-            error.contains("已有淘宝评价查询正在进行，请稍后重试"),
-            "unexpected TOP-query conflict message: {error}"
+            error.contains("已有淘宝评价查询正在进行，请稍后重试")
+                || error.contains("另一个应用进程正在查询或清除淘宝评价数据，请稍后重试"),
+            "expected a valid TOP-query conflict from either in-process or cross-process guard, got: {error}"
         );
         let counts: (i64, i64) =
             Connection::open(app_data.path().join("database/workbench.sqlite"))
