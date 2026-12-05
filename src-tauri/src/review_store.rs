@@ -765,6 +765,8 @@ pub fn list_collection_tasks(
                 } else {
                     matches!(status.as_str(), "pending" | "failed") && media_id.is_some()
                 };
+                let requires_rights_confirmation =
+                    task_type == "media_download" && can_retry && !rights_confirmed;
                 Ok(CollectionTask {
                     id: row.get(0)?,
                     task_type,
@@ -789,9 +791,7 @@ pub fn list_collection_tasks(
                     retry_input,
                     source_host,
                     can_retry,
-                    requires_rights_confirmation: task_type == "media_download"
-                        && can_retry
-                        && !rights_confirmed,
+                    requires_rights_confirmation,
                 })
             },
         )
