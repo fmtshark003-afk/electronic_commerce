@@ -359,9 +359,7 @@ mod tests {
 
     #[test]
     fn permits_only_one_top_query_at_a_time_and_releases_after_completion() {
-        let _guard = PERMIT_TEST_LOCK
-            .lock()
-            .expect("serialize TOP permit tests");
+        let _guard = PERMIT_TEST_LOCK.lock().expect("serialize TOP permit tests");
         let directory = tempfile::tempdir().expect("app data directory");
         std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
         let first = TopQueryPermit::acquire(directory.path()).expect("first query permit");
