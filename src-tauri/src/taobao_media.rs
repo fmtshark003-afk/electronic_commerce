@@ -747,7 +747,7 @@ mod tests {
     fn delete_history_cannot_race_a_live_top_query_in_another_process() {
         let _guard = PERMIT_TEST_LOCK
             .lock()
-            .expect("serialize media permit tests");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         const TEST_NAME: &str =
             "taobao_media::tests::delete_history_cannot_race_a_live_top_query_in_another_process";
         if let Some(path) = std::env::var_os("ECW_BUSINESS_PERMIT_CHILD_DIR") {
@@ -767,7 +767,10 @@ mod tests {
 
         let error = delete_review_history(app_data.path(), &item)
             .expect_err("history deletion must not race a live TOP query");
-        assert!(error.contains("另一个应用进程正在查询"));
+        assert!(
+            error.contains("另一个应用进程正在查询或清除淘宝评价数据"),
+            "unexpected TOP-query conflict message: {error}"
+        );
         let counts: (i64, i64) =
             Connection::open(app_data.path().join("database/workbench.sqlite"))
                 .expect("open fixture database")
@@ -792,7 +795,7 @@ mod tests {
     fn delete_history_cannot_race_a_live_media_download_in_another_process() {
         let _guard = PERMIT_TEST_LOCK
             .lock()
-            .expect("serialize media permit tests");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         const TEST_NAME: &str = "taobao_media::tests::delete_history_cannot_race_a_live_media_download_in_another_process";
         if let Some(path) = std::env::var_os("ECW_BUSINESS_PERMIT_CHILD_DIR") {
             let directory = std::path::PathBuf::from(path);
@@ -841,7 +844,7 @@ mod tests {
     fn media_permit_serializes_operations_and_supports_best_effort_listing() {
         let _guard = PERMIT_TEST_LOCK
             .lock()
-            .expect("serialize media permit tests");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = tempdir().expect("app data directory");
         std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
         let first = MediaMutationPermit::acquire(directory.path()).expect("first media permit");
@@ -1139,7 +1142,7 @@ mod tests {
     fn media_mutation_permit_blocks_a_second_process_and_recovers_after_exit() {
         let _guard = PERMIT_TEST_LOCK
             .lock()
-            .expect("serialize media permit tests");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         const CHILD_DIR: &str = "ECW_MEDIA_MUTATION_CHILD_APP_DATA";
         const CHILD_SIGNAL: &str = "ECW_MEDIA_MUTATION_CHILD_SIGNAL";
         if let Some(path) = std::env::var_os(CHILD_DIR) {
