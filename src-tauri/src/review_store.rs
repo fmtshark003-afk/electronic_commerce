@@ -2535,9 +2535,8 @@ mod tests {
             .expect("mark stale download");
         drop(connection);
 
-        let read_only =
-            super::list_collection_tasks(directory.path(), "all", None, None, 100, 0)
-                .expect("read tasks while media mutation is active");
+        let read_only = super::list_collection_tasks(directory.path(), "all", None, None, 100, 0)
+            .expect("read tasks while media mutation is active");
         let still_running = read_only
             .tasks
             .iter()
@@ -2601,15 +2600,9 @@ mod tests {
             "tmall"
         );
 
-        let tmall_tasks = super::list_collection_tasks(
-            directory.path(),
-            "all",
-            Some("tmall"),
-            None,
-            100,
-            0,
-        )
-        .expect("tmall tasks");
+        let tmall_tasks =
+            super::list_collection_tasks(directory.path(), "all", Some("tmall"), None, 100, 0)
+                .expect("tmall tasks");
         assert_eq!(tmall_tasks.total, 1);
         assert_eq!(tmall_tasks.tasks[0].product_id, "987654");
 
@@ -2658,9 +2651,8 @@ mod tests {
                 .expect("completed tasks");
         assert_eq!(completed.total, 2);
 
-        let active =
-            super::list_collection_tasks(directory.path(), "active", None, None, 100, 0)
-                .expect("active tasks");
+        let active = super::list_collection_tasks(directory.path(), "active", None, None, 100, 0)
+            .expect("active tasks");
         assert_eq!(active.total, 1);
 
         let interrupted = all
@@ -2674,9 +2666,8 @@ mod tests {
         assert_eq!(interrupted.state, "failed");
         assert!(interrupted.can_retry);
 
-        let failed =
-            super::list_collection_tasks(directory.path(), "failed", None, None, 100, 0)
-                .expect("failed tasks");
+        let failed = super::list_collection_tasks(directory.path(), "failed", None, None, 100, 0)
+            .expect("failed tasks");
         assert_eq!(failed.total, 4);
 
         let page = super::list_collection_tasks(
