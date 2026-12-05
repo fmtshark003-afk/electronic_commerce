@@ -1247,6 +1247,21 @@ mod tests {
         let review_id = connection.last_insert_rowid();
         connection
             .execute(
+                "INSERT INTO taobao_reviews
+                 (source_item_id, review_fingerprint, user_nick, sku_text,
+                  review_word_content, raw_json)
+                 VALUES (?1, 'legacy-v6-duplicate-fingerprint', 'second-fixture-buyer',
+                         'fixture-sku', 'fixture-review',
+                         ?2)",
+                params![
+                    source_item_id,
+                    r#"{"item_id":"123","sku_text":"fixture-sku","review_word_content":"fixture-review","user_nick":"second-fixture-buyer","head_pic_url":"https://avatar.invalid/second.jpg","review_date":null,"review_pic_path_list":null,"append":null,"video_list":null}"#
+                ],
+            )
+            .expect("insert duplicate legacy v6 review");
+        let duplicate_review_id = connection.last_insert_rowid();
+        connection
+            .execute(
                 "INSERT INTO media_assets
                  (source_item_id, platform, media_type, relative_path, original_url,
                   mime_type, byte_size, sha256, rights_confirmed, rights_confirmed_at,
@@ -1350,6 +1365,15 @@ mod tests {
         assert!(nick.is_none());
         assert_eq!(fingerprint.len(), 64);
         assert!(fingerprint.chars().all(|ch| ch.is_ascii_hexdigit()));
+        let duplicate_fingerprint: String = connection
+            .query_row(
+                "SELECT review_fingerprint FROM taobao_reviews WHERE id = ?1",
+                [duplicate_review_id],
+                |row| row.get(0),
+            )
+            .expect("read duplicate migrated fingerprint");
+        assert!(duplicate_fingerprint.starts_with("legacy-duplicate-"));
+        assert_ne!(fingerprint, duplicate_fingerprint);
         let sanitized: serde_json::Value =
             serde_json::from_str(&raw_json).expect("valid migrated review JSON");
         assert!(sanitized.get("user_nick").is_none());
