@@ -672,8 +672,7 @@ mod tests {
     fn task_list_can_skip_recovery_while_a_media_mutation_is_active() {
         let directory = tempdir().expect("app data directory");
         std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
-        let active =
-            MediaMutationPermit::acquire(directory.path()).expect("active media permit");
+        let active = MediaMutationPermit::acquire(directory.path()).expect("active media permit");
 
         assert!(
             MediaMutationPermit::try_acquire(directory.path())
