@@ -1191,16 +1191,13 @@ mod tests {
         assert!(warning.is_some());
     }
 
-
     #[test]
     fn v6_full_user_data_fixture_migrates_atomically_and_preserves_archive_links() {
         use rusqlite::params;
 
         let app_data = tempdir().expect("app data directory");
         let custom_workspace = tempdir().expect("external custom workspace");
-        let media_path = custom_workspace
-            .path()
-            .join("assets/taobao/123/review.jpg");
+        let media_path = custom_workspace.path().join("assets/taobao/123/review.jpg");
         fs::create_dir_all(media_path.parent().expect("media parent"))
             .expect("create media directory");
         fs::write(&media_path, b"fixture-media-content").expect("write fixture media");
@@ -1296,7 +1293,9 @@ mod tests {
         assert!(failed.is_err(), "injected migration failure must surface");
         let connection = Connection::open(&database_path).expect("reopen failed fixture");
         let version: i64 = connection
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row.get(0))
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
             .expect("read rolled-back schema version");
         let (legacy_fingerprint, legacy_nick): (String, Option<String>) = connection
             .query_row(
@@ -1313,15 +1312,18 @@ mod tests {
             .expect("remove failure injection trigger");
         drop(connection);
 
-        let status = initialize_at(app_data.path(), false)
-            .expect("retry migration after injected failure");
+        let status =
+            initialize_at(app_data.path(), false).expect("retry migration after injected failure");
         assert_eq!(status.schema_version, 7);
         assert!(status.workspace_custom);
         assert_eq!(
             fs::canonicalize(&status.workspace_dir).expect("canonical workspace"),
             fs::canonicalize(custom_workspace.path()).expect("canonical custom workspace")
         );
-        assert_eq!(fs::read(&media_path).expect("read archived media"), b"fixture-media-content");
+        assert_eq!(
+            fs::read(&media_path).expect("read archived media"),
+            b"fixture-media-content"
+        );
 
         let connection = Connection::open(&database_path).expect("open migrated database");
         let (review_count, query_count, media_link_count, asset_count, nick, raw_json, fingerprint):
@@ -1341,7 +1343,10 @@ mod tests {
                 )),
             )
             .expect("read migrated archive");
-        assert_eq!((review_count, query_count, media_link_count, asset_count), (1, 1, 1, 1));
+        assert_eq!(
+            (review_count, query_count, media_link_count, asset_count),
+            (1, 1, 1, 1)
+        );
         assert!(nick.is_none());
         assert_eq!(fingerprint.len(), 64);
         assert!(fingerprint.chars().all(|ch| ch.is_ascii_hexdigit()));
@@ -1350,15 +1355,14 @@ mod tests {
         assert!(sanitized.get("user_nick").is_none());
         assert!(sanitized.get("head_pic_url").is_none());
 
-        let (linked_asset, media_status, rights_confirmed): (Option<i64>, String, i64) =
-            connection
-                .query_row(
-                    "SELECT media_asset_id, status, rights_confirmed
-                     FROM taobao_review_media WHERE review_id = ?1",
-                    [review_id],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .expect("read preserved media relation");
+        let (linked_asset, media_status, rights_confirmed): (Option<i64>, String, i64) = connection
+            .query_row(
+                "SELECT media_asset_id, status, rights_confirmed
+                 FROM taobao_review_media WHERE review_id = ?1",
+                [review_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("read preserved media relation");
         assert_eq!(linked_asset, Some(media_asset_id));
         assert_eq!(media_status, "saved");
         assert_eq!(rights_confirmed, 1);
@@ -1368,11 +1372,9 @@ mod tests {
             .expect("SQLite integrity check");
         assert_eq!(integrity, "ok");
         let foreign_key_violations: i64 = connection
-            .query_row(
-                "SELECT COUNT(*) FROM pragma_foreign_key_check",
-                [],
-                |row| row.get(0),
-            )
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })
             .expect("foreign key check");
         assert_eq!(foreign_key_violations, 0);
     }
@@ -1446,7 +1448,9 @@ mod tests {
 
         let connection = Connection::open(&database_path).expect("open concurrently migrated DB");
         let version: i64 = connection
-            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| row.get(0))
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
             .expect("read final schema version");
         let (review_count, nick, fingerprint): (i64, Option<String>, String) = connection
             .query_row(
@@ -1465,7 +1469,9 @@ mod tests {
             .expect("integrity check");
         assert_eq!(integrity, "ok");
         let violations: i64 = connection
-            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })
             .expect("foreign key check");
         assert_eq!(violations, 0);
     }
