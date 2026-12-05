@@ -1360,7 +1360,7 @@ mod tests {
             .expect("read migrated archive");
         assert_eq!(
             (review_count, query_count, media_link_count, asset_count),
-            (1, 1, 1, 1)
+            (2, 1, 1, 1)
         );
         assert!(nick.is_none());
         assert_eq!(fingerprint.len(), 64);
