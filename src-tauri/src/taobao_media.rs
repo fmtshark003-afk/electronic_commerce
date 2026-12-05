@@ -960,7 +960,9 @@ mod tests {
 
     #[test]
     fn media_mutation_permit_blocks_a_second_process_and_recovers_after_exit() {
-        let _guard = PERMIT_TEST_LOCK.lock().expect("serialize media permit tests");
+        let _guard = PERMIT_TEST_LOCK
+            .lock()
+            .expect("serialize media permit tests");
         const CHILD_DIR: &str = "ECW_MEDIA_MUTATION_CHILD_APP_DATA";
         const CHILD_SIGNAL: &str = "ECW_MEDIA_MUTATION_CHILD_SIGNAL";
         if let Some(path) = std::env::var_os(CHILD_DIR) {
