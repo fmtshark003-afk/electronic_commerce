@@ -986,6 +986,100 @@ onMounted(async () => {
         </section>
       </div>
 
+      <div v-else-if="selected === 'tasks'" class="page-content subpage-content">
+        <div class="subpage-heading">
+          <div class="eyebrow">COLLECTION TASKS</div>
+          <h1>采集任务</h1>
+          <p>这里只展示本机真实记录的淘宝评价查询和媒体归档任务。其他平台尚未接入，不会生成模拟任务或虚假进度。</p>
+        </div>
+        <section class="task-center-card">
+          <div class="task-center-toolbar">
+            <div class="task-center-filters">
+              <select v-model="collectionTaskStatusFilter" aria-label="按任务状态筛选">
+                <option value="all">全部状态</option>
+                <option value="active">进行中 / 待处理</option>
+                <option value="pending">待处理</option>
+                <option value="failed">失败</option>
+                <option value="completed">已完成</option>
+                <option value="empty">无结果</option>
+                <option value="blocked">安全拦截</option>
+              </select>
+              <input
+                v-model="collectionTaskSearch"
+                type="search"
+                maxlength="64"
+                placeholder="搜索商品 ID"
+                aria-label="搜索商品 ID"
+                @keyup.enter="loadCollectionTasks(true)"
+              />
+              <button class="secondary-button" type="button" :disabled="collectionTasksBusy" @click="loadCollectionTasks(true)">
+                筛选
+              </button>
+            </div>
+            <button class="back-button task-refresh-button" type="button" :disabled="collectionTasksBusy || !isDesktop" @click="loadCollectionTasks()">
+              {{ collectionTasksBusy ? "正在刷新..." : "刷新任务" }}
+            </button>
+          </div>
+          <div class="task-center-summary">
+            <span>共 {{ collectionTaskTotal }} 条真实任务</span>
+            <span>第 {{ collectionTaskPageNumber }} / {{ collectionTaskPageCount }} 页</span>
+          </div>
+          <p v-if="collectionTasksMessage" class="workspace-message" role="status">{{ collectionTasksMessage }}</p>
+          <p v-if="collectionTasksError" class="workspace-warning" role="alert">{{ collectionTasksError }}</p>
+          <div v-if="!isDesktop" class="task-center-empty">
+            <strong>请在 Windows / macOS 桌面客户端查看任务</strong>
+            <p>浏览器预览不会连接本地 SQLite，也不会展示模拟任务数据。</p>
+          </div>
+          <div v-else-if="collectionTasks.length" class="collection-task-list">
+            <article v-for="task in collectionTasks" :key="task.id" class="collection-task-row">
+              <div class="collection-task-main">
+                <div class="collection-task-meta">
+                  <span class="collection-task-type">{{ collectionTaskTypeLabel(task) }}</span>
+                  <span class="collection-task-state" :class="collectionTaskStatusClass(task)">{{ collectionTaskStatusLabel(task) }}</span>
+                  <span class="collection-task-platform">{{ task.platform === "tmall" ? "天猫" : "淘宝" }}</span>
+                </div>
+                <strong>商品 {{ task.productId }}</strong>
+                <small>任务编号：{{ task.id }}</small>
+                <small>创建：{{ collectionTaskTime(task.createdAt) }} · 更新：{{ collectionTaskTime(task.updatedAt) }}</small>
+                <p v-if="task.errorMessage" class="collection-task-error">{{ task.errorMessage }}</p>
+                <p v-else-if="task.taskType === 'review_query' && task.state === 'completed'" class="collection-task-detail">
+                  返回 {{ task.returnedCount }} 条评价 · 新增 {{ task.insertedCount }} 条
+                </p>
+                <p v-else-if="task.taskType === 'review_query' && task.state === 'empty'" class="collection-task-detail">接口查询成功，但没有返回评价。</p>
+                <p v-else-if="task.relativePath" class="collection-task-detail">归档文件：{{ task.relativePath }}</p>
+                <small v-if="task.taskType === 'media_download' && task.sourceHost" class="collection-task-detail">
+                  来源：{{ task.sourceHost }} · {{ task.rightsConfirmed ? "保存权限已确认" : "尚未确认保存权限" }}
+                </small>
+                <small v-if="task.errorCode" class="collection-task-code">错误代码：{{ task.errorCode }}</small>
+              </div>
+              <div class="collection-task-actions">
+                <button
+                  v-if="task.canRetry"
+                  class="secondary-button"
+                  type="button"
+                  :disabled="collectionTaskActionId !== null || collectionTasksBusy"
+                  @click="retryCollectionTask(task)"
+                >
+                  {{ collectionTaskActionId === task.id ? "处理中..." : task.requiresRightsConfirmation ? "确认权限并下载" : task.taskType === "review_query" ? "重新查询" : "重试下载" }}
+                </button>
+                <span v-else-if="task.state === 'running'" class="collection-task-action-muted">正在处理</span>
+                <span v-else class="collection-task-action-muted">无需操作</span>
+              </div>
+            </article>
+          </div>
+          <div v-else-if="!collectionTasksBusy && isDesktop" class="task-center-empty">
+            <strong>{{ collectionTaskSearch || collectionTaskStatusFilter !== "all" ? "没有符合条件的任务" : "还没有采集任务" }}</strong>
+            <p>先到「淘宝评价」识别商品并查询评价；成功、无结果、失败及媒体下载记录都会自动出现在这里。</p>
+            <button class="back-button" type="button" @click="selectPage('taobao')">前往淘宝评价</button>
+          </div>
+          <div v-if="isDesktop" class="task-center-pagination">
+            <button class="secondary-button" type="button" :disabled="collectionTasksBusy || collectionTaskOffset === 0" @click="changeCollectionTaskPage(-1)">上一页</button>
+            <span>{{ collectionTaskPageNumber }} / {{ collectionTaskPageCount }}</span>
+            <button class="secondary-button" type="button" :disabled="collectionTasksBusy || collectionTaskPageNumber >= collectionTaskPageCount" @click="changeCollectionTaskPage(1)">下一页</button>
+          </div>
+        </section>
+      </div>
+
       <div v-else-if="selected === 'settings'" class="page-content subpage-content">
         <div class="subpage-heading">
           <div class="eyebrow">APPLICATION SETTINGS</div>
