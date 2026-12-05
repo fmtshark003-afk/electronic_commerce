@@ -1,6 +1,8 @@
 mod credential_store;
 mod cross_process_lock;
 mod file_store;
+#[cfg(feature = "ipc-test")]
+mod ipc_test;
 mod local_data;
 mod logging;
 mod review_store;
@@ -13,6 +15,8 @@ use serde::Serialize;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
+#[cfg(feature = "ipc-test")]
+use tauri::Manager;
 
 fn write_startup_diagnostic_to(path: &Path, stage: &str, detail: Option<&str>) {
     let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else {
@@ -406,26 +410,40 @@ fn confirm_taobao_archived_asset_rights(
     result
 }
 
+fn setup_application(app: &mut tauri::App<tauri::Wry>) -> Result<(), Box<dyn std::error::Error>> {
+    startup_diagnostic("setup_started", None);
+
+    #[cfg(feature = "ipc-test")]
+    if std::env::var("ECW_IPC_TEST_ROLE").as_deref() == Ok("controller") {
+        // This bundle identifier is reserved exclusively for disposable IPC
+        // test data. The normal desktop application uses a different identity.
+        let test_data_dir = app.path().app_data_dir()?;
+        if test_data_dir.exists() {
+            std::fs::remove_dir_all(&test_data_dir)?;
+        }
+    }
+
+    let status = local_data::initialize(app.handle()).map_err(|error| {
+        startup_diagnostic("local_data_initialization_failed", Some(&error));
+        std::io::Error::other(error)
+    })?;
+    startup_diagnostic("local_data_initialized", Some(&status.app_data_dir));
+    let logs_dir = Path::new(&status.app_data_dir).join("logs");
+    logging::initialize(&logs_dir).map_err(|error| {
+        startup_diagnostic("logging_initialization_failed", Some(&error));
+        std::io::Error::other(error)
+    })?;
+    logging::record("INFO", "application_started", "local", "success", None);
+    startup_diagnostic("application_started", Some(&status.app_data_dir));
+    Ok(())
+}
+
+#[cfg(not(feature = "ipc-test"))]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            startup_diagnostic("setup_started", None);
-            let status = local_data::initialize(app.handle()).map_err(|error| {
-                startup_diagnostic("local_data_initialization_failed", Some(&error));
-                std::io::Error::other(error)
-            })?;
-            startup_diagnostic("local_data_initialized", Some(&status.app_data_dir));
-            let logs_dir = Path::new(&status.app_data_dir).join("logs");
-            logging::initialize(&logs_dir).map_err(|error| {
-                startup_diagnostic("logging_initialization_failed", Some(&error));
-                std::io::Error::other(error)
-            })?;
-            logging::record("INFO", "application_started", "local", "success", None);
-            startup_diagnostic("application_started", Some(&status.app_data_dir));
-            Ok(())
-        })
+        .setup(setup_application)
         .invoke_handler(tauri::generate_handler![
             get_app_status,
             get_local_data_status,
@@ -447,6 +465,43 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("failed to run the desktop application");
+}
+
+#[cfg(feature = "ipc-test")]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(setup_application)
+        .invoke_handler(tauri::generate_handler![
+            get_app_status,
+            get_local_data_status,
+            set_workspace_directory,
+            reset_workspace_directory,
+            set_platform_credential,
+            platform_credential_exists,
+            delete_platform_credential,
+            write_workspace_text,
+            validate_taobao_item_input,
+            fetch_taobao_reviews,
+            list_taobao_media_assets,
+            get_taobao_review_snapshot,
+            list_collection_tasks,
+            delete_taobao_review_history,
+            confirm_taobao_review_media_rights,
+            confirm_taobao_archived_asset_rights,
+            download_taobao_review_media,
+            ipc_test::ipc_test_bootstrap,
+            ipc_test::ipc_test_prepare,
+            ipc_test::ipc_test_get_fixture,
+            ipc_test::ipc_test_signal,
+            ipc_test::ipc_test_wait_for_marker,
+            ipc_test::ipc_test_hold_lock,
+            ipc_test::ipc_test_release_lock,
+            ipc_test::ipc_test_checkpoint,
+            ipc_test::ipc_test_finish
+        ])
+        .run(tauri::generate_context!("tauri.ipc-test.conf.json"))
+        .expect("failed to run the Tauri IPC integration test application");
 }
 
 #[cfg(test)]
