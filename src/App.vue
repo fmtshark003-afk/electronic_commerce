@@ -551,7 +551,10 @@ async function retryCollectionTask(task: CollectionTask) {
     !task.canRetry ||
     collectionTaskActionId.value ||
     taobaoReviewDeletePending.value ||
-    taobaoReviewDeleteBusy.value
+    taobaoReviewDeleteBusy.value ||
+    pendingRightsMedia.value !== null ||
+    pendingRightsAsset.value !== null ||
+    rightsConfirmBusy.value
   ) return;
   collectionTaskActionId.value = task.id;
   collectionTasksMessage.value = "";
@@ -1078,7 +1081,7 @@ onMounted(async () => {
                   v-if="task.canRetry"
                   class="secondary-button"
                   type="button"
-                  :disabled="collectionTaskActionId !== null || collectionTasksBusy || taobaoMediaBusyId !== null || taobaoReviewDeletePending || taobaoReviewDeleteBusy"
+                  :disabled="collectionTaskActionId !== null || collectionTasksBusy || taobaoMediaBusyId !== null || taobaoReviewDeletePending || taobaoReviewDeleteBusy || pendingRightsMedia !== null || pendingRightsAsset !== null || rightsConfirmBusy"
                   @click="retryCollectionTask(task)"
                 >
                   {{ collectionTaskActionId === task.id ? "处理中..." : task.requiresRightsConfirmation ? "确认权限并下载" : task.taskType === "review_query" ? "重新查询" : "重试下载" }}
