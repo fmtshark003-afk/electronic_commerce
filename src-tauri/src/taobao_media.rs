@@ -651,14 +651,185 @@ pub(crate) async fn download_review_media(
 #[cfg(test)]
 mod tests {
     use super::{
-        MediaMutationPermit, allowed_media_host, inspect_payload, persist_or_reuse, public_ip,
-        sha256_hex, validate_media_url,
+        delete_review_history, MediaMutationPermit, allowed_media_host, inspect_payload,
+        persist_or_reuse, public_ip, validate_media_url,
     };
     use crate::file_store;
+    use crate::review_store::{
+        claim_media_download, confirm_media_rights, fail_media_download, save_success,
+    };
+    use crate::taobao_item::TaobaoItem;
+    use crate::taobao_reviews::{ReviewAppend, ReviewRecord, TopQueryPermit};
+    use rusqlite::Connection;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    use std::process::Command;
     use tempfile::tempdir;
 
     static PERMIT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn deletion_fixture() -> (tempfile::TempDir, TaobaoItem, i64) {
+        let app_data = tempdir().expect("app data directory");
+        std::fs::create_dir_all(app_data.path().join("database"))
+            .expect("database directory");
+        let mut connection = Connection::open(app_data.path().join("database/workbench.sqlite"))
+            .expect("open fixture database");
+        crate::local_data::apply_migrations(&mut connection).expect("apply schema");
+        drop(connection);
+
+        let item = TaobaoItem {
+            item_id: "987654321".to_string(),
+            platform: "taobao",
+        };
+        let review = ReviewRecord {
+            item_id: Some(item.item_id.clone()),
+            sku_text: Some("蓝色 M".to_string()),
+            review_word_content: Some("跨进程删除竞态测试".to_string()),
+            user_nick: Some("fixture buyer".to_string()),
+            head_pic_url: Some("https://avatar.example/fixture.jpg".to_string()),
+            review_date: Some("2026-12-04".to_string()),
+            review_pic_path_list: Some(vec!["https://img.alicdn.com/fixture.jpg".to_string()]),
+            append: Some(ReviewAppend {
+                appended_word_content: Some("追评".to_string()),
+                interval_day: Some("7".to_string()),
+                review_pic_path_list: None,
+                video_list: None,
+            }),
+            video_list: None,
+        };
+        save_success(
+            app_data.path(),
+            &item,
+            "https://item.taobao.com/item.htm?id=987654321",
+            &[review],
+        )
+        .expect("save fixture review");
+
+        let media_id: i64 = Connection::open(app_data.path().join("database/workbench.sqlite"))
+            .expect("open fixture database")
+            .query_row("SELECT id FROM taobao_review_media LIMIT 1", [], |row| row.get(0))
+            .expect("fixture media row");
+        (app_data, item, media_id)
+    }
+
+    fn spawn_permit_holder(test_name: &str, directory: &std::path::Path, domain: &str) -> std::process::Child {
+        let signal = directory.join(format!("{domain}-held"));
+        let executable = std::env::current_exe().expect("test executable");
+        Command::new(executable)
+            .args(["--exact", test_name, "--nocapture"])
+            .env("ECW_BUSINESS_PERMIT_CHILD_DIR", directory)
+            .env("ECW_BUSINESS_PERMIT_CHILD_SIGNAL", &signal)
+            .env("ECW_BUSINESS_PERMIT_CHILD_DOMAIN", domain)
+            .spawn()
+            .expect("spawn permit-holder process")
+    }
+
+    fn wait_for_permit_holder(child: &mut std::process::Child, signal: &std::path::Path) {
+        for _ in 0..300 {
+            if signal.exists() {
+                return;
+            }
+            if let Some(status) = child.try_wait().expect("poll child process") {
+                panic!("permit-holder process exited before acquiring lock: {status}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("permit-holder process did not acquire lock");
+    }
+
+    #[test]
+    fn delete_history_cannot_race_a_live_top_query_in_another_process() {
+        let _guard = PERMIT_TEST_LOCK.lock().expect("serialize media permit tests");
+        const TEST_NAME: &str =
+            "taobao_media::tests::delete_history_cannot_race_a_live_top_query_in_another_process";
+        if let Some(path) = std::env::var_os("ECW_BUSINESS_PERMIT_CHILD_DIR") {
+            let directory = std::path::PathBuf::from(path);
+            let _permit = TopQueryPermit::acquire(&directory)
+                .expect("child acquires TOP query permit");
+            let signal = std::env::var_os("ECW_BUSINESS_PERMIT_CHILD_SIGNAL")
+                .expect("child signal");
+            std::fs::write(signal, b"held").expect("signal permit held");
+            std::thread::sleep(std::time::Duration::from_millis(900));
+            return;
+        }
+
+        let (app_data, item, _) = deletion_fixture();
+        let mut child = spawn_permit_holder(TEST_NAME, app_data.path(), "top-query");
+        wait_for_permit_holder(
+            &mut child,
+            &app_data.path().join("top-query-held"),
+        );
+
+        let error = delete_review_history(app_data.path(), &item)
+            .expect_err("history deletion must not race a live TOP query");
+        assert!(error.contains("另一个应用进程正在查询"));
+        let counts: (i64, i64) = Connection::open(app_data.path().join("database/workbench.sqlite"))
+            .expect("open fixture database")
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM taobao_reviews),
+                        (SELECT COUNT(*) FROM taobao_review_queries)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("read unchanged history counts");
+        assert_eq!(counts, (1, 1), "blocked deletion must not mutate history");
+
+        let status = child.wait().expect("wait for TOP query process");
+        assert!(status.success(), "TOP query holder failed: {status}");
+        let deleted = delete_review_history(app_data.path(), &item)
+            .expect("history deletion succeeds after TOP query releases permit");
+        assert_eq!(deleted.deleted_reviews, 1);
+        assert_eq!(deleted.deleted_queries, 1);
+    }
+
+    #[test]
+    fn delete_history_cannot_race_a_live_media_download_in_another_process() {
+        let _guard = PERMIT_TEST_LOCK.lock().expect("serialize media permit tests");
+        const TEST_NAME: &str =
+            "taobao_media::tests::delete_history_cannot_race_a_live_media_download_in_another_process";
+        if let Some(path) = std::env::var_os("ECW_BUSINESS_PERMIT_CHILD_DIR") {
+            let directory = std::path::PathBuf::from(path);
+            let _permit = MediaMutationPermit::acquire(&directory)
+                .expect("child acquires media mutation permit");
+            let signal = std::env::var_os("ECW_BUSINESS_PERMIT_CHILD_SIGNAL")
+                .expect("child signal");
+            std::fs::write(signal, b"held").expect("signal permit held");
+            std::thread::sleep(std::time::Duration::from_millis(900));
+            return;
+        }
+
+        let (app_data, item, media_id) = deletion_fixture();
+        confirm_media_rights(app_data.path(), media_id).expect("confirm fixture media rights");
+        claim_media_download(app_data.path(), media_id).expect("claim fixture download");
+
+        let mut child = spawn_permit_holder(TEST_NAME, app_data.path(), "media");
+        wait_for_permit_holder(&mut child, &app_data.path().join("media-held"));
+
+        let error = delete_review_history(app_data.path(), &item)
+            .expect_err("history deletion must not race a live media download process");
+        assert!(error.contains("另一个应用进程正在处理媒体"));
+        let status = child.wait().expect("wait for media process");
+        assert!(status.success(), "media permit holder failed: {status}");
+
+        // Once the OS lock is released, the service-level guard must still
+        // reject deletion because the DB records an active download lease.
+        let error = delete_review_history(app_data.path(), &item)
+            .expect_err("active downloading row must prevent history deletion");
+        assert!(error.contains("仍有媒体下载任务"));
+        let remaining: i64 = Connection::open(app_data.path().join("database/workbench.sqlite"))
+            .expect("open fixture database")
+            .query_row("SELECT COUNT(*) FROM taobao_reviews", [], |row| row.get(0))
+            .expect("read preserved review");
+        assert_eq!(remaining, 1, "blocked deletion must preserve review data");
+
+        fail_media_download(app_data.path(), media_id, false, "test_download_finished")
+            .expect("finish simulated download lease");
+        let deleted = delete_review_history(app_data.path(), &item)
+            .expect("history deletion succeeds after download ends");
+        assert_eq!(deleted.deleted_reviews, 1);
+        assert_eq!(deleted.deleted_media_references, 1);
+    }
 
     #[test]
     fn media_permit_serializes_operations_and_supports_best_effort_listing() {
