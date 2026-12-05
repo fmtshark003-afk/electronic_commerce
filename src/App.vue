@@ -29,6 +29,34 @@ type TaobaoReviewSnapshot = { reviews: TaobaoReview[]; history: TaobaoReviewHist
 type TaobaoReviewDeletionSummary = { sourceItemFound: boolean; deletedReviews: number; deletedQueries: number; deletedMediaReferences: number; preservedAssets: number };
 type TaobaoMediaDownloadResult = { mediaId: number; status: string; relativePath: string | null; byteSize: number | null; sha256: string | null; message: string };
 type TaobaoArchivedAsset = { id: number; itemId: string; platform: string; mediaType: string; relativePath: string; mimeType: string | null; byteSize: number; sha256: string; rightsConfirmed: boolean; integrityStatus: "pending" | "verified" | "missing" | "corrupt"; createdAt: string; mediaRole: string; sourceHost: string };
+type CollectionTask = {
+  id: string;
+  taskType: "review_query" | "media_download";
+  platform: string;
+  productId: string;
+  status: string;
+  state: "completed" | "empty" | "failed" | "pending" | "running" | "blocked";
+  createdAt: string;
+  updatedAt: string;
+  errorCode: string | null;
+  errorMessage: string | null;
+  returnedCount: number;
+  insertedCount: number;
+  mediaId: number | null;
+  reviewId: number | null;
+  mediaRole: string | null;
+  mediaKind: string | null;
+  relativePath: string | null;
+  byteSize: number | null;
+  mimeType: string | null;
+  rightsConfirmed: boolean;
+  retryInput: string | null;
+  sourceHost: string | null;
+  canRetry: boolean;
+  requiresRightsConfirmation: boolean;
+};
+type CollectionTaskPage = { tasks: CollectionTask[]; total: number; limit: number; offset: number };
+
 
 type NavItem = {
   id: string;
@@ -87,6 +115,23 @@ const pendingRightsAsset = ref<TaobaoArchivedAsset | null>(null);
 const rightsConfirmChecked = ref(false);
 const rightsConfirmBusy = ref(false);
 const rightsConfirmError = ref("");
+const collectionTasks = ref<CollectionTask[]>([]);
+const collectionTasksBusy = ref(false);
+const collectionTasksError = ref("");
+const collectionTasksMessage = ref("");
+const collectionTaskActionId = ref<string | null>(null);
+const collectionTaskStatusFilter = ref("all");
+const collectionTaskSearch = ref("");
+const collectionTaskOffset = ref(0);
+const collectionTaskTotal = ref(0);
+const collectionTaskPageSize = 30;
+const collectionTaskPageNumber = computed(
+  () => Math.floor(collectionTaskOffset.value / collectionTaskPageSize) + 1,
+);
+const collectionTaskPageCount = computed(
+  () => Math.max(1, Math.ceil(collectionTaskTotal.value / collectionTaskPageSize)),
+);
+
 
 function requestTaobaoMediaDownload(media: TaobaoReviewMedia) {
   if (media.rightsConfirmed) {
@@ -163,7 +208,9 @@ async function loadTaobaoArchivedAssets() {
 
 function selectPage(pageId: string) {
   selected.value = pageId;
-  if (pageId === "assets") {
+  if (pageId === "tasks") {
+    void loadCollectionTasks(true);
+  } else if (pageId === "assets") {
     void loadTaobaoArchivedAssets();
   } else if (pageId === "taobao" && taobaoResult.value) {
     // The assets page reconciles files against SQLite. Refresh the selected
@@ -385,6 +432,7 @@ async function downloadTaobaoMedia(mediaId: number) {
     taobaoQueryMessage.value = result.message;
     await loadTaobaoReviewSnapshot();
     await loadTaobaoArchivedAssets();
+    if (selected.value === "tasks") await loadCollectionTasks();
   } catch (error) {
     taobaoQueryError.value = error instanceof Error
       ? error.message
@@ -442,6 +490,104 @@ async function queryTaobaoReviews() {
   }
 }
 
+
+async function loadCollectionTasks(resetOffset = false) {
+  if (!isDesktop.value || collectionTasksBusy.value) return;
+  if (resetOffset) collectionTaskOffset.value = 0;
+  collectionTasksBusy.value = true;
+  collectionTasksError.value = "";
+  try {
+    const page = await invoke<CollectionTaskPage>("list_collection_tasks", {
+      statusFilter: collectionTaskStatusFilter.value,
+      platformFilter: null,
+      search: collectionTaskSearch.value.trim() || null,
+      limit: collectionTaskPageSize,
+      offset: collectionTaskOffset.value,
+    });
+    collectionTasks.value = page.tasks;
+    collectionTaskTotal.value = page.total;
+    collectionTaskOffset.value = page.offset;
+  } catch {
+    collectionTasksError.value = "读取本地任务失败，请检查数据库状态后重试。";
+  } finally {
+    collectionTasksBusy.value = false;
+  }
+}
+
+function collectionTaskTypeLabel(task: CollectionTask) {
+  return task.taskType === "review_query" ? "评价查询" : "媒体下载";
+}
+
+function collectionTaskStatusLabel(task: CollectionTask) {
+  if (task.state === "completed") return "已完成";
+  if (task.state === "empty") return "无结果";
+  if (task.state === "failed") return "失败";
+  if (task.state === "pending") return "待处理";
+  if (task.state === "running") return "处理中";
+  if (task.state === "blocked") return "安全拦截";
+  return task.status;
+}
+
+function collectionTaskStatusClass(task: CollectionTask) {
+  if (task.state === "completed") return "completed";
+  if (task.state === "empty") return "empty";
+  if (task.state === "failed" || task.state === "blocked") return "failed";
+  if (task.state === "running") return "running";
+  return "pending";
+}
+
+function collectionTaskTime(value: string) {
+  const date = new Date(value.replace(" ", "T") + (value.endsWith("Z") ? "" : "Z"));
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+}
+
+async function retryCollectionTask(task: CollectionTask) {
+  if (!isDesktop.value || !task.canRetry || collectionTaskActionId.value) return;
+  collectionTaskActionId.value = task.id;
+  collectionTasksMessage.value = "";
+  collectionTasksError.value = "";
+  try {
+    if (task.taskType === "review_query") {
+      if (!task.retryInput) throw new Error("缺少可重试的商品来源");
+      await invoke<TaobaoReviewQuerySummary>("fetch_taobao_reviews", {
+        itemInput: task.retryInput,
+      });
+      collectionTasksMessage.value = `商品 ${task.productId} 的评价查询已完成。`;
+      await loadCollectionTasks();
+    } else if (task.mediaId !== null) {
+      const media: TaobaoReviewMedia = {
+        id: task.mediaId,
+        reviewId: task.reviewId ?? 0,
+        mediaRole: task.mediaRole ?? "review_image",
+        mediaKind: task.mediaKind ?? "image",
+        status: task.status,
+        relativePath: task.relativePath,
+        byteSize: task.byteSize,
+        mimeType: task.mimeType,
+        errorCode: task.errorCode,
+        sourceHost: task.sourceHost ?? "未知来源",
+        rightsConfirmed: task.rightsConfirmed,
+      };
+      requestTaobaoMediaDownload(media);
+      if (task.rightsConfirmed) {
+        collectionTasksMessage.value = "已提交媒体下载，完成后会自动刷新任务状态。";
+      }
+    }
+  } catch {
+    collectionTasksError.value = "任务操作未完成。请检查淘宝开放平台配置、网络和本地素材目录后重试。";
+    await loadCollectionTasks();
+  } finally {
+    collectionTaskActionId.value = null;
+  }
+}
+
+async function changeCollectionTaskPage(direction: -1 | 1) {
+  const nextOffset = collectionTaskOffset.value + direction * collectionTaskPageSize;
+  if (nextOffset < 0 || nextOffset >= collectionTaskTotal.value) return;
+  collectionTaskOffset.value = nextOffset;
+  await loadCollectionTasks();
+}
+
 const selectedPage = computed(
   () => navItems.find((item) => item.id === selected.value) ?? navItems[0],
 );
@@ -464,8 +610,8 @@ const pageDescriptions: Record<string, { title: string; description: string; sta
   },
   tasks: {
     title: "采集任务",
-    description: "查看任务进度、失败原因、重试记录和文件完整性。",
-    status: "基础能力待实现",
+    description: "统一查看当前已接入的淘宝评价查询和媒体归档任务，支持筛选、分页及安全重试。",
+    status: "G7.1 · 首批真实任务已接入",
   },
   publishing: {
     title: "内容发布",
