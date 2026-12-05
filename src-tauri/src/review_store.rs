@@ -707,6 +707,20 @@ pub fn list_collection_tasks(
         });
 
     let connection = open_database(app_data_dir)?;
+    // A desktop process may exit while a media row is marked downloading.
+    // Existing downloads have a 45-second request timeout; after ten minutes
+    // without an update the task is safely recoverable as a failed retry.
+    connection
+        .execute(
+            "UPDATE taobao_review_media
+             SET status = 'failed', error_code = 'media_download_interrupted',
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE status = 'downloading'
+               AND updated_at < datetime('now', '-10 minutes')",
+            [],
+        )
+        .map_err(|_| "无法恢复中断的媒体下载任务".to_string())?;
+
     let count_sql = format!(
         "WITH tasks AS ({COLLECTION_TASKS_CTE})
          SELECT COUNT(*) FROM tasks
@@ -2451,6 +2465,14 @@ mod tests {
                 )
                 .expect("media task");
         }
+        connection
+            .execute(
+                "UPDATE taobao_review_media
+                 SET updated_at = datetime('now', '-20 minutes')
+                 WHERE status = 'downloading'",
+                [],
+            )
+            .expect("mark stale download");
         drop(connection);
 
         let all = super::list_collection_tasks(directory.path(), "all", None, None, 100, 0)
@@ -2496,11 +2518,19 @@ mod tests {
 
         let active = super::list_collection_tasks(directory.path(), "active", None, None, 100, 0)
             .expect("active tasks");
-        assert_eq!(active.total, 2);
+        assert_eq!(active.total, 1);
+
+        let interrupted = all
+            .tasks
+            .iter()
+            .find(|task| task.task_type == "media_download" && task.error_code.as_deref() == Some("media_download_interrupted"))
+            .expect("stale download recovered after restart");
+        assert_eq!(interrupted.state, "failed");
+        assert!(interrupted.can_retry);
 
         let failed = super::list_collection_tasks(directory.path(), "failed", None, None, 100, 0)
             .expect("failed tasks");
-        assert_eq!(failed.total, 2);
+        assert_eq!(failed.total, 3);
 
         let page = super::list_collection_tasks(directory.path(), "all", Some("taobao"), Some("123456"), 2, 2)
             .expect("second page");
