@@ -81,8 +81,7 @@ impl CrossProcessPermit {
     /// Acquires a lock without waiting. Use for user-triggered operations that
     /// should return a retryable busy message instead of blocking the UI.
     pub(crate) fn acquire(app_data_dir: &Path, domain: LockDomain) -> Result<Self, String> {
-        Self::try_acquire(app_data_dir, domain)?
-            .ok_or_else(|| domain.busy_message().to_string())
+        Self::try_acquire(app_data_dir, domain)?.ok_or_else(|| domain.busy_message().to_string())
     }
 
     /// Attempts to acquire a lock without waiting and distinguishes contention
