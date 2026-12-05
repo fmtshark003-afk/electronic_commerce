@@ -2473,6 +2473,28 @@ mod tests {
         }
         connection
             .execute(
+                "INSERT INTO media_assets
+                 (source_item_id, platform, media_type, relative_path, mime_type,
+                  byte_size, sha256, rights_confirmed)
+                 VALUES (?1, 'taobao', 'image', 'taobao/reviews/test/archived.jpg',
+                         'image/jpeg', 123,
+                         'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 1)",
+                [source_item_id],
+            )
+            .expect("archived media asset");
+        let asset_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_review_media
+                 (review_id, media_role, media_kind, source_url, status, media_asset_id, rights_confirmed)
+                 VALUES (?1, 'review_image', 'image', 'https://img.alicdn.com/archived.jpg',
+                         'saved', ?2, 1)",
+                params![review_id, asset_id],
+            )
+            .expect("saved media task");
+
+        connection
+            .execute(
                 "UPDATE taobao_review_media
                  SET updated_at = datetime('now', '-20 minutes')
                  WHERE status = 'downloading'",
@@ -2483,8 +2505,8 @@ mod tests {
 
         let all = super::list_collection_tasks(directory.path(), "all", None, None, 100, 0)
             .expect("all tasks");
-        assert_eq!(all.total, 6);
-        assert_eq!(all.tasks.len(), 6);
+        assert_eq!(all.total, 7);
+        assert_eq!(all.tasks.len(), 7);
 
         let failed_query = all
             .tasks
@@ -2514,6 +2536,22 @@ mod tests {
         assert!(retryable_media.can_retry);
         assert!(!retryable_media.requires_rights_confirmation);
 
+        let saved_media = all
+            .tasks
+            .iter()
+            .find(|task| task.task_type == "media_download" && task.status == "saved")
+            .expect("saved media task");
+        assert_eq!(saved_media.state, "completed");
+        assert_eq!(
+            saved_media.relative_path.as_deref(),
+            Some("taobao/reviews/test/archived.jpg")
+        );
+        assert_eq!(saved_media.byte_size, Some(123));
+        assert_eq!(saved_media.mime_type.as_deref(), Some("image/jpeg"));
+        assert_eq!(saved_media.source_host.as_deref(), Some("img.alicdn.com"));
+        assert!(saved_media.rights_confirmed);
+        assert!(!saved_media.can_retry);
+
         let blocked_media = all
             .tasks
             .iter()
@@ -2521,6 +2559,11 @@ mod tests {
             .expect("blocked media task");
         assert!(!blocked_media.can_retry);
         assert_eq!(blocked_media.state, "blocked");
+
+        let completed =
+            super::list_collection_tasks(directory.path(), "completed", None, None, 100, 0)
+                .expect("completed tasks");
+        assert_eq!(completed.total, 2);
 
         let active = super::list_collection_tasks(directory.path(), "active", None, None, 100, 0)
             .expect("active tasks");
