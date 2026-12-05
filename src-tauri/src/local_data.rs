@@ -492,6 +492,106 @@ mod tests {
     use std::time::{Duration, SystemTime};
     use tempfile::tempdir;
 
+    #[test]
+    fn workspace_switch_is_rejected_while_another_process_mutates_media() {
+        const TEST_NAME: &str =
+            "local_data::tests::workspace_switch_is_rejected_while_another_process_mutates_media";
+        const CHILD_DIR: &str = "ECW_WORKSPACE_SWITCH_CHILD_DIR";
+        const CHILD_SIGNAL: &str = "ECW_WORKSPACE_SWITCH_CHILD_SIGNAL";
+
+        if let Some(path) = std::env::var_os(CHILD_DIR) {
+            let directory = std::path::PathBuf::from(path);
+            let _permit = crate::taobao_media::MediaMutationPermit::acquire(&directory)
+                .expect("child process acquires media mutation permit");
+            let signal = std::env::var_os(CHILD_SIGNAL).expect("child signal path");
+            fs::write(signal, b"workspace-switch-blocked")
+                .expect("signal held media mutation permit");
+            std::thread::sleep(Duration::from_millis(900));
+            return;
+        }
+
+        let app_data = tempdir().expect("temporary app data directory");
+        let old_workspace = tempdir().expect("existing workspace directory");
+        let new_workspace = tempdir().expect("new workspace directory");
+        initialize_at(app_data.path(), false).expect("initialize test database");
+        let initial = set_workspace_directory_at(
+            app_data.path(),
+            old_workspace.path().to_str().expect("UTF-8 workspace path"),
+        )
+        .expect("set initial custom workspace");
+        assert_eq!(
+            initial.workspace_dir,
+            fs::canonicalize(old_workspace.path())
+                .expect("canonical old workspace")
+                .to_string_lossy()
+        );
+
+        let signal = app_data.path().join("workspace-switch-held");
+        let executable = std::env::current_exe().expect("test executable");
+        let mut child = std::process::Command::new(executable)
+            .args(["--exact", TEST_NAME, "--nocapture"])
+            .env(CHILD_DIR, app_data.path())
+            .env(CHILD_SIGNAL, &signal)
+            .spawn()
+            .expect("spawn second process holding media mutation permit");
+
+        let mut acquired = false;
+        for _ in 0..300 {
+            if signal.exists() {
+                acquired = true;
+                break;
+            }
+            if let Some(status) = child.try_wait().expect("poll child process") {
+                panic!("child exited before acquiring media permit: {status}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(acquired, "child process did not acquire media permit");
+
+        let error = set_workspace_directory_at(
+            app_data.path(),
+            new_workspace.path().to_str().expect("UTF-8 workspace path"),
+        )
+        .expect_err("workspace switch must be rejected while another process mutates media");
+        assert!(
+            error.contains("另一个应用进程正在处理媒体或素材目录"),
+            "unexpected workspace lock conflict: {error}"
+        );
+
+        let connection =
+            Connection::open(app_data.path().join("database/workbench.sqlite"))
+                .expect("open workspace settings database");
+        let stored_path: String = connection
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = 'workspace_dir'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("read unchanged workspace setting");
+        assert_eq!(
+            stored_path,
+            fs::canonicalize(old_workspace.path())
+                .expect("canonical old workspace")
+                .to_string_lossy()
+        );
+
+        let status = child.wait().expect("wait for media mutation process");
+        assert!(status.success(), "media mutation holder failed: {status}");
+
+        let switched = set_workspace_directory_at(
+            app_data.path(),
+            new_workspace.path().to_str().expect("UTF-8 workspace path"),
+        )
+        .expect("workspace switch succeeds after media lock is released");
+        assert!(switched.workspace_custom);
+        assert_eq!(
+            switched.workspace_dir,
+            fs::canonicalize(new_workspace.path())
+                .expect("canonical new workspace")
+                .to_string_lossy()
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn initialization_rejects_symlinked_database_directory_without_chmod_target() {
