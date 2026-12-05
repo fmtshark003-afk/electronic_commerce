@@ -126,13 +126,13 @@ jobs:
         shell: bash
         run: bash scripts/smoke-macos-install.sh
 
-      - name: Lint the feature-gated IPC integration target
-        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --features ipc-test --bin ipc-test-runner -- -D warnings
-
       - name: Build frontend for real Tauri IPC integration
         env:
           VITE_IPC_TEST: '1'
         run: npm run build
+
+      - name: Lint the feature-gated IPC integration target
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --features ipc-test --bin ipc-test-runner -- -D warnings
 
       - name: Build dedicated Tauri IPC runner
         run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release --features ipc-test --bin ipc-test-runner
