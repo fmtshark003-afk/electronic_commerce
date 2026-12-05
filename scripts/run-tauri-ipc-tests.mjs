@@ -60,15 +60,17 @@ function startApp(role, resultDir) {
   return { child, exit, output, role };
 }
 
-async function waitForFile(filePath, timeoutMs, app) {
+async function waitForFile(filePath, timeoutMs, apps = []) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (await exists(filePath)) return;
-    if (app && (app.child.exitCode !== null || app.child.signalCode !== null)) {
-      const result = await app.exit;
-      throw new Error(
-        app.role + " exited before creating " + filePath + ": " + JSON.stringify(result),
-      );
+    for (const app of apps) {
+      if (app.child.exitCode !== null || app.child.signalCode !== null) {
+        const result = await app.exit;
+        throw new Error(
+          app.role + " exited before creating " + filePath + ": " + JSON.stringify(result),
+        );
+      }
     }
     await sleep(50);
   }
@@ -76,12 +78,16 @@ async function waitForFile(filePath, timeoutMs, app) {
 }
 
 async function waitForExit(app, timeoutMs) {
-  return Promise.race([
-    app.exit,
-    sleep(timeoutMs).then(() => {
-      throw new Error(app.role + " did not exit within " + timeoutMs + "ms");
-    }),
-  ]);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(app.role + " did not exit within " + timeoutMs + "ms")),
+      timeoutMs,
+    );
+    app.exit.then((result) => {
+      clearTimeout(timer);
+      resolve(result);
+    });
+  });
 }
 
 async function readJson(filePath) {
@@ -98,7 +104,7 @@ async function main() {
   try {
     controller = startApp("controller", resultDir);
     const appDataFile = path.join(resultDir, "app-data-dir.txt");
-    await waitForFile(appDataFile, 60000, controller);
+    await waitForFile(appDataFile, 60000, [controller]);
     appDataDir = (await readFile(appDataFile, "utf8")).trim();
 
     if (path.basename(appDataDir).toLowerCase() !== identifier.toLowerCase()) {
@@ -108,11 +114,11 @@ async function main() {
     }
 
     const syncDir = path.join(appDataDir, "ipc-test-sync");
-    await waitForFile(path.join(syncDir, "fixture-ready"), 60000, controller);
+    await waitForFile(path.join(syncDir, "fixture-ready"), 60000, [controller]);
 
     worker = startApp("worker", resultDir);
     const crashRequest = path.join(syncDir, "crash-kill-requested");
-    await waitForFile(crashRequest, 90000, worker);
+    await waitForFile(crashRequest, 90000, [controller, worker]);
 
     if (controller.child.exitCode !== null || controller.child.signalCode !== null) {
       throw new Error("Controller exited before the forced-termination checkpoint");
