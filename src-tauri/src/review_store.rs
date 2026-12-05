@@ -2432,18 +2432,22 @@ mod tests {
             .expect("review row");
         let review_id = connection.last_insert_rowid();
 
-        for (status, error_code, rights_confirmed) in [
+        for (index, (status, error_code, rights_confirmed)) in [
             ("pending", None, 0_i64),
             ("failed", Some("media_download_failed"), 1_i64),
             ("blocked", Some("media_policy_blocked"), 0_i64),
             ("downloading", None, 1_i64),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let media_url = format!("https://img.alicdn.com/task-{index}.jpg");
             connection
                 .execute(
                     "INSERT INTO taobao_review_media
                      (review_id, media_role, media_kind, source_url, status, error_code, rights_confirmed)
-                     VALUES (?1, 'review_image', 'image', 'https://img.alicdn.com/test.jpg', ?2, ?3, ?4)",
-                    params![review_id, status, error_code, rights_confirmed],
+                     VALUES (?1, 'review_image', 'image', ?2, ?3, ?4, ?5)",
+                    params![review_id, media_url, status, error_code, rights_confirmed],
                 )
                 .expect("media task");
         }
