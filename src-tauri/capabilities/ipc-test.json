@@ -1,7 +1,0 @@
-{
-  "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "ipc-test",
-  "description": "Only the disposable two-instance IPC integration test window may invoke the test harness commands.",
-  "windows": ["ipc-test"],
-  "permissions": ["core:default"]
-}
