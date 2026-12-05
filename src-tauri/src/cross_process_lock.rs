@@ -127,8 +127,14 @@ mod tests {
     #[test]
     fn file_lock_is_exclusive_across_processes_and_releases_on_drop() {
         if let Some(path) = std::env::var_os(CHILD_LOCK_TEST_DIR) {
-            let result =
-                CrossProcessPermit::acquire(std::path::Path::new(&path), LockDomain::ReviewQuery);
+            let directory = std::path::Path::new(&path);
+            assert!(
+                CrossProcessPermit::try_acquire(directory, LockDomain::ReviewQuery)
+                    .expect("nonblocking lock attempt")
+                    .is_none(),
+                "a busy cross-process lock should be reported as contention"
+            );
+            let result = CrossProcessPermit::acquire(directory, LockDomain::ReviewQuery);
             let message = match result {
                 Err(message) => message,
                 Ok(_) => panic!("a child process must not bypass a held OS lock"),
