@@ -177,6 +177,8 @@ pub fn ipc_test_prepare(app: AppHandle) -> Result<IpcTestFixture, String> {
     let workspace = result_dir()?.join("workspace");
     std::fs::create_dir_all(&workspace)
         .map_err(|_| "无法创建 IPC 测试自定义素材目录".to_string())?;
+    let workspace = std::fs::canonicalize(&workspace)
+        .map_err(|_| "无法解析 IPC 测试自定义素材目录".to_string())?;
 
     let fixture = IpcTestFixture {
         item_id: TEST_ITEM_ID.to_string(),
