@@ -24,8 +24,8 @@ fn held_permit() -> &'static Mutex<Option<HeldPermit>> {
 }
 
 fn role() -> Result<String, String> {
-    let role = std::env::var("ECW_IPC_TEST_ROLE")
-        .map_err(|_| "缺少 IPC 测试进程角色".to_string())?;
+    let role =
+        std::env::var("ECW_IPC_TEST_ROLE").map_err(|_| "缺少 IPC 测试进程角色".to_string())?;
     if matches!(role.as_str(), "controller" | "worker") {
         Ok(role)
     } else {
@@ -43,8 +43,7 @@ fn result_dir() -> Result<PathBuf, String> {
     let path = std::env::var_os("ECW_IPC_TEST_RESULT_DIR")
         .map(PathBuf::from)
         .ok_or_else(|| "缺少 IPC 测试结果目录".to_string())?;
-    let metadata = std::fs::metadata(&path)
-        .map_err(|_| "IPC 测试结果目录不可用".to_string())?;
+    let metadata = std::fs::metadata(&path).map_err(|_| "IPC 测试结果目录不可用".to_string())?;
     if !metadata.is_dir() {
         return Err("IPC 测试结果路径不是文件夹".to_string());
     }
@@ -88,8 +87,8 @@ fn write_marker(app: &AppHandle, marker: &str) -> Result<(), String> {
 }
 
 fn write_report(path: &Path, report: &Value) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(report)
-        .map_err(|_| "无法序列化 IPC 测试结果".to_string())?;
+    let bytes =
+        serde_json::to_vec_pretty(report).map_err(|_| "无法序列化 IPC 测试结果".to_string())?;
     if bytes.len() > 256 * 1024 {
         return Err("IPC 测试结果超过 256 KiB 限制".to_string());
     }
@@ -185,8 +184,8 @@ pub fn ipc_test_prepare(app: AppHandle) -> Result<IpcTestFixture, String> {
         item_input: format!("https://item.taobao.com/item.htm?id={TEST_ITEM_ID}"),
         workspace_dir: workspace.to_string_lossy().into_owned(),
     };
-    let fixture_bytes = serde_json::to_vec(&fixture)
-        .map_err(|_| "无法序列化 IPC 测试夹具".to_string())?;
+    let fixture_bytes =
+        serde_json::to_vec(&fixture).map_err(|_| "无法序列化 IPC 测试夹具".to_string())?;
     std::fs::write(result_dir()?.join("fixture.json"), fixture_bytes)
         .map_err(|_| "无法保存 IPC 测试夹具".to_string())?;
     Ok(fixture)
@@ -241,7 +240,9 @@ pub fn ipc_test_hold_lock(app: AppHandle, domain: String) -> Result<(), String> 
             "query-lock-held",
         ),
         "media" => (
-            HeldPermit::Media(MediaMutationPermit::acquire(Path::new(&local.app_data_dir))?),
+            HeldPermit::Media(MediaMutationPermit::acquire(Path::new(
+                &local.app_data_dir,
+            ))?),
             "media-lock-held",
         ),
         _ => return Err("IPC 测试锁类型无效".to_string()),
