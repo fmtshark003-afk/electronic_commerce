@@ -269,6 +269,9 @@ fn list_collection_tasks(
     // is available; otherwise preserve the current running state for this read.
     let recovery_permit =
         taobao_media::MediaMutationPermit::try_acquire(Path::new(&local.app_data_dir))?;
+    if recovery_permit.is_some() {
+        review_store::recover_stale_media_downloads(Path::new(&local.app_data_dir))?;
+    }
     review_store::list_collection_tasks(
         Path::new(&local.app_data_dir),
         status_filter.as_deref().unwrap_or("all"),
@@ -276,7 +279,6 @@ fn list_collection_tasks(
         search.as_deref(),
         limit.unwrap_or(50),
         offset.unwrap_or(0),
-        recovery_permit.is_some(),
     )
 }
 
