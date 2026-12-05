@@ -1,10 +1,10 @@
 mod credential_store;
 mod cross_process_lock;
 mod file_store;
-mod local_data;
-mod logging;
 #[cfg(feature = "ipc-test")]
 mod ipc_test;
+mod local_data;
+mod logging;
 mod review_store;
 mod taobao_item;
 mod taobao_media;
