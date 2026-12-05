@@ -84,7 +84,18 @@ pub fn set_workspace_directory(
     app: &AppHandle,
     selected_path: &str,
 ) -> Result<LocalDataStatus, String> {
-    let current = initialize(app)?;
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "无法确定应用本地数据目录".to_string())?;
+    set_workspace_directory_at(&app_data_dir, selected_path)
+}
+
+fn set_workspace_directory_at(
+    app_data_dir: &Path,
+    selected_path: &str,
+) -> Result<LocalDataStatus, String> {
+    let current = initialize_at(app_data_dir, true)?;
     let _media_permit =
         CrossProcessPermit::acquire(Path::new(&current.app_data_dir), LockDomain::MediaMutation)?;
     let app_data_dir =
@@ -131,11 +142,19 @@ pub fn set_workspace_directory(
 
     drop(connection);
     drop(database_permit);
-    initialize_for_media_operation(app)
+    initialize_at(&app_data_dir, false)
 }
 
 pub fn reset_workspace_directory(app: &AppHandle) -> Result<LocalDataStatus, String> {
-    let current = initialize(app)?;
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "无法确定应用本地数据目录".to_string())?;
+    reset_workspace_directory_at(&app_data_dir)
+}
+
+fn reset_workspace_directory_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
+    let current = initialize_at(app_data_dir, true)?;
     let _media_permit =
         CrossProcessPermit::acquire(Path::new(&current.app_data_dir), LockDomain::MediaMutation)?;
     let app_data_dir = Path::new(&current.app_data_dir);
@@ -152,7 +171,7 @@ pub fn reset_workspace_directory(app: &AppHandle) -> Result<LocalDataStatus, Str
         .map_err(|_| "无法恢复默认素材目录设置".to_string())?;
     drop(connection);
     drop(database_permit);
-    initialize_for_media_operation(app)
+    initialize_at(app_data_dir, false)
 }
 
 fn initialize_at(
@@ -467,7 +486,7 @@ fn set_private_file(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_migrations, initialize_at, resolve_workspace_directory};
+    use super::{\n        apply_migrations, initialize_at, resolve_workspace_directory, set_workspace_directory_at,\n    };
     use rusqlite::Connection;
     use std::fs;
     use std::time::{Duration, SystemTime};
