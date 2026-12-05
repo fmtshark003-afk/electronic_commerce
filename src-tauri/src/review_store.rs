@@ -2536,7 +2536,13 @@ mod tests {
         drop(connection);
 
         let read_only = super::list_collection_tasks(
-            directory.path(), "all", None, None, 100, 0, false
+            directory.path(),
+            "all",
+            None,
+            None,
+            100,
+            0,
+            false,
         )
         .expect("read tasks while media mutation is active");
         let still_running = read_only
@@ -2546,8 +2552,9 @@ mod tests {
             .expect("unrecovered downloading task");
         assert_eq!(still_running.state, "running");
 
-        let all = super::list_collection_tasks(directory.path(), "all", None, None, 100, 0, true)
-            .expect("all tasks with stale recovery");
+        let all =
+            super::list_collection_tasks(directory.path(), "all", None, None, 100, 0, true)
+                .expect("all tasks with stale recovery");
         assert_eq!(all.total, 9);
         assert_eq!(all.tasks.len(), 9);
 
@@ -2600,9 +2607,16 @@ mod tests {
             "tmall"
         );
 
-        let tmall_tasks =
-            super::list_collection_tasks(directory.path(), "all", Some("tmall"), None, 100, 0, true)
-                .expect("tmall tasks");
+        let tmall_tasks = super::list_collection_tasks(
+            directory.path(),
+            "all",
+            Some("tmall"),
+            None,
+            100,
+            0,
+            true,
+        )
+        .expect("tmall tasks");
         assert_eq!(tmall_tasks.total, 1);
         assert_eq!(tmall_tasks.tasks[0].product_id, "987654");
 
@@ -2646,13 +2660,28 @@ mod tests {
         assert!(!blocked_media.can_retry);
         assert_eq!(blocked_media.state, "blocked");
 
-        let completed =
-            super::list_collection_tasks(directory.path(), "completed", None, None, 100, 0, true)
-                .expect("completed tasks");
+        let completed = super::list_collection_tasks(
+            directory.path(),
+            "completed",
+            None,
+            None,
+            100,
+            0,
+            true,
+        )
+        .expect("completed tasks");
         assert_eq!(completed.total, 2);
 
-        let active = super::list_collection_tasks(directory.path(), "active", None, None, 100, 0, true)
-            .expect("active tasks");
+        let active = super::list_collection_tasks(
+            directory.path(),
+            "active",
+            None,
+            None,
+            100,
+            0,
+            true,
+        )
+        .expect("active tasks");
         assert_eq!(active.total, 1);
 
         let interrupted = all
@@ -2666,8 +2695,16 @@ mod tests {
         assert_eq!(interrupted.state, "failed");
         assert!(interrupted.can_retry);
 
-        let failed = super::list_collection_tasks(directory.path(), "failed", None, None, 100, 0, true)
-            .expect("failed tasks");
+        let failed = super::list_collection_tasks(
+            directory.path(),
+            "failed",
+            None,
+            None,
+            100,
+            0,
+            true,
+        )
+        .expect("failed tasks");
         assert_eq!(failed.total, 4);
 
         let page = super::list_collection_tasks(
