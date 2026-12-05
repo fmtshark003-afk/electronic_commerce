@@ -1475,5 +1475,4 @@ mod tests {
             .expect("foreign key check");
         assert_eq!(violations, 0);
     }
-
 }
