@@ -511,8 +511,16 @@ async function loadCollectionTasks(resetOffset = false) {
     collectionTasks.value = page.tasks;
     collectionTaskTotal.value = page.total;
     collectionTaskOffset.value = page.offset;
-  } catch {
-    collectionTasksError.value = "读取本地任务失败，请检查数据库状态后重试。";
+  } catch (error) {
+    const message = error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "";
+    collectionTasksError.value = message.includes("正在处理媒体")
+      || message.includes("已有媒体数据操作")
+      ? "媒体下载或素材校验正在进行，请稍后刷新任务。"
+      : "读取本地任务失败，请检查数据库状态后重试。";
   } finally {
     collectionTasksBusy.value = false;
   }
