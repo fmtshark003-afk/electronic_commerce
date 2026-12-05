@@ -815,6 +815,26 @@ mod tests {
         let mut child = spawn_permit_holder(TEST_NAME, app_data.path(), "media");
         wait_for_permit_holder(&mut child, &app_data.path().join("media-held"));
 
+        let recovery_permit = MediaMutationPermit::try_acquire(app_data.path())
+            .expect("best-effort media permit check");
+        assert!(
+            recovery_permit.is_none(),
+            "task listing must not acquire recovery permission while another process downloads"
+        );
+        let task_page = crate::review_store::list_collection_tasks(
+            app_data.path(),
+            "all",
+            Some("taobao"),
+            Some(&item.item_id),
+            20,
+            0,
+        )
+        .expect("read collection tasks while media download lock is held");
+        assert!(
+            task_page.tasks.iter().any(|task| task.status == "downloading"),
+            "read-only task listing must preserve and expose the live download state"
+        );
+
         let error = delete_review_history(app_data.path(), &item)
             .expect_err("history deletion must not race a live media download process");
         assert!(error.contains("另一个应用进程正在处理媒体"));
