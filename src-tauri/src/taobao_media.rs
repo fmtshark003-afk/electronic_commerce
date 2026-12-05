@@ -831,7 +831,10 @@ mod tests {
         )
         .expect("read collection tasks while media download lock is held");
         assert!(
-            task_page.tasks.iter().any(|task| task.status == "downloading"),
+            task_page
+                .tasks
+                .iter()
+                .any(|task| task.status == "downloading"),
             "read-only task listing must preserve and expose the live download state"
         );
 
