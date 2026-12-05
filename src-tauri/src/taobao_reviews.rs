@@ -265,6 +265,8 @@ mod tests {
     use super::{MAX_RESPONSE_BYTES, TopQueryPermit, http_status_error, parse_review_response};
     use reqwest::StatusCode;
 
+    static PERMIT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn parses_official_wrapped_main_review_append_photos_and_videos() {
         let body = r#"{
@@ -357,6 +359,7 @@ mod tests {
 
     #[test]
     fn permits_only_one_top_query_at_a_time_and_releases_after_completion() {
+        let _guard = PERMIT_TEST_LOCK.lock().expect("serialize TOP permit tests");
         let directory = tempfile::tempdir().expect("app data directory");
         std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
         let first = TopQueryPermit::acquire(directory.path()).expect("first query permit");
@@ -379,5 +382,61 @@ mod tests {
     fn rejects_invalid_and_oversized_json() {
         assert!(parse_review_response(b"not-json").is_err());
         assert!(parse_review_response(&vec![b' '; MAX_RESPONSE_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn top_query_permit_blocks_a_second_process_using_the_same_app_data_dir() {
+        let _guard = PERMIT_TEST_LOCK.lock().expect("serialize TOP permit tests");
+        const CHILD_DIR: &str = "ECW_TOP_QUERY_CHILD_APP_DATA";
+        const CHILD_SIGNAL: &str = "ECW_TOP_QUERY_CHILD_SIGNAL";
+        if let Some(path) = std::env::var_os(CHILD_DIR) {
+            let _permit = TopQueryPermit::acquire(std::path::Path::new(&path))
+                .expect("child process acquires TOP query permit");
+            let signal = std::env::var_os(CHILD_SIGNAL).expect("child signal path");
+            std::fs::write(signal, b"top-query-held").expect("signal held query permit");
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            return;
+        }
+
+        let directory = tempfile::tempdir().expect("shared app data directory");
+        std::fs::create_dir_all(directory.path().join("database"))
+            .expect("create shared database directory");
+        let signal = directory.path().join("top-query-held");
+        let executable = std::env::current_exe().expect("test executable");
+        let mut child = std::process::Command::new(executable)
+            .args([
+                "--exact",
+                "taobao_reviews::tests::top_query_permit_blocks_a_second_process_using_the_same_app_data_dir",
+                "--nocapture",
+            ])
+            .env(CHILD_DIR, directory.path())
+            .env(CHILD_SIGNAL, &signal)
+            .spawn()
+            .expect("spawn second application process");
+
+        let mut acquired = false;
+        for _ in 0..200 {
+            if signal.exists() {
+                acquired = true;
+                break;
+            }
+            if let Some(status) = child.try_wait().expect("poll child process") {
+                panic!("child exited before acquiring TOP query permit: {status}");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(acquired, "child process did not acquire TOP query permit");
+
+        let competing = TopQueryPermit::acquire(directory.path());
+        assert!(
+            competing.is_err(),
+            "a second process must not start a TOP query while the first holds the permit"
+        );
+        let status = child.wait().expect("wait for child query process");
+        assert!(status.success(), "child TOP query process failed: {status}");
+
+        let recovered = TopQueryPermit::acquire(directory.path())
+            .expect("TOP query permit must be available after child exits");
+        drop(recovered);
     }
 }

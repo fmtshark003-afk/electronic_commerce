@@ -84,7 +84,18 @@ pub fn set_workspace_directory(
     app: &AppHandle,
     selected_path: &str,
 ) -> Result<LocalDataStatus, String> {
-    let current = initialize(app)?;
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "无法确定应用本地数据目录".to_string())?;
+    set_workspace_directory_at(&app_data_dir, selected_path)
+}
+
+fn set_workspace_directory_at(
+    app_data_dir: &Path,
+    selected_path: &str,
+) -> Result<LocalDataStatus, String> {
+    let current = initialize_at(app_data_dir, true)?;
     let _media_permit =
         CrossProcessPermit::acquire(Path::new(&current.app_data_dir), LockDomain::MediaMutation)?;
     let app_data_dir =
@@ -131,11 +142,19 @@ pub fn set_workspace_directory(
 
     drop(connection);
     drop(database_permit);
-    initialize_for_media_operation(app)
+    initialize_at(&app_data_dir, false)
 }
 
 pub fn reset_workspace_directory(app: &AppHandle) -> Result<LocalDataStatus, String> {
-    let current = initialize(app)?;
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "无法确定应用本地数据目录".to_string())?;
+    reset_workspace_directory_at(&app_data_dir)
+}
+
+fn reset_workspace_directory_at(app_data_dir: &Path) -> Result<LocalDataStatus, String> {
+    let current = initialize_at(app_data_dir, true)?;
     let _media_permit =
         CrossProcessPermit::acquire(Path::new(&current.app_data_dir), LockDomain::MediaMutation)?;
     let app_data_dir = Path::new(&current.app_data_dir);
@@ -152,7 +171,7 @@ pub fn reset_workspace_directory(app: &AppHandle) -> Result<LocalDataStatus, Str
         .map_err(|_| "无法恢复默认素材目录设置".to_string())?;
     drop(connection);
     drop(database_permit);
-    initialize_for_media_operation(app)
+    initialize_at(app_data_dir, false)
 }
 
 fn initialize_at(
@@ -467,11 +486,114 @@ fn set_private_file(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_migrations, initialize_at, resolve_workspace_directory};
+    use super::{
+        apply_migrations, initialize_at, resolve_workspace_directory, set_workspace_directory_at,
+    };
     use rusqlite::Connection;
     use std::fs;
     use std::time::{Duration, SystemTime};
     use tempfile::tempdir;
+
+    #[test]
+    fn workspace_switch_is_rejected_while_another_process_mutates_media() {
+        const TEST_NAME: &str =
+            "local_data::tests::workspace_switch_is_rejected_while_another_process_mutates_media";
+        const CHILD_DIR: &str = "ECW_WORKSPACE_SWITCH_CHILD_DIR";
+        const CHILD_SIGNAL: &str = "ECW_WORKSPACE_SWITCH_CHILD_SIGNAL";
+
+        if let Some(path) = std::env::var_os(CHILD_DIR) {
+            let directory = std::path::PathBuf::from(path);
+            let _permit = crate::taobao_media::MediaMutationPermit::acquire(&directory)
+                .expect("child process acquires media mutation permit");
+            let signal = std::env::var_os(CHILD_SIGNAL).expect("child signal path");
+            fs::write(signal, b"workspace-switch-blocked")
+                .expect("signal held media mutation permit");
+            std::thread::sleep(Duration::from_millis(900));
+            return;
+        }
+
+        let app_data = tempdir().expect("temporary app data directory");
+        let old_workspace = tempdir().expect("existing workspace directory");
+        let new_workspace = tempdir().expect("new workspace directory");
+        initialize_at(app_data.path(), false).expect("initialize test database");
+        let initial = set_workspace_directory_at(
+            app_data.path(),
+            old_workspace.path().to_str().expect("UTF-8 workspace path"),
+        )
+        .expect("set initial custom workspace");
+        assert_eq!(
+            initial.workspace_dir,
+            fs::canonicalize(old_workspace.path())
+                .expect("canonical old workspace")
+                .to_string_lossy()
+                .into_owned()
+        );
+
+        let signal = app_data.path().join("workspace-switch-held");
+        let executable = std::env::current_exe().expect("test executable");
+        let mut child = std::process::Command::new(executable)
+            .args(["--exact", TEST_NAME, "--nocapture"])
+            .env(CHILD_DIR, app_data.path())
+            .env(CHILD_SIGNAL, &signal)
+            .spawn()
+            .expect("spawn second process holding media mutation permit");
+
+        let mut acquired = false;
+        for _ in 0..300 {
+            if signal.exists() {
+                acquired = true;
+                break;
+            }
+            if let Some(status) = child.try_wait().expect("poll child process") {
+                panic!("child exited before acquiring media permit: {status}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(acquired, "child process did not acquire media permit");
+
+        let error = set_workspace_directory_at(
+            app_data.path(),
+            new_workspace.path().to_str().expect("UTF-8 workspace path"),
+        )
+        .expect_err("workspace switch must be rejected while another process mutates media");
+        assert!(
+            error.contains("另一个应用进程正在处理媒体或素材目录"),
+            "unexpected workspace lock conflict: {error}"
+        );
+
+        let connection = Connection::open(app_data.path().join("database/workbench.sqlite"))
+            .expect("open workspace settings database");
+        let stored_path: String = connection
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = 'workspace_dir'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("read unchanged workspace setting");
+        assert_eq!(
+            stored_path,
+            fs::canonicalize(old_workspace.path())
+                .expect("canonical old workspace")
+                .to_string_lossy()
+        );
+
+        let status = child.wait().expect("wait for media mutation process");
+        assert!(status.success(), "media mutation holder failed: {status}");
+
+        let switched = set_workspace_directory_at(
+            app_data.path(),
+            new_workspace.path().to_str().expect("UTF-8 workspace path"),
+        )
+        .expect("workspace switch succeeds after media lock is released");
+        assert!(switched.workspace_custom);
+        assert_eq!(
+            switched.workspace_dir,
+            fs::canonicalize(new_workspace.path())
+                .expect("canonical new workspace")
+                .to_string_lossy()
+                .into_owned()
+        );
+    }
 
     #[cfg(unix)]
     #[test]
@@ -1189,5 +1311,314 @@ mod tests {
         );
         assert!(!custom);
         assert!(warning.is_some());
+    }
+
+    #[test]
+    fn v6_full_user_data_fixture_migrates_atomically_and_preserves_archive_links() {
+        use rusqlite::params;
+
+        let app_data = tempdir().expect("app data directory");
+        let custom_workspace = tempdir().expect("external custom workspace");
+        let media_path = custom_workspace.path().join("assets/taobao/123/review.jpg");
+        fs::create_dir_all(media_path.parent().expect("media parent"))
+            .expect("create media directory");
+        fs::write(&media_path, b"fixture-media-content").expect("write fixture media");
+
+        let database_path = app_data.path().join("database/workbench.sqlite");
+        fs::create_dir_all(database_path.parent().expect("database parent"))
+            .expect("create database directory");
+        let mut connection = Connection::open(&database_path).expect("open fixture database");
+        connection
+            .execute_batch("PRAGMA foreign_keys = ON;")
+            .expect("enable foreign keys");
+        apply_migrations(&mut connection).expect("create current schema");
+        connection
+            .execute("DELETE FROM schema_migrations WHERE version = 7", [])
+            .expect("downgrade fixture marker to v6");
+
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url, title)
+                 VALUES ('taobao', '123', 'https://item.taobao.com/item.htm?id=123', '脱敏迁移夹具')",
+                [],
+            )
+            .expect("insert source item");
+        let source_item_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_review_queries
+                 (source_item_id, status, returned_count, inserted_count)
+                 VALUES (?1, 'success', 1, 1)",
+                [source_item_id],
+            )
+            .expect("insert query history");
+        connection
+            .execute(
+                "INSERT INTO taobao_reviews
+                 (source_item_id, review_fingerprint, user_nick, sku_text,
+                  review_word_content, raw_json)
+                 VALUES (?1, 'legacy-v6-fingerprint', 'fixture-buyer',
+                         'fixture-sku', 'fixture-review',
+                         ?2)",
+                params![
+                    source_item_id,
+                    r#"{"item_id":"123","sku_text":"fixture-sku","review_word_content":"fixture-review","user_nick":"fixture-buyer","head_pic_url":"https://avatar.invalid/fixture.jpg","review_date":null,"review_pic_path_list":null,"append":null,"video_list":null}"#
+                ],
+            )
+            .expect("insert legacy v6 review");
+        let review_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_reviews
+                 (source_item_id, review_fingerprint, user_nick, sku_text,
+                  review_word_content, raw_json)
+                 VALUES (?1, 'legacy-v6-duplicate-fingerprint', 'second-fixture-buyer',
+                         'fixture-sku', 'fixture-review',
+                         ?2)",
+                params![
+                    source_item_id,
+                    r#"{"item_id":"123","sku_text":"fixture-sku","review_word_content":"fixture-review","user_nick":"second-fixture-buyer","head_pic_url":"https://avatar.invalid/second.jpg","review_date":null,"review_pic_path_list":null,"append":null,"video_list":null}"#
+                ],
+            )
+            .expect("insert duplicate legacy v6 review");
+        let duplicate_review_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO media_assets
+                 (source_item_id, platform, media_type, relative_path, original_url,
+                  mime_type, byte_size, sha256, rights_confirmed, rights_confirmed_at,
+                  integrity_status, integrity_checked_at)
+                 VALUES (?1, 'taobao', 'image', 'assets/taobao/123/review.jpg',
+                         'https://img.alicdn.com/fixture.jpg', 'image/jpeg', 21,
+                         ?2, 1, '2026-12-05 00:00:00', 'verified', '2026-12-05 00:00:00')",
+                params![source_item_id, "a".repeat(64)],
+            )
+            .expect("insert archived media asset");
+        let media_asset_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_review_media
+                 (review_id, media_role, media_kind, source_url, status,
+                  media_asset_id, rights_confirmed, rights_confirmed_at)
+                 VALUES (?1, 'review_image', 'image',
+                         'https://img.alicdn.com/fixture.jpg', 'saved', ?2, 1,
+                         '2026-12-05 00:00:00')",
+                params![review_id, media_asset_id],
+            )
+            .expect("link archived media to review");
+        connection
+            .execute(
+                "INSERT INTO app_settings(key, value)
+                 VALUES ('workspace_dir', ?1)",
+                [custom_workspace.path().to_string_lossy().into_owned()],
+            )
+            .expect("persist custom workspace");
+        connection
+            .execute_batch(
+                "CREATE TRIGGER inject_v7_migration_failure
+                 BEFORE UPDATE ON taobao_reviews
+                 BEGIN
+                    SELECT RAISE(ABORT, 'injected v7 migration failure');
+                 END;",
+            )
+            .expect("install failure injection trigger");
+        drop(connection);
+
+        // The v7 migration must roll back all of its writes and leave the
+        // database at v6 so a later retry can safely complete.
+        let failed = initialize_at(app_data.path(), false);
+        assert!(failed.is_err(), "injected migration failure must surface");
+        let connection = Connection::open(&database_path).expect("reopen failed fixture");
+        let version: i64 = connection
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
+            .expect("read rolled-back schema version");
+        let (legacy_fingerprint, legacy_nick): (String, Option<String>) = connection
+            .query_row(
+                "SELECT review_fingerprint, user_nick FROM taobao_reviews WHERE id = ?1",
+                [review_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("read rolled-back review");
+        assert_eq!(version, 6);
+        assert_eq!(legacy_fingerprint, "legacy-v6-fingerprint");
+        assert_eq!(legacy_nick.as_deref(), Some("fixture-buyer"));
+        connection
+            .execute_batch("DROP TRIGGER inject_v7_migration_failure;")
+            .expect("remove failure injection trigger");
+        drop(connection);
+
+        let status =
+            initialize_at(app_data.path(), false).expect("retry migration after injected failure");
+        assert_eq!(status.schema_version, 7);
+        assert!(status.workspace_custom);
+        assert_eq!(
+            fs::canonicalize(&status.workspace_dir).expect("canonical workspace"),
+            fs::canonicalize(custom_workspace.path()).expect("canonical custom workspace")
+        );
+        assert_eq!(
+            fs::read(&media_path).expect("read archived media"),
+            b"fixture-media-content"
+        );
+
+        let connection = Connection::open(&database_path).expect("open migrated database");
+        let (review_count, query_count, media_link_count, asset_count, nick, raw_json, fingerprint):
+            (i64, i64, i64, i64, Option<String>, String, String) = connection
+            .query_row(
+                "SELECT
+                    (SELECT COUNT(*) FROM taobao_reviews),
+                    (SELECT COUNT(*) FROM taobao_review_queries),
+                    (SELECT COUNT(*) FROM taobao_review_media),
+                    (SELECT COUNT(*) FROM media_assets),
+                    r.user_nick, r.raw_json, r.review_fingerprint
+                 FROM taobao_reviews r WHERE r.id = ?1",
+                [review_id],
+                |row| Ok((
+                    row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?,
+                    row.get(4)?, row.get(5)?, row.get(6)?
+                )),
+            )
+            .expect("read migrated archive");
+        assert_eq!(
+            (review_count, query_count, media_link_count, asset_count),
+            (2, 1, 1, 1)
+        );
+        assert!(nick.is_none());
+        assert_eq!(fingerprint.len(), 64);
+        assert!(fingerprint.chars().all(|ch| ch.is_ascii_hexdigit()));
+        let duplicate_fingerprint: String = connection
+            .query_row(
+                "SELECT review_fingerprint FROM taobao_reviews WHERE id = ?1",
+                [duplicate_review_id],
+                |row| row.get(0),
+            )
+            .expect("read duplicate migrated fingerprint");
+        assert!(duplicate_fingerprint.starts_with("legacy-duplicate-"));
+        assert_ne!(fingerprint, duplicate_fingerprint);
+        let sanitized: serde_json::Value =
+            serde_json::from_str(&raw_json).expect("valid migrated review JSON");
+        assert!(sanitized.get("user_nick").is_none());
+        assert!(sanitized.get("head_pic_url").is_none());
+
+        let (linked_asset, media_status, rights_confirmed): (Option<i64>, String, i64) = connection
+            .query_row(
+                "SELECT media_asset_id, status, rights_confirmed
+                 FROM taobao_review_media WHERE review_id = ?1",
+                [review_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("read preserved media relation");
+        assert_eq!(linked_asset, Some(media_asset_id));
+        assert_eq!(media_status, "saved");
+        assert_eq!(rights_confirmed, 1);
+
+        let integrity: String = connection
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .expect("SQLite integrity check");
+        assert_eq!(integrity, "ok");
+        let foreign_key_violations: i64 = connection
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })
+            .expect("foreign key check");
+        assert_eq!(foreign_key_violations, 0);
+    }
+
+    #[test]
+    fn concurrent_processes_initialize_the_same_v6_database_once() {
+        const CHILD_APP_DATA: &str = "ECW_V6_CONCURRENT_INIT_APP_DATA";
+        if let Some(path) = std::env::var_os(CHILD_APP_DATA) {
+            initialize_at(std::path::Path::new(&path), false)
+                .expect("child process initializes shared v6 database");
+            return;
+        }
+
+        let app_data = tempdir().expect("shared app data directory");
+        let database_dir = app_data.path().join("database");
+        fs::create_dir_all(&database_dir).expect("database directory");
+        let database_path = database_dir.join("workbench.sqlite");
+        let mut connection = Connection::open(&database_path).expect("create v6 database");
+        apply_migrations(&mut connection).expect("create schema");
+        connection
+            .execute("DELETE FROM schema_migrations WHERE version = 7", [])
+            .expect("mark fixture as v6");
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('taobao', 'concurrent-123',
+                         'https://item.taobao.com/item.htm?id=123')",
+                [],
+            )
+            .expect("insert source item");
+        let source_item_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_reviews
+                 (source_item_id, review_fingerprint, user_nick, raw_json)
+                 VALUES (?1, 'legacy-concurrent', 'fixture-buyer',
+                         '{\"item_id\":\"123\",\"review_word_content\":\"concurrent\",\"user_nick\":\"fixture-buyer\"}')",
+                [source_item_id],
+            )
+            .expect("insert legacy review");
+        drop(connection);
+
+        let test_executable = std::env::current_exe().expect("test executable");
+        let spawn_child = || {
+            std::process::Command::new(&test_executable)
+                .args([
+                    "--exact",
+                    "local_data::tests::concurrent_processes_initialize_the_same_v6_database_once",
+                    "--nocapture",
+                ])
+                .env(CHILD_APP_DATA, app_data.path())
+                .spawn()
+                .expect("spawn independent initialization process")
+        };
+        let first = spawn_child();
+        let second = spawn_child();
+        let first_output = first.wait_with_output().expect("wait for first process");
+        let second_output = second.wait_with_output().expect("wait for second process");
+        assert!(
+            first_output.status.success(),
+            "first process failed: {}{}",
+            String::from_utf8_lossy(&first_output.stdout),
+            String::from_utf8_lossy(&first_output.stderr)
+        );
+        assert!(
+            second_output.status.success(),
+            "second process failed: {}{}",
+            String::from_utf8_lossy(&second_output.stdout),
+            String::from_utf8_lossy(&second_output.stderr)
+        );
+
+        let connection = Connection::open(&database_path).expect("open concurrently migrated DB");
+        let version: i64 = connection
+            .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
+            .expect("read final schema version");
+        let (review_count, nick, fingerprint): (i64, Option<String>, String) = connection
+            .query_row(
+                "SELECT COUNT(*), MAX(user_nick), MAX(review_fingerprint)
+                 FROM taobao_reviews",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("read final review state");
+        assert_eq!(version, 7);
+        assert_eq!(review_count, 1);
+        assert!(nick.is_none());
+        assert_eq!(fingerprint.len(), 64);
+        let integrity: String = connection
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .expect("integrity check");
+        assert_eq!(integrity, "ok");
+        let violations: i64 = connection
+            .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })
+            .expect("foreign key check");
+        assert_eq!(violations, 0);
     }
 }
