@@ -13,7 +13,8 @@
     "preview": "vite preview",
     "icon": "tauri icon src-tauri/icons/source.svg",
     "tauri": "tauri",
-    "test:unit": "node --test tests/taobao-item.test.mjs tests/collection-task.test.mjs"
+    "test:unit": "node --test tests/taobao-item.test.mjs tests/collection-task.test.mjs",
+    "test:ipc": "node scripts/run-tauri-ipc-tests.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
