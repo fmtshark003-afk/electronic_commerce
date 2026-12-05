@@ -524,6 +524,7 @@ mod tests {
             fs::canonicalize(old_workspace.path())
                 .expect("canonical old workspace")
                 .to_string_lossy()
+                .into_owned()
         );
 
         let signal = app_data.path().join("workspace-switch-held");
@@ -589,6 +590,7 @@ mod tests {
             fs::canonicalize(new_workspace.path())
                 .expect("canonical new workspace")
                 .to_string_lossy()
+                .into_owned()
         );
     }
 
