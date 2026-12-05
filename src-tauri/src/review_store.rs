@@ -28,6 +28,44 @@ pub struct ReviewQueryHistory {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CollectionTask {
+    pub id: String,
+    pub task_type: String,
+    pub platform: String,
+    pub product_id: String,
+    pub status: String,
+    pub state: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub error_code: Option<String>,
+    pub error_message: Option<String>,
+    pub returned_count: usize,
+    pub inserted_count: usize,
+    pub media_id: Option<i64>,
+    pub review_id: Option<i64>,
+    pub media_role: Option<String>,
+    pub media_kind: Option<String>,
+    pub relative_path: Option<String>,
+    pub byte_size: Option<i64>,
+    pub mime_type: Option<String>,
+    pub rights_confirmed: bool,
+    pub retry_input: Option<String>,
+    pub source_host: Option<String>,
+    pub can_retry: bool,
+    pub requires_rights_confirmation: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionTaskPage {
+    pub tasks: Vec<CollectionTask>,
+    pub total: usize,
+    pub limit: usize,
+    pub offset: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ReviewMediaRecord {
     pub id: i64,
     pub review_id: i64,
@@ -541,6 +579,233 @@ pub fn record_failure(
         .commit()
         .map_err(|_| "无法提交评价失败记录".to_string())?;
     Ok(())
+}
+
+const COLLECTION_TASKS_CTE: &str = r#"
+    SELECT
+        'review-query-' || q.id AS id,
+        'review_query' AS task_type,
+        s.platform AS platform,
+        s.external_id AS product_id,
+        q.status AS status,
+        CASE q.status
+            WHEN 'success' THEN 'completed'
+            WHEN 'empty' THEN 'empty'
+            ELSE 'failed'
+        END AS state,
+        q.created_at AS created_at,
+        q.created_at AS updated_at,
+        CASE WHEN q.status = 'failed' THEN 'review_query_failed' END AS error_code,
+        CASE WHEN q.status = 'failed'
+             THEN '评价查询失败。请检查淘宝开放平台凭证、source、接口权限和网络后重试。'
+        END AS error_message,
+        q.returned_count AS returned_count,
+        q.inserted_count AS inserted_count,
+        NULL AS media_id,
+        NULL AS review_id,
+        NULL AS media_role,
+        NULL AS media_kind,
+        NULL AS relative_path,
+        NULL AS byte_size,
+        NULL AS mime_type,
+        1 AS rights_confirmed,
+        s.source_url AS retry_input,
+        NULL AS source_host
+    FROM taobao_review_queries q
+    JOIN source_items s ON s.id = q.source_item_id
+
+    UNION ALL
+
+    SELECT
+        'review-media-' || m.id AS id,
+        'media_download' AS task_type,
+        s.platform AS platform,
+        s.external_id AS product_id,
+        m.status AS status,
+        CASE m.status
+            WHEN 'saved' THEN 'completed'
+            WHEN 'downloading' THEN 'running'
+            WHEN 'blocked' THEN 'blocked'
+            WHEN 'pending' THEN 'pending'
+            ELSE 'failed'
+        END AS state,
+        m.created_at AS created_at,
+        m.updated_at AS updated_at,
+        CASE
+            WHEN m.status = 'failed' AND m.error_code IN (
+                'media_download_interrupted', 'media_download_failed',
+                'media_local_write_failed', 'media_database_commit_failed',
+                'media_file_missing', 'media_file_corrupt'
+            ) THEN m.error_code
+            WHEN m.status = 'blocked' THEN 'media_policy_blocked'
+            WHEN m.status = 'failed' THEN 'media_task_failed'
+        END AS error_code,
+        CASE
+            WHEN m.status = 'blocked' OR m.error_code = 'media_policy_blocked'
+                THEN '媒体地址未通过安全校验，已阻止下载。'
+            WHEN m.error_code = 'media_download_interrupted'
+                THEN '下载中断，任务已恢复为失败状态，可以重试。'
+            WHEN m.error_code = 'media_local_write_failed'
+                THEN '本地文件写入失败，请检查素材目录空间和权限。'
+            WHEN m.error_code = 'media_database_commit_failed'
+                THEN '归档记录提交失败，请刷新任务状态后再决定是否重试。'
+            WHEN m.error_code = 'media_file_missing'
+                THEN '已归档文件缺失，请重新确认来源及保存权限后下载。'
+            WHEN m.error_code = 'media_file_corrupt'
+                THEN '已归档文件完整性校验失败，请重新确认来源及保存权限后下载。'
+            WHEN m.status = 'failed'
+                THEN '媒体下载失败，请检查网络和素材目录后重试。'
+        END AS error_message,
+        0 AS returned_count,
+        0 AS inserted_count,
+        m.id AS media_id,
+        m.review_id AS review_id,
+        m.media_role AS media_role,
+        m.media_kind AS media_kind,
+        a.relative_path AS relative_path,
+        a.byte_size AS byte_size,
+        a.mime_type AS mime_type,
+        m.rights_confirmed AS rights_confirmed,
+        NULL AS retry_input,
+        m.source_url AS source_host_url
+    FROM taobao_review_media m
+    JOIN taobao_reviews r ON r.id = m.review_id
+    JOIN source_items s ON s.id = r.source_item_id
+    LEFT JOIN media_assets a ON a.id = m.media_asset_id
+"#;
+
+pub fn list_collection_tasks(
+    app_data_dir: &Path,
+    status_filter: &str,
+    platform_filter: Option<&str>,
+    search: Option<&str>,
+    limit: usize,
+    offset: usize,
+) -> Result<CollectionTaskPage, String> {
+    if !matches!(
+        status_filter,
+        "all" | "active" | "pending" | "failed" | "completed" | "empty" | "blocked"
+    ) {
+        return Err("任务状态筛选条件无效".to_string());
+    }
+    if platform_filter.is_some_and(|platform| !matches!(platform, "taobao" | "tmall")) {
+        return Err("任务平台筛选条件无效".to_string());
+    }
+
+    let limit = limit.clamp(1, 100);
+    let offset = offset.min(1_000_000);
+    let search_pattern = search
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            let bounded: String = value.chars().take(64).collect();
+            let escaped = bounded
+                .replace('!', "!!")
+                .replace('%', "!%")
+                .replace('_', "!_");
+            format!("%{escaped}%")
+        });
+
+    let connection = open_database(app_data_dir)?;
+    let count_sql = format!(
+        "WITH tasks AS ({COLLECTION_TASKS_CTE})
+         SELECT COUNT(*) FROM tasks
+         WHERE (?1 IS NULL OR platform = ?1)
+           AND (?2 IS NULL OR product_id LIKE ?2 ESCAPE '!')
+           AND (
+               ?3 = 'all'
+               OR (?3 = 'active' AND state IN ('pending', 'running'))
+               OR state = ?3
+           )"
+    );
+    let total: i64 = connection
+        .query_row(
+            &count_sql,
+            params![platform_filter, search_pattern, status_filter],
+            |row| row.get(0),
+        )
+        .map_err(|_| "无法统计本地采集任务".to_string())?;
+
+    let list_sql = format!(
+        "WITH tasks AS ({COLLECTION_TASKS_CTE})
+         SELECT id, task_type, platform, product_id, status, state,
+                created_at, updated_at, error_code, error_message,
+                returned_count, inserted_count, media_id, review_id,
+                media_role, media_kind, relative_path, byte_size, mime_type,
+                rights_confirmed, retry_input, source_host_url
+         FROM tasks
+         WHERE (?1 IS NULL OR platform = ?1)
+           AND (?2 IS NULL OR product_id LIKE ?2 ESCAPE '!')
+           AND (
+               ?3 = 'all'
+               OR (?3 = 'active' AND state IN ('pending', 'running'))
+               OR state = ?3
+           )
+         ORDER BY created_at DESC, id DESC
+         LIMIT ?4 OFFSET ?5"
+    );
+    let mut statement = connection
+        .prepare(&list_sql)
+        .map_err(|_| "无法准备本地采集任务列表".to_string())?;
+    let rows = statement
+        .query_map(
+            params![platform_filter, search_pattern, status_filter, limit as i64, offset as i64],
+            |row| {
+                let task_type: String = row.get(1)?;
+                let status: String = row.get(4)?;
+                let rights_confirmed = row.get::<_, i64>(19)? == 1;
+                let media_id: Option<i64> = row.get(12)?;
+                let retry_input: Option<String> = row.get(20)?;
+                let source_host_url: Option<String> = row.get(21)?;
+                let source_host = source_host_url
+                    .and_then(|source| reqwest::Url::parse(&source).ok())
+                    .and_then(|url| url.host_str().map(str::to_string));
+                let can_retry = if task_type == "review_query" {
+                    status == "failed" && retry_input.is_some()
+                } else {
+                    matches!(status.as_str(), "pending" | "failed") && media_id.is_some()
+                };
+                Ok(CollectionTask {
+                    id: row.get(0)?,
+                    task_type,
+                    platform: row.get(2)?,
+                    product_id: row.get(3)?,
+                    status,
+                    state: row.get(5)?,
+                    created_at: row.get(6)?,
+                    updated_at: row.get(7)?,
+                    error_code: row.get(8)?,
+                    error_message: row.get(9)?,
+                    returned_count: row.get::<_, i64>(10)?.max(0) as usize,
+                    inserted_count: row.get::<_, i64>(11)?.max(0) as usize,
+                    media_id,
+                    review_id: row.get(13)?,
+                    media_role: row.get(14)?,
+                    media_kind: row.get(15)?,
+                    relative_path: row.get(16)?,
+                    byte_size: row.get(17)?,
+                    mime_type: row.get(18)?,
+                    rights_confirmed,
+                    retry_input,
+                    source_host,
+                    can_retry,
+                    requires_rights_confirmation: task_type == "media_download"
+                        && can_retry
+                        && !rights_confirmed,
+                })
+            },
+        )
+        .map_err(|_| "无法读取本地采集任务".to_string())?;
+    let tasks = rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "无法读取本地采集任务".to_string())?;
+
+    Ok(CollectionTaskPage {
+        tasks,
+        total: total.max(0) as usize,
+        limit,
+        offset,
+    })
 }
 
 pub fn snapshot(app_data_dir: &Path, item: &TaobaoItem) -> Result<ReviewSnapshot, String> {
