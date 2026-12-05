@@ -561,9 +561,8 @@ mod tests {
             "unexpected workspace lock conflict: {error}"
         );
 
-        let connection =
-            Connection::open(app_data.path().join("database/workbench.sqlite"))
-                .expect("open workspace settings database");
+        let connection = Connection::open(app_data.path().join("database/workbench.sqlite"))
+            .expect("open workspace settings database");
         let stored_path: String = connection
             .query_row(
                 "SELECT value FROM app_settings WHERE key = 'workspace_dir'",
