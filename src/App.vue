@@ -3,6 +3,10 @@ import { computed, onMounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { parseTaobaoItem, type TaobaoItem } from "./domain/taobao-item.mjs";
+import {
+  collectionTaskRetryMessage,
+  lastValidCollectionTaskOffset,
+} from "./domain/collection-task.mjs";
 
 type AppStatus = {
   appName: string;
@@ -509,9 +513,7 @@ async function loadCollectionTasks(resetOffset = false) {
       offset,
     });
     let page = await requestPage(collectionTaskOffset.value);
-    const lastValidOffset = page.total === 0
-      ? 0
-      : Math.floor((page.total - 1) / page.limit) * page.limit;
+    const lastValidOffset = lastValidCollectionTaskOffset(page.total, page.limit);
     if (page.offset > lastValidOffset) {
       page = await requestPage(lastValidOffset);
     }
@@ -580,8 +582,7 @@ async function retryCollectionTask(task: CollectionTask) {
       const summary = await invoke<TaobaoReviewQuerySummary>("fetch_taobao_reviews", {
         itemInput: task.retryInput,
       });
-      collectionTasksMessage.value =
-        `查询成功：返回 ${summary.returnedCount} 条评价，新增 ${summary.insertedCount} 条。`;
+      collectionTasksMessage.value = collectionTaskRetryMessage(summary);
       await loadCollectionTasks();
     } else if (task.mediaId !== null) {
       const media: TaobaoReviewMedia = {
