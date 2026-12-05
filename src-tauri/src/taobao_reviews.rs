@@ -359,7 +359,9 @@ mod tests {
 
     #[test]
     fn permits_only_one_top_query_at_a_time_and_releases_after_completion() {
-        let _guard = PERMIT_TEST_LOCK.lock().expect("serialize TOP permit tests");
+        let _guard = PERMIT_TEST_LOCK
+            .lock()
+            .expect("serialize TOP permit tests");
         let directory = tempfile::tempdir().expect("app data directory");
         std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
         let first = TopQueryPermit::acquire(directory.path()).expect("first query permit");
@@ -383,7 +385,6 @@ mod tests {
         assert!(parse_review_response(b"not-json").is_err());
         assert!(parse_review_response(&vec![b' '; MAX_RESPONSE_BYTES + 1]).is_err());
     }
-
 
     #[test]
     fn top_query_permit_blocks_a_second_process_using_the_same_app_data_dir() {
@@ -440,5 +441,4 @@ mod tests {
             .expect("TOP query permit must be available after child exits");
         drop(recovered);
     }
-
 }
