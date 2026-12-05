@@ -24,7 +24,7 @@ type TaobaoReviewAppend = { appended_word_content?: string | null; interval_day?
 type TaobaoReview = { item_id?: string | null; sku_text?: string | null; review_word_content?: string | null; review_date?: string | null; review_pic_path_list?: string[] | null; append?: TaobaoReviewAppend | null; video_list?: TaobaoReviewVideoList };
 type TaobaoReviewQuerySummary = { queryId: number; returnedCount: number; insertedCount: number; storedCount: number };
 type TaobaoReviewHistory = { id: number; status: string; returnedCount: number; insertedCount: number; errorMessage: string | null; createdAt: string };
-type TaobaoReviewMedia = { id: number; reviewId: number; mediaRole: string; mediaKind: string; status: string; relativePath: string | null; byteSize: number | null; mimeType: string | null; errorCode: string | null; sourceHost: string; rightsConfirmed: boolean };
+type TaobaoReviewMedia = { id: number; reviewId: number; mediaRole: string; mediaKind: string; status: string; relativePath: string | null; byteSize: number | null; mimeType: string | null; errorCode: string | null; sourceHost: string; rightsConfirmed: boolean; itemId?: string; platform?: string };
 type TaobaoReviewSnapshot = { reviews: TaobaoReview[]; history: TaobaoReviewHistory[]; media: TaobaoReviewMedia[]; storedCount: number };
 type TaobaoReviewDeletionSummary = { sourceItemFound: boolean; deletedReviews: number; deletedQueries: number; deletedMediaReferences: number; preservedAssets: number };
 type TaobaoMediaDownloadResult = { mediaId: number; status: string; relativePath: string | null; byteSize: number | null; sha256: string | null; message: string };
@@ -579,6 +579,8 @@ async function retryCollectionTask(task: CollectionTask) {
       const media: TaobaoReviewMedia = {
         id: task.mediaId,
         reviewId: task.reviewId ?? 0,
+        itemId: task.productId,
+        platform: task.platform,
         mediaRole: task.mediaRole ?? "review_image",
         mediaKind: task.mediaKind ?? "image",
         status: task.status,
@@ -1268,11 +1270,11 @@ onMounted(async () => {
         <dl class="rights-confirm-details">
           <div>
             <dt>平台</dt>
-            <dd>{{ pendingRightsAsset?.platform === 'tmall' || taobaoResult?.platform === 'tmall' ? '天猫' : '淘宝' }}</dd>
+            <dd>{{ pendingRightsMedia?.platform === 'tmall' || pendingRightsAsset?.platform === 'tmall' || taobaoResult?.platform === 'tmall' ? '天猫' : '淘宝' }}</dd>
           </div>
           <div>
             <dt>商品 ID</dt>
-            <dd>{{ taobaoResult?.itemId || pendingRightsAsset?.itemId || '本地历史素材' }}</dd>
+            <dd>{{ pendingRightsMedia?.itemId || taobaoResult?.itemId || pendingRightsAsset?.itemId || '本地历史素材' }}</dd>
           </div>
           <div>
             <dt>素材类型</dt>
