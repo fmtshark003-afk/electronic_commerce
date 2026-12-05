@@ -763,7 +763,13 @@ pub fn list_collection_tasks(
         .map_err(|_| "无法准备本地采集任务列表".to_string())?;
     let rows = statement
         .query_map(
-            params![platform_filter, search_pattern, status_filter, limit as i64, offset as i64],
+            params![
+                platform_filter,
+                search_pattern,
+                status_filter,
+                limit as i64,
+                offset as i64
+            ],
             |row| {
                 let task_type: String = row.get(1)?;
                 let status: String = row.get(4)?;
@@ -2523,7 +2529,10 @@ mod tests {
         let interrupted = all
             .tasks
             .iter()
-            .find(|task| task.task_type == "media_download" && task.error_code.as_deref() == Some("media_download_interrupted"))
+            .find(|task| {
+                task.task_type == "media_download"
+                    && task.error_code.as_deref() == Some("media_download_interrupted")
+            })
             .expect("stale download recovered after restart");
         assert_eq!(interrupted.state, "failed");
         assert!(interrupted.can_retry);
@@ -2532,12 +2541,18 @@ mod tests {
             .expect("failed tasks");
         assert_eq!(failed.total, 3);
 
-        let page = super::list_collection_tasks(directory.path(), "all", Some("taobao"), Some("123456"), 2, 2)
-            .expect("second page");
+        let page = super::list_collection_tasks(
+            directory.path(),
+            "all",
+            Some("taobao"),
+            Some("123456"),
+            2,
+            2,
+        )
+        .expect("second page");
         assert_eq!(page.total, 6);
         assert_eq!(page.tasks.len(), 2);
         assert_eq!(page.limit, 2);
         assert_eq!(page.offset, 2);
     }
-
 }
