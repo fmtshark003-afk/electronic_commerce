@@ -609,7 +609,10 @@ const COLLECTION_TASKS_CTE: &str = r#"
         NULL AS byte_size,
         NULL AS mime_type,
         1 AS rights_confirmed,
-        s.external_id AS retry_input,
+        CASE WHEN s.platform = 'tmall'
+             THEN 'https://detail.tmall.com/item.htm?id=' || s.external_id
+             ELSE 'https://item.taobao.com/item.htm?id=' || s.external_id
+        END AS retry_input,
         NULL AS source_host_url
     FROM taobao_review_queries q
     JOIN source_items s ON s.id = q.source_item_id
@@ -2444,6 +2447,32 @@ mod tests {
 
         connection
             .execute(
+                "INSERT INTO taobao_review_queries
+                 (source_item_id, status, returned_count, inserted_count)
+                 VALUES (?1, 'empty', 0, 0)",
+                [source_item_id],
+            )
+            .expect("empty query task");
+
+        connection
+            .execute(
+                "INSERT INTO source_items(platform, external_id, source_url)
+                 VALUES ('tmall', '987654', 'https://detail.tmall.com/item.htm?id=987654')",
+                [],
+            )
+            .expect("tmall source item");
+        let tmall_source_item_id = connection.last_insert_rowid();
+        connection
+            .execute(
+                "INSERT INTO taobao_review_queries
+                 (source_item_id, status, returned_count, inserted_count)
+                 VALUES (?1, 'failed', 0, 0)",
+                [tmall_source_item_id],
+            )
+            .expect("failed tmall query task");
+
+        connection
+            .execute(
                 "INSERT INTO taobao_reviews
                  (source_item_id, review_fingerprint, raw_json)
                  VALUES (?1, 'task-test-review', '{\"review_word_content\":\"safe\"}')",
@@ -2505,8 +2534,8 @@ mod tests {
 
         let all = super::list_collection_tasks(directory.path(), "all", None, None, 100, 0)
             .expect("all tasks");
-        assert_eq!(all.total, 7);
-        assert_eq!(all.tasks.len(), 7);
+        assert_eq!(all.total, 9);
+        assert_eq!(all.tasks.len(), 9);
 
         let failed_query = all
             .tasks
@@ -2515,11 +2544,45 @@ mod tests {
             .expect("failed query task");
         assert_eq!(failed_query.state, "failed");
         assert!(failed_query.can_retry);
-        assert_eq!(failed_query.retry_input.as_deref(), Some("123456"));
+        assert_eq!(
+            failed_query.retry_input.as_deref(),
+            Some("https://item.taobao.com/item.htm?id=123456")
+        );
         let safe_error = failed_query.error_message.as_deref().unwrap_or_default();
         assert!(!safe_error.contains("TOPSECRET"));
         assert!(!safe_error.contains("PRIVATE"));
         assert!(!safe_error.contains("app_secret"));
+
+        let empty_query = all
+            .tasks
+            .iter()
+            .find(|task| task.task_type == "review_query" && task.state == "empty")
+            .expect("empty query task");
+        assert_eq!(empty_query.status, "empty");
+        assert!(!empty_query.can_retry);
+
+        let failed_tmall_query = all
+            .tasks
+            .iter()
+            .find(|task| task.task_type == "review_query"
+                && task.platform == "tmall"
+                && task.status == "failed")
+            .expect("failed tmall query task");
+        let tmall_retry_input = failed_tmall_query.retry_input.as_deref().unwrap();
+        assert_eq!(
+            tmall_retry_input,
+            "https://detail.tmall.com/item.htm?id=987654"
+        );
+        assert_eq!(
+            crate::taobao_item::parse(tmall_retry_input).expect("safe tmall retry URL").platform,
+            "tmall"
+        );
+
+        let tmall_tasks = super::list_collection_tasks(
+            directory.path(), "all", Some("tmall"), None, 100, 0
+        ).expect("tmall tasks");
+        assert_eq!(tmall_tasks.total, 1);
+        assert_eq!(tmall_tasks.tasks[0].product_id, "987654");
 
         let pending_media = all
             .tasks
@@ -2583,7 +2646,7 @@ mod tests {
 
         let failed = super::list_collection_tasks(directory.path(), "failed", None, None, 100, 0)
             .expect("failed tasks");
-        assert_eq!(failed.total, 3);
+        assert_eq!(failed.total, 4);
 
         let page = super::list_collection_tasks(
             directory.path(),
@@ -2594,7 +2657,7 @@ mod tests {
             2,
         )
         .expect("second page");
-        assert_eq!(page.total, 7);
+        assert_eq!(page.total, 9);
         assert_eq!(page.tasks.len(), 2);
         assert_eq!(page.limit, 2);
         assert_eq!(page.offset, 2);
