@@ -76,18 +76,18 @@ async function runController(report: Report, bootstrap: Bootstrap): Promise<void
 
   report.success = true;
   check(report, "isolated database schema is current", bootstrap.schemaVersion === 7);
-  await invoke("ipc_test_checkpoint", { report });
 
   // Hold the production media lock and let the parent runner forcibly
   // terminate this real Tauri process. The surviving instance must then
   // acquire the same lock through its own WebView IPC call.
   await invoke("ipc_test_hold_lock", { domain: "media" });
   check(report, "controller reacquired media lock before forced termination", true);
+  await invoke("ipc_test_checkpoint", { report });
   await waitFor("crash-kill-requested");
   await waitFor("crash-owner-killed");
 }
 
-async function runWorker(report: Report, bootstrap: Bootstrap): Promise<void> {
+async function runWorker(report: Report): Promise<void> {
   await waitFor("fixture-ready");
   // The controller owns fixture creation. The worker reads the exact fixture
   // descriptor from the shared test-run directory; it never seeds data itself.
@@ -232,7 +232,7 @@ export async function runIpcTest(): Promise<void> {
       return;
     }
 
-    await runWorker(report, bootstrap);
+    await runWorker(report);
     report.success = true;
   } catch (error) {
     report.success = false;
