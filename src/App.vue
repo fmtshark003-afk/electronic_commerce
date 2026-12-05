@@ -121,6 +121,7 @@ const collectionTasksError = ref("");
 const collectionTasksMessage = ref("");
 const collectionTaskActionId = ref<string | null>(null);
 const collectionTaskStatusFilter = ref("all");
+const collectionTaskPlatformFilter = ref("all");
 const collectionTaskSearch = ref("");
 const collectionTaskOffset = ref(0);
 const collectionTaskTotal = ref(0);
@@ -500,7 +501,9 @@ async function loadCollectionTasks(resetOffset = false) {
   try {
     const page = await invoke<CollectionTaskPage>("list_collection_tasks", {
       statusFilter: collectionTaskStatusFilter.value,
-      platformFilter: null,
+      platformFilter: collectionTaskPlatformFilter.value === "all"
+        ? null
+        : collectionTaskPlatformFilter.value,
       search: collectionTaskSearch.value.trim() || null,
       limit: collectionTaskPageSize,
       offset: collectionTaskOffset.value,
@@ -996,6 +999,11 @@ onMounted(async () => {
         <section class="task-center-card">
           <div class="task-center-toolbar">
             <div class="task-center-filters">
+              <select v-model="collectionTaskPlatformFilter" aria-label="按平台筛选">
+                <option value="all">全部平台</option>
+                <option value="taobao">淘宝</option>
+                <option value="tmall">天猫</option>
+              </select>
               <select v-model="collectionTaskStatusFilter" aria-label="按任务状态筛选">
                 <option value="all">全部状态</option>
                 <option value="active">进行中 / 待处理</option>
@@ -1048,6 +1056,12 @@ onMounted(async () => {
                 </p>
                 <p v-else-if="task.taskType === 'review_query' && task.state === 'empty'" class="collection-task-detail">接口查询成功，但没有返回评价。</p>
                 <p v-else-if="task.relativePath" class="collection-task-detail">归档文件：{{ task.relativePath }}</p>
+                <button
+                  v-if="task.state === 'completed' && task.taskType === 'media_download'"
+                  class="collection-task-asset-link"
+                  type="button"
+                  @click="selectPage('assets')"
+                >查看本地素材库</button>
                 <small v-if="task.taskType === 'media_download' && task.sourceHost" class="collection-task-detail">
                   来源：{{ task.sourceHost }} · {{ task.rightsConfirmed ? "保存权限已确认" : "尚未确认保存权限" }}
                 </small>
