@@ -34,6 +34,32 @@ impl MediaMutationPermit {
             }
         }
     }
+
+    /// Best-effort exclusive permit for task-list recovery. When another media
+    /// operation is active, callers may still perform a read-only task query;
+    /// they simply skip stale-row recovery until a later refresh.
+    pub(crate) fn try_acquire(app_data_dir: &Path) -> Result<Option<Self>, String> {
+        if MEDIA_MUTATION_IN_FLIGHT
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            return Ok(None);
+        }
+
+        match CrossProcessPermit::try_acquire(app_data_dir, LockDomain::MediaMutation) {
+            Ok(Some(cross_process)) => Ok(Some(Self {
+                _cross_process: cross_process,
+            })),
+            Ok(None) => {
+                MEDIA_MUTATION_IN_FLIGHT.store(false, Ordering::Release);
+                Ok(None)
+            }
+            Err(error) => {
+                MEDIA_MUTATION_IN_FLIGHT.store(false, Ordering::Release);
+                Err(error)
+            }
+        }
+    }
 }
 
 impl Drop for MediaMutationPermit {
@@ -640,6 +666,28 @@ mod tests {
         assert!(MediaMutationPermit::acquire(directory.path()).is_err());
         drop(first);
         assert!(MediaMutationPermit::acquire(directory.path()).is_ok());
+    }
+
+    #[test]
+    fn task_list_can_skip_recovery_while_a_media_mutation_is_active() {
+        let directory = tempdir().expect("app data directory");
+        std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
+        let active = MediaMutationPermit::acquire(directory.path()).expect("active media permit");
+
+        assert!(
+            MediaMutationPermit::try_acquire(directory.path())
+                .expect("best-effort permit")
+                .is_none(),
+            "task listing must be able to continue without the mutation permit"
+        );
+
+        drop(active);
+        assert!(
+            MediaMutationPermit::try_acquire(directory.path())
+                .expect("permit after completion")
+                .is_some(),
+            "stale task recovery should acquire the permit once media work finishes"
+        );
     }
 
     #[test]
