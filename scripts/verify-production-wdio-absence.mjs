@@ -48,10 +48,10 @@ assert.notEqual(
   true,
   "Production config must not enable the global Tauri API solely for WDIO"
 );
-assert.equal(
-  (productionConfig.app?.security?.capabilities || []).includes("wdio"),
-  false,
-  "Production config must not reference the WDIO test capability"
+assert.deepEqual(
+  productionConfig.app?.security?.capabilities,
+  ["default"],
+  "Production config must explicitly allow only the default capability; otherwise Tauri auto-enables every file in capabilities/"
 );
 
 const cargoTree = spawnSync(
