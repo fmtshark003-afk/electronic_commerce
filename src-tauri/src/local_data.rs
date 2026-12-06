@@ -10,6 +10,50 @@ use tauri::{AppHandle, Manager};
 
 static CLEANED_WORKSPACES: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 
+fn resolve_app_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    #[cfg(feature = "wdio")]
+    if let Some(path) = wdio_test_app_data_dir()? {
+        return Ok(path);
+    }
+
+    app.path()
+        .app_data_dir()
+        .map_err(|_| "无法确定应用本地数据目录".to_string())
+}
+
+#[cfg(feature = "wdio")]
+fn wdio_test_app_data_dir() -> Result<Option<PathBuf>, String> {
+    const MARKER_CONTENT: &str = "electronic-commerce-wdio-test-root-v1";
+
+    let Some(raw_data_dir) = std::env::var_os("ELECTRONIC_COMMERCE_WDIO_APP_DATA_DIR") else {
+        return Ok(None);
+    };
+    let raw_root = std::env::var_os("ELECTRONIC_COMMERCE_WDIO_RUN_ROOT")
+        .ok_or_else(|| "WDIO 测试数据目录缺少运行根目录".to_string())?;
+    let root = fs::canonicalize(PathBuf::from(raw_root))
+        .map_err(|_| "无法解析 WDIO 测试运行根目录".to_string())?;
+    let marker = root.join(".wdio-test-root");
+    let marker_content = fs::read_to_string(&marker)
+        .map_err(|_| "WDIO 测试运行根目录标记不存在".to_string())?;
+    if marker_content.trim() != MARKER_CONTENT {
+        return Err("WDIO 测试运行根目录标记无效".to_string());
+    }
+
+    let requested = PathBuf::from(raw_data_dir);
+    if !requested.is_absolute() {
+        return Err("WDIO 测试数据目录必须是绝对路径".to_string());
+    }
+    fs::create_dir_all(&requested)
+        .map_err(|_| "无法创建 WDIO 隔离测试数据目录".to_string())?;
+    let canonical = fs::canonicalize(&requested)
+        .map_err(|_| "无法解析 WDIO 隔离测试数据目录".to_string())?;
+    if canonical == root || !canonical.starts_with(&root) {
+        return Err("WDIO 测试数据目录必须位于本次测试运行根目录之内".to_string());
+    }
+
+    Ok(Some(canonical))
+}
+
 fn cleanup_workspace_once_with<F>(workspace_dir: &Path, cleanup: F)
 where
     F: FnOnce(&Path) -> Result<(), String>,
@@ -65,18 +109,12 @@ pub struct LocalDataStatus {
 }
 
 pub fn initialize(app: &AppHandle) -> Result<LocalDataStatus, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|_| "无法确定应用本地数据目录".to_string())?;
+    let app_data_dir = resolve_app_data_dir(app)?;
     initialize_at(&app_data_dir, true)
 }
 
 pub(crate) fn initialize_for_media_operation(app: &AppHandle) -> Result<LocalDataStatus, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|_| "无法确定应用本地数据目录".to_string())?;
+    let app_data_dir = resolve_app_data_dir(app)?;
     initialize_at(&app_data_dir, false)
 }
 
@@ -84,10 +122,7 @@ pub fn set_workspace_directory(
     app: &AppHandle,
     selected_path: &str,
 ) -> Result<LocalDataStatus, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|_| "无法确定应用本地数据目录".to_string())?;
+    let app_data_dir = resolve_app_data_dir(app)?;
     set_workspace_directory_at(&app_data_dir, selected_path)
 }
 
@@ -146,10 +181,7 @@ fn set_workspace_directory_at(
 }
 
 pub fn reset_workspace_directory(app: &AppHandle) -> Result<LocalDataStatus, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|_| "无法确定应用本地数据目录".to_string())?;
+    let app_data_dir = resolve_app_data_dir(app)?;
     reset_workspace_directory_at(&app_data_dir)
 }
 
