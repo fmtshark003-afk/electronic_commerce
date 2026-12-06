@@ -105,9 +105,7 @@ fn wdio_hold_top_query_lock(
 
 #[cfg(feature = "wdio")]
 #[tauri::command]
-fn wdio_release_top_query_lock(
-    state: tauri::State<'_, WdioLockState>,
-) -> Result<(), String> {
+fn wdio_release_top_query_lock(state: tauri::State<'_, WdioLockState>) -> Result<(), String> {
     let mut slot = state.top_query.lock().map_err(|_| "WDIO TOP 锁状态不可用".to_string())?;
     if slot.take().is_none() {
         return Err("WDIO TOP 测试锁当前未持有".to_string());
