@@ -54,6 +54,29 @@ assert.deepEqual(
   "Production config must explicitly allow only the default capability; otherwise Tauri auto-enables every file in capabilities/"
 );
 
+const rustSource = readFileSync("src-tauri/src/lib.rs", "utf8");
+const qaCommandIndex = rustSource.indexOf("fn wdio_test_runtime_info");
+assert.ok(qaCommandIndex >= 0, "WDIO runtime probe command must exist for test builds");
+const qaCommandGate = rustSource.lastIndexOf('#[cfg(feature = "wdio")]', qaCommandIndex);
+assert.ok(
+  qaCommandGate >= 0 && qaCommandIndex - qaCommandGate < 300,
+  "WDIO runtime probe must be feature-gated"
+);
+const qaPluginIndex = rustSource.indexOf(".plugin(tauri_plugin_wdio::init())");
+const qaPluginGate = rustSource.lastIndexOf('#[cfg(feature = "wdio")]', qaPluginIndex);
+assert.ok(
+  qaPluginIndex >= 0 && qaPluginGate >= 0 && qaPluginIndex - qaPluginGate < 200,
+  "WDIO Rust plugin registration must be feature-gated"
+);
+const productionHandlerIndex = rustSource.indexOf('#[cfg(not(feature = "wdio"))]');
+const productionHandlerEnd = rustSource.indexOf(".run(tauri::generate_context!())", productionHandlerIndex);
+assert.ok(productionHandlerIndex >= 0 && productionHandlerEnd > productionHandlerIndex);
+assert.equal(
+  rustSource.slice(productionHandlerIndex, productionHandlerEnd).includes("wdio_test_runtime_info"),
+  false,
+  "Production invoke handler must not register the WDIO runtime probe"
+);
+
 const cargoTree = spawnSync(
   "cargo",
   [
