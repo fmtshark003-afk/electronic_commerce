@@ -122,5 +122,49 @@ describe("G7.2 native Tauri dual-instance IPC — instance B", () => {
       deleteMessage: mediaDeleteError,
       workspaceMessage: workspaceError
     }));
+
+    await waitForPeer(join(barrierDir, "ipc-05-A-result.json"), "instance A workspace switch result");
+    const expectedWorkspace = JSON.parse(readFileSync(join(barrierDir, "ipc-05-A-result.json"), "utf8"));
+    const persistedWorkspace = await browser.tauri.execute(({ core }) => core.invoke("get_local_data_status"));
+    assert.equal(persistedWorkspace.workspaceCustom, true);
+    assert.equal(persistedWorkspace.workspaceDir, expectedWorkspace.workspaceDir, "workspace setting must be visible across processes");
+    assert.equal(persistedWorkspace.schemaVersion, expectedWorkspace.schemaVersion);
+    writeFileSync(
+      join(barrierDir, "ipc-05-B-result.json"),
+      JSON.stringify({
+        workspaceDir: persistedWorkspace.workspaceDir,
+        workspaceCustom: persistedWorkspace.workspaceCustom,
+        schemaVersion: persistedWorkspace.schemaVersion
+      }),
+      { flag: "wx" }
+    );
+
+    await waitForPeer(join(barrierDir, "ipc-06-A-result.json"), "instance A workspace reset result");
+    const expectedReset = JSON.parse(readFileSync(join(barrierDir, "ipc-06-A-result.json"), "utf8"));
+    const persistedReset = await browser.tauri.execute(({ core }) => core.invoke("get_local_data_status"));
+    assert.equal(persistedReset.workspaceCustom, false);
+    assert.equal(persistedReset.workspaceDir, expectedReset.workspaceDir, "workspace reset must be visible across processes");
+    assert.equal(persistedReset.schemaVersion, expectedReset.schemaVersion);
+    writeFileSync(
+      join(barrierDir, "ipc-06-B-result.json"),
+      JSON.stringify({
+        workspaceDir: persistedReset.workspaceDir,
+        workspaceCustom: persistedReset.workspaceCustom,
+        schemaVersion: persistedReset.schemaVersion
+      }),
+      { flag: "wx" }
+    );
+
+    await waitForPeer(join(barrierDir, "ipc-07-A-result.json"), "instance A database integrity result");
+    const expectedIntegrity = JSON.parse(readFileSync(join(barrierDir, "ipc-07-A-result.json"), "utf8"));
+    const integrity = await browser.tauri.execute(({ core }) => core.invoke("wdio_database_integrity_check"));
+    assert.equal(integrity.integrityCheck, "ok");
+    assert.equal(integrity.foreignKeyViolations, 0);
+    assert.equal(integrity.schemaVersion, expectedIntegrity.schemaVersion);
+    writeFileSync(
+      join(barrierDir, "ipc-07-B-result.json"),
+      JSON.stringify(integrity),
+      { flag: "wx" }
+    );
   });
 });
