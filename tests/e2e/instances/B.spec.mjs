@@ -73,5 +73,51 @@ describe("G7.2 native Tauri dual-instance IPC — instance B", () => {
     const baseline = JSON.stringify(pages[0]);
     assert.ok(pages.every((page) => JSON.stringify(page) === baseline), "read-only concurrent pages must be stable");
     writeFileSync(join(barrierDir, "ipc-02-B-result.json"), JSON.stringify({ count: pages.length, total: pages[0].total }));
+
+    await waitForPeer(join(barrierDir, "ipc-03-A-held"), "instance A TOP-query lock");
+    let topDeleteError = "";
+    try {
+      await browser.tauri.execute(({ core }) => core.invoke("delete_taobao_review_history", {
+        itemInput: "https://item.taobao.com/item.htm?id=123456789"
+      }));
+    } catch (error) {
+      topDeleteError = String(error);
+    }
+    assert.ok(topDeleteError.includes("另一个应用进程正在查询或清除淘宝评价数据"), `expected TOP lock conflict, got: ${topDeleteError}`);
+    writeFileSync(join(barrierDir, "ipc-03-B-result.json"), JSON.stringify({ rejected: true, message: topDeleteError }));
+
+    await waitForPeer(join(barrierDir, "ipc-04-A-held"), "instance A media-mutation lock");
+    const readDuringMediaLock = await browser.tauri.execute(({ core }) => core.invoke("list_collection_tasks", {
+      statusFilter: "all",
+      limit: 25,
+      offset: 0
+    }));
+    assert.ok(Array.isArray(readDuringMediaLock.tasks), "read-only task listing must remain available during media mutation");
+    let mediaDeleteError = "";
+    try {
+      await browser.tauri.execute(({ core }) => core.invoke("delete_taobao_review_history", {
+        itemInput: "https://item.taobao.com/item.htm?id=123456789"
+      }));
+    } catch (error) {
+      mediaDeleteError = String(error);
+    }
+    assert.ok(mediaDeleteError.includes("另一个应用进程正在处理媒体或素材目录"), `expected media lock conflict for history deletion, got: ${mediaDeleteError}`);
+
+    let workspaceError = "";
+    try {
+      await browser.tauri.execute(({ core }) => core.invoke("set_workspace_directory", {
+        selectedPath: process.env.ELECTRONIC_COMMERCE_WDIO_APP_DATA_DIR
+      }));
+    } catch (error) {
+      workspaceError = String(error);
+    }
+    assert.ok(workspaceError.includes("另一个应用进程正在处理媒体或素材目录"), `expected media lock conflict for workspace mutation, got: ${workspaceError}`);
+    writeFileSync(join(barrierDir, "ipc-04-B-result.json"), JSON.stringify({
+      readSucceeded: true,
+      deleteRejected: true,
+      workspaceRejected: true,
+      deleteMessage: mediaDeleteError,
+      workspaceMessage: workspaceError
+    }));
   });
 });
