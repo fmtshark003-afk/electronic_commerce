@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { browser } from "@wdio/globals";
 
 const instance = "B";
 const barrierDir = process.env.ELECTRONIC_COMMERCE_WDIO_BARRIER_DIR;
