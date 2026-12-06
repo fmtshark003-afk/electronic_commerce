@@ -1716,6 +1716,9 @@ mod wdio_app_data_override_tests {
             .expect_err("outside path must be rejected");
 
         assert!(error.contains("必须位于本次测试运行根目录之内"));
-        assert!(!outside_requested.exists(), "reject the path before creating it");
+        assert!(
+            !outside_requested.exists(),
+            "reject the path before creating it"
+        );
     }
 }
