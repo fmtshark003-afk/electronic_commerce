@@ -87,9 +87,7 @@ struct WdioDatabaseIntegrity {
 
 #[cfg(feature = "wdio")]
 #[tauri::command]
-fn wdio_database_integrity_check(
-    app: tauri::AppHandle,
-) -> Result<WdioDatabaseIntegrity, String> {
+fn wdio_database_integrity_check(app: tauri::AppHandle) -> Result<WdioDatabaseIntegrity, String> {
     let status = local_data::initialize(&app)?;
     let database_path = Path::new(&status.app_data_dir).join("database/workbench.sqlite");
     let connection = rusqlite::Connection::open(database_path)
