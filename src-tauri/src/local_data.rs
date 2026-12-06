@@ -25,8 +25,7 @@ fn resolve_app_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
 fn validate_wdio_test_app_data_dir(root: &Path, requested: &Path) -> Result<PathBuf, String> {
     const MARKER_CONTENT: &str = "electronic-commerce-wdio-test-root-v1";
 
-    let root = fs::canonicalize(root)
-        .map_err(|_| "无法解析 WDIO 测试运行根目录".to_string())?;
+    let root = fs::canonicalize(root).map_err(|_| "无法解析 WDIO 测试运行根目录".to_string())?;
     let marker_content = fs::read_to_string(root.join(".wdio-test-root"))
         .map_err(|_| "WDIO 测试运行根目录标记不存在".to_string())?;
     if marker_content.trim() != MARKER_CONTENT {
@@ -36,10 +35,9 @@ fn validate_wdio_test_app_data_dir(root: &Path, requested: &Path) -> Result<Path
         return Err("WDIO 测试数据目录必须是绝对路径".to_string());
     }
 
-    fs::create_dir_all(requested)
-        .map_err(|_| "无法创建 WDIO 隔离测试数据目录".to_string())?;
-    let canonical = fs::canonicalize(requested)
-        .map_err(|_| "无法解析 WDIO 隔离测试数据目录".to_string())?;
+    fs::create_dir_all(requested).map_err(|_| "无法创建 WDIO 隔离测试数据目录".to_string())?;
+    let canonical =
+        fs::canonicalize(requested).map_err(|_| "无法解析 WDIO 隔离测试数据目录".to_string())?;
     if canonical == root || !canonical.starts_with(&root) {
         return Err("WDIO 测试数据目录必须位于本次测试运行根目录之内".to_string());
     }
@@ -55,11 +53,8 @@ fn wdio_test_app_data_dir() -> Result<Option<PathBuf>, String> {
     let raw_root = std::env::var_os("ELECTRONIC_COMMERCE_WDIO_RUN_ROOT")
         .ok_or_else(|| "WDIO 测试数据目录缺少运行根目录".to_string())?;
 
-    validate_wdio_test_app_data_dir(
-        &PathBuf::from(raw_root),
-        &PathBuf::from(raw_data_dir),
-    )
-    .map(Some)
+    validate_wdio_test_app_data_dir(&PathBuf::from(raw_root), &PathBuf::from(raw_data_dir))
+        .map(Some)
 }
 
 fn cleanup_workspace_once_with<F>(workspace_dir: &Path, cleanup: F)
