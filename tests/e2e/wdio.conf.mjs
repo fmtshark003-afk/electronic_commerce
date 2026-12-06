@@ -1,7 +1,9 @@
+import { fileURLToPath } from "node:url";
+
 const instance = process.env.WDIO_INSTANCE_ID;
 const appBinary = process.env.WDIO_APP_BINARY;
 const embeddedPort = Number(process.env.TAURI_WEBDRIVER_PORT);
-const specFile = new URL(`./instances/${instance}.spec.mjs`, import.meta.url).pathname;
+const specFile = fileURLToPath(new URL(`./instances/${instance}.spec.mjs`, import.meta.url));
 
 if (!["A", "B"].includes(instance)) {
   throw new Error("WDIO_INSTANCE_ID must be A or B");
