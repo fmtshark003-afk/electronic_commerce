@@ -1,0 +1,74 @@
+name: g7.2-lockfile-bootstrap
+
+on:
+  push:
+    branches:
+      - work/g7.2-tauri-ipc-harness
+    paths:
+      - "package.json"
+      - "src-tauri/Cargo.toml"
+      - ".github/workflows/g7.2-lockfile-bootstrap.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g7.2-lockfile-bootstrap-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  resolve-lockfiles:
+    name: Resolve and verify locked dependencies
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.4"
+
+      - name: Pin npm
+        run: npm install --global npm@10.9.2
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Resolve npm lockfile
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - name: Install exact npm lockfile
+        run: npm ci --no-audit --no-fund
+
+      - name: Build WDIO frontend
+        run: npm run build
+        env:
+          VITE_WDIO_TEST: "true"
+
+      - name: Resolve and compile optional Rust plugins
+        run: npm run tauri -- build --config src-tauri/tauri.wdio.conf.json --features wdio --no-bundle --ci
+        env:
+          VITE_WDIO_TEST: "true"
+
+      - name: Verify lockfiles exist
+        if: always()
+        shell: bash
+        run: |
+          test -s package-lock.json
+          test -s src-tauri/Cargo.lock
+
+      - name: Upload resolved lockfiles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g7.2-resolved-lockfiles
+          path: |
+            package-lock.json
+            src-tauri/Cargo.lock
+          if-no-files-found: error
+          retention-days: 7
