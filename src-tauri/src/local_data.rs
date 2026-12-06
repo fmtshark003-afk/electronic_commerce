@@ -1669,7 +1669,7 @@ mod wdio_app_data_override_tests {
         let root = tempdir().expect("temporary WDIO root");
         fs::write(
             root.path().join(".wdio-test-root"),
-            "electronic-commerce-wdio-test-root-v1\\n",
+            "electronic-commerce-wdio-test-root-v1\n",
         )
         .expect("write WDIO marker");
         let requested = root.path().join("app-data");
@@ -1698,7 +1698,7 @@ mod wdio_app_data_override_tests {
         let outside = tempdir().expect("outside directory");
         fs::write(
             root.path().join(".wdio-test-root"),
-            "electronic-commerce-wdio-test-root-v1\\n",
+            "electronic-commerce-wdio-test-root-v1\n",
         )
         .expect("write WDIO marker");
 
