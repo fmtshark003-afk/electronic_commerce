@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+
+const forbiddenFrontendMarkers = [
+  "wdioTauri",
+  "plugin:wdio|",
+  "wdio-webdriver:",
+  "@wdio/tauri-plugin"
+];
+
+function walk(directory) {
+  const files = [];
+  for (const entry of readdirSync(directory)) {
+    const path = join(directory, entry);
+    const stat = statSync(path);
+    if (stat.isDirectory()) files.push(...walk(path));
+    else files.push(path);
+  }
+  return files;
+}
+
+for (const file of walk("dist")) {
+  if (!/\.(?:js|html|css|json)$/i.test(file)) continue;
+  const content = readFileSync(file, "utf8");
+  for (const marker of forbiddenFrontendMarkers) {
+    assert.equal(
+      content.includes(marker),
+      false,
+      `Production frontend unexpectedly contains WDIO marker "${marker}" in ${file}`
+    );
+  }
+}
+
+const defaultCapability = JSON.parse(
+  readFileSync("src-tauri/capabilities/default.json", "utf8")
+);
+assert.equal(
+  defaultCapability.permissions.some((permission) => permission.startsWith("wdio")),
+  false,
+  "Production default capability must not grant WDIO permissions"
+);
+
+const productionConfig = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
+assert.notEqual(
+  productionConfig.app?.withGlobalTauri,
+  true,
+  "Production config must not enable the global Tauri API solely for WDIO"
+);
+assert.equal(
+  (productionConfig.app?.security?.capabilities || []).includes("wdio"),
+  false,
+  "Production config must not reference the WDIO test capability"
+);
+
+const cargoTree = spawnSync(
+  "cargo",
+  [
+    "tree",
+    "--manifest-path",
+    "src-tauri/Cargo.toml",
+    "--locked",
+    "--no-default-features",
+    "-e",
+    "normal"
+  ],
+  { encoding: "utf8" }
+);
+assert.equal(cargoTree.status, 0, cargoTree.stderr || "cargo tree failed");
+assert.equal(
+  cargoTree.stdout.includes("tauri-plugin-wdio"),
+  false,
+  "Production Cargo dependency graph unexpectedly includes the WDIO execute plugin"
+);
+assert.equal(
+  cargoTree.stdout.includes("tauri-plugin-wdio-webdriver"),
+  false,
+  "Production Cargo dependency graph unexpectedly includes the embedded WebDriver plugin"
+);
+
+console.log("Production WDIO isolation audit passed.");
