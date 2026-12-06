@@ -7,6 +7,8 @@ on:
     paths:
       - "package.json"
       - "src-tauri/Cargo.toml"
+      - "tests/e2e/**"
+      - "src-tauri/src/**"
       - ".github/workflows/g7.2-lockfile-bootstrap.yml"
   workflow_dispatch:
 
