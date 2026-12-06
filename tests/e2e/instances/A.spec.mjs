@@ -83,5 +83,47 @@ describe("G7.2 native Tauri dual-instance IPC — instance A", () => {
     writeFileSync(join(barrierDir, "ipc-04-A-held"), "held", { flag: "wx" });
     await waitForPeer(join(barrierDir, "ipc-04-B-result.json"), "IPC-04 media lock contention result");
     await browser.tauri.execute(({ core }) => core.invoke("wdio_release_media_mutation_lock"));
+
+    const sharedWorkspaceDir = process.env.ELECTRONIC_COMMERCE_WDIO_SHARED_WORKSPACE_DIR;
+    assert.ok(sharedWorkspaceDir, "isolated shared workspace directory must be supplied by the parent runner");
+    const workspaceStatus = await browser.tauri.execute(
+      ({ core }, selectedPath) => core.invoke("set_workspace_directory", { selectedPath }),
+      sharedWorkspaceDir
+    );
+    assert.equal(workspaceStatus.workspaceCustom, true, "workspace switch must succeed after the media lock is released");
+    writeFileSync(
+      join(barrierDir, "ipc-05-A-result.json"),
+      JSON.stringify({
+        workspaceDir: workspaceStatus.workspaceDir,
+        workspaceCustom: workspaceStatus.workspaceCustom,
+        schemaVersion: workspaceStatus.schemaVersion
+      }),
+      { flag: "wx" }
+    );
+    await waitForPeer(join(barrierDir, "ipc-05-B-result.json"), "instance B workspace persistence verification");
+
+    const resetStatus = await browser.tauri.execute(({ core }) => core.invoke("reset_workspace_directory"));
+    assert.equal(resetStatus.workspaceCustom, false, "workspace reset must restore the default workspace");
+    writeFileSync(
+      join(barrierDir, "ipc-06-A-result.json"),
+      JSON.stringify({
+        workspaceDir: resetStatus.workspaceDir,
+        workspaceCustom: resetStatus.workspaceCustom,
+        schemaVersion: resetStatus.schemaVersion
+      }),
+      { flag: "wx" }
+    );
+    await waitForPeer(join(barrierDir, "ipc-06-B-result.json"), "instance B workspace reset verification");
+
+    const integrity = await browser.tauri.execute(({ core }) => core.invoke("wdio_database_integrity_check"));
+    assert.equal(integrity.integrityCheck, "ok", "SQLite integrity_check must pass");
+    assert.equal(integrity.foreignKeyViolations, 0, "SQLite foreign_key_check must be empty");
+    assert.equal(integrity.schemaVersion, 7);
+    writeFileSync(
+      join(barrierDir, "ipc-07-A-result.json"),
+      JSON.stringify(integrity),
+      { flag: "wx" }
+    );
+    await waitForPeer(join(barrierDir, "ipc-07-B-result.json"), "instance B database integrity verification");
   });
 });
