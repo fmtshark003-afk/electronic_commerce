@@ -59,6 +59,7 @@ const runOne = (instance, port) =>
         cwd: repoRoot,
         env,
         shell: process.platform === "win32",
+        detached: process.platform !== "win32",
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"]
       }
@@ -77,16 +78,23 @@ const runOne = (instance, port) =>
   });
 
 
-let timedOut = false;
-const timeout = setTimeout(() => {
-  timedOut = true;
-  for (const child of childProcesses) {
-    if (child.pid && process.platform === "win32") {
-      spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-    } else {
+function terminateChild(child) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === "win32") {
+    spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  } else {
+    try {
+      process.kill(-child.pid, "SIGTERM");
+    } catch {
       child.kill("SIGTERM");
     }
   }
+}
+
+let timedOut = false;
+const timeout = setTimeout(() => {
+  timedOut = true;
+  for (const child of childProcesses) terminateChild(child);
 }, 210000);
 
 let outcomes = [];
@@ -111,6 +119,7 @@ try {
   );
 } catch (error) {
   failure = error;
+  for (const child of childProcesses) terminateChild(child);
   const results = {};
   for (const instance of ["A", "B"]) {
     const resultPath = join(barrierDir, `instance-${instance}.json`);
