@@ -1,6 +1,7 @@
 const instance = process.env.WDIO_INSTANCE_ID;
 const appBinary = process.env.WDIO_APP_BINARY;
 const embeddedPort = Number(process.env.TAURI_WEBDRIVER_PORT);
+const specFile = new URL(`./instances/${instance}.spec.mjs`, import.meta.url).pathname;
 
 if (!["A", "B"].includes(instance)) {
   throw new Error("WDIO_INSTANCE_ID must be A or B");
@@ -14,7 +15,7 @@ if (!Number.isInteger(embeddedPort) || embeddedPort < 1024) {
 
 export const config = {
   runner: "local",
-  specs: [`./tests/e2e/instances/${instance}.spec.mjs`],
+  specs: [specFile],
   maxInstances: 1,
   capabilities: [
     {
