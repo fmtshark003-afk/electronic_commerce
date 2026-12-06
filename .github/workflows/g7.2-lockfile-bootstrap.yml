@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: g7.2-lockfile-bootstrap-${{ github.ref }}
@@ -119,3 +120,10 @@ jobs:
             git commit -m "build: lock WDIO and Tauri 2.13 test dependencies"
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
+
+      # A GITHUB_TOKEN push does not start another workflow run; explicitly dispatch the cross-platform matrix.
+      - name: Dispatch full cross-platform desktop CI
+        if: success()
+        run: gh workflow run ci.yml --ref "${GITHUB_REF_NAME}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
