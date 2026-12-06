@@ -32,9 +32,11 @@ assert.ok(existsSync(appBinary), `WDIO test binary not found: ${appBinary}`);
 const tempRoot = mkdtempSync(join(tmpdir(), "electronic-commerce-wdio-"));
 const appDataDir = join(tempRoot, "app-data");
 const barrierDir = join(tempRoot, "barrier");
+const sharedWorkspaceDir = join(tempRoot, "shared-workspace");
 const logsDir = join(artifactRoot, "logs");
 mkdirSync(appDataDir, { recursive: true });
 mkdirSync(barrierDir, { recursive: true });
+mkdirSync(sharedWorkspaceDir, { recursive: true });
 mkdirSync(logsDir, { recursive: true });
 writeFileSync(join(tempRoot, ".wdio-test-root"), "electronic-commerce-wdio-test-root-v1\n", { flag: "wx" });
 
@@ -49,6 +51,7 @@ const runOne = (instance, port) =>
       WDIO_APP_BINARY: appBinary,
       TAURI_WEBDRIVER_PORT: String(port),
       ELECTRONIC_COMMERCE_WDIO_APP_DATA_DIR: appDataDir,
+      ELECTRONIC_COMMERCE_WDIO_SHARED_WORKSPACE_DIR: sharedWorkspaceDir,
       ELECTRONIC_COMMERCE_WDIO_RUN_ROOT: tempRoot,
       ELECTRONIC_COMMERCE_WDIO_BARRIER_DIR: barrierDir
     };
@@ -113,9 +116,38 @@ try {
   assert.equal(a.appDataDir, b.appDataDir);
   assert.equal(a.schemaVersion, b.schemaVersion);
 
+  const ipc05A = JSON.parse(readFileSync(join(barrierDir, "ipc-05-A-result.json"), "utf8"));
+  const ipc05B = JSON.parse(readFileSync(join(barrierDir, "ipc-05-B-result.json"), "utf8"));
+  const ipc06A = JSON.parse(readFileSync(join(barrierDir, "ipc-06-A-result.json"), "utf8"));
+  const ipc06B = JSON.parse(readFileSync(join(barrierDir, "ipc-06-B-result.json"), "utf8"));
+  const ipc07A = JSON.parse(readFileSync(join(barrierDir, "ipc-07-A-result.json"), "utf8"));
+  const ipc07B = JSON.parse(readFileSync(join(barrierDir, "ipc-07-B-result.json"), "utf8"));
+  assert.equal(ipc05A.workspaceCustom, true);
+  assert.equal(ipc05B.workspaceDir, ipc05A.workspaceDir);
+  assert.equal(ipc06A.workspaceCustom, false);
+  assert.equal(ipc06B.workspaceDir, ipc06A.workspaceDir);
+  for (const integrity of [ipc07A, ipc07B]) {
+    assert.equal(integrity.integrityCheck, "ok");
+    assert.equal(integrity.foreignKeyViolations, 0);
+    assert.equal(integrity.schemaVersion, 7);
+  }
+
   writeFileSync(
     join(artifactRoot, "dual-instance-results.json"),
-    JSON.stringify({ passed: true, appBinary, instances: [a, b] }, null, 2)
+    JSON.stringify(
+      {
+        passed: true,
+        appBinary,
+        instances: [a, b],
+        ipcStages: {
+          ipc05WorkspaceWriteVisibleAcrossProcesses: true,
+          ipc06WorkspaceResetVisibleAcrossProcesses: true,
+          ipc07DatabaseIntegrityOnBothInstances: true
+        }
+      },
+      null,
+      2
+    )
   );
 } catch (error) {
   failure = error;
@@ -125,6 +157,15 @@ try {
     const resultPath = join(barrierDir, `instance-${instance}.json`);
     if (existsSync(resultPath)) {
       results[instance] = JSON.parse(readFileSync(resultPath, "utf8"));
+    }
+  }
+  const partialIpcStages = {};
+  for (const stage of ["ipc-03-A-held", "ipc-03-B-result", "ipc-04-A-held", "ipc-04-B-result", "ipc-05-A-result", "ipc-05-B-result", "ipc-06-A-result", "ipc-06-B-result", "ipc-07-A-result", "ipc-07-B-result"]) {
+    const stagePath = join(barrierDir, stage);
+    if (existsSync(stagePath)) {
+      partialIpcStages[stage] = stage.endsWith("-result")
+        ? JSON.parse(readFileSync(stagePath, "utf8"))
+        : "present";
     }
   }
   writeFileSync(
@@ -137,7 +178,8 @@ try {
         appBinary,
         tempRoot,
         outcomes,
-        partialInstances: results
+        partialInstances: results,
+        partialIpcStages
       },
       null,
       2
