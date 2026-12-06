@@ -54,6 +54,28 @@ fn get_local_data_status(app: tauri::AppHandle) -> Result<local_data::LocalDataS
     local_data::initialize(&app)
 }
 
+#[cfg(feature = "wdio")]
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WdioRuntimeInfo {
+    pid: u32,
+    app_data_dir: String,
+    schema_version: i64,
+    webdriver_port: Option<String>,
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_test_runtime_info(app: tauri::AppHandle) -> Result<WdioRuntimeInfo, String> {
+    let status = local_data::initialize(&app)?;
+    Ok(WdioRuntimeInfo {
+        pid: std::process::id(),
+        app_data_dir: status.app_data_dir,
+        schema_version: status.schema_version,
+        webdriver_port: std::env::var("TAURI_WEBDRIVER_PORT").ok(),
+    })
+}
+
 #[tauri::command]
 fn set_workspace_directory(
     app: tauri::AppHandle,
@@ -408,25 +430,54 @@ fn confirm_taobao_archived_asset_rights(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            startup_diagnostic("setup_started", None);
-            let status = local_data::initialize(app.handle()).map_err(|error| {
-                startup_diagnostic("local_data_initialization_failed", Some(&error));
-                std::io::Error::other(error)
-            })?;
-            startup_diagnostic("local_data_initialized", Some(&status.app_data_dir));
-            let logs_dir = Path::new(&status.app_data_dir).join("logs");
-            logging::initialize(&logs_dir).map_err(|error| {
-                startup_diagnostic("logging_initialization_failed", Some(&error));
-                std::io::Error::other(error)
-            })?;
-            logging::record("INFO", "application_started", "local", "success", None);
-            startup_diagnostic("application_started", Some(&status.app_data_dir));
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+
+    #[cfg(feature = "wdio")]
+    let builder = builder
+        .plugin(tauri_plugin_wdio::init())
+        .plugin(tauri_plugin_wdio_webdriver::init());
+
+    let builder = builder.setup(|app| {
+        startup_diagnostic("setup_started", None);
+        let status = local_data::initialize(app.handle()).map_err(|error| {
+            startup_diagnostic("local_data_initialization_failed", Some(&error));
+            std::io::Error::other(error)
+        })?;
+        startup_diagnostic("local_data_initialized", Some(&status.app_data_dir));
+        let logs_dir = Path::new(&status.app_data_dir).join("logs");
+        logging::initialize(&logs_dir).map_err(|error| {
+            startup_diagnostic("logging_initialization_failed", Some(&error));
+            std::io::Error::other(error)
+        })?;
+        logging::record("INFO", "application_started", "local", "success", None);
+        startup_diagnostic("application_started", Some(&status.app_data_dir));
+        Ok(())
+    });
+
+    #[cfg(feature = "wdio")]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+            get_app_status,
+            get_local_data_status,
+            set_workspace_directory,
+            reset_workspace_directory,
+            set_platform_credential,
+            platform_credential_exists,
+            delete_platform_credential,
+            write_workspace_text,
+            validate_taobao_item_input,
+            fetch_taobao_reviews,
+            list_taobao_media_assets,
+            get_taobao_review_snapshot,
+            list_collection_tasks,
+            delete_taobao_review_history,
+            confirm_taobao_review_media_rights,
+            confirm_taobao_archived_asset_rights,
+            download_taobao_review_media,
+            wdio_test_runtime_info
+    ]);
+
+    #[cfg(not(feature = "wdio"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
             get_app_status,
             get_local_data_status,
             set_workspace_directory,
@@ -444,7 +495,9 @@ pub fn run() {
             confirm_taobao_review_media_rights,
             confirm_taobao_archived_asset_rights,
             download_taobao_review_media
-        ])
+    ]);
+
+    builder
         .run(tauri::generate_context!())
         .expect("failed to run the desktop application");
 }
