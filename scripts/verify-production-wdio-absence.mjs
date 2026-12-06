@@ -55,13 +55,17 @@ assert.deepEqual(
 );
 
 const rustSource = readFileSync("src-tauri/src/lib.rs", "utf8");
-const qaCommandIndex = rustSource.indexOf("fn wdio_test_runtime_info");
-assert.ok(qaCommandIndex >= 0, "WDIO runtime probe command must exist for test builds");
-const qaCommandGate = rustSource.lastIndexOf('#[cfg(feature = "wdio")]', qaCommandIndex);
-assert.ok(
-  qaCommandGate >= 0 && qaCommandIndex - qaCommandGate < 300,
-  "WDIO runtime probe must be feature-gated"
-);
+const wdioCommands = [...rustSource.matchAll(/fn (wdio_[a-zA-Z0-9_]+)\\s*\\(/g)].map((match) => match[1]);
+assert.ok(wdioCommands.includes("wdio_test_runtime_info"), "WDIO runtime probe command must exist for test builds");
+assert.ok(wdioCommands.includes("wdio_database_integrity_check"), "WDIO database integrity command must exist for test builds");
+for (const command of wdioCommands) {
+  const commandIndex = rustSource.indexOf(`fn ${command}`);
+  const commandGate = rustSource.lastIndexOf('#[cfg(feature = "wdio")]', commandIndex);
+  assert.ok(
+    commandGate >= 0 && commandIndex - commandGate < 300,
+    `WDIO-only command ${command} must be feature-gated`
+  );
+}
 const qaPluginIndex = rustSource.indexOf(".plugin(tauri_plugin_wdio::init())");
 const qaPluginGate = rustSource.lastIndexOf('#[cfg(feature = "wdio")]', qaPluginIndex);
 assert.ok(
@@ -71,11 +75,14 @@ assert.ok(
 const productionHandlerIndex = rustSource.indexOf('#[cfg(not(feature = "wdio"))]');
 const productionHandlerEnd = rustSource.indexOf(".run(tauri::generate_context!())", productionHandlerIndex);
 assert.ok(productionHandlerIndex >= 0 && productionHandlerEnd > productionHandlerIndex);
-assert.equal(
-  rustSource.slice(productionHandlerIndex, productionHandlerEnd).includes("wdio_test_runtime_info"),
-  false,
-  "Production invoke handler must not register the WDIO runtime probe"
-);
+const productionHandler = rustSource.slice(productionHandlerIndex, productionHandlerEnd);
+for (const command of wdioCommands) {
+  assert.equal(
+    productionHandler.includes(command),
+    false,
+    `Production invoke handler must not register WDIO-only command ${command}`
+  );
+}
 
 const cargoTree = spawnSync(
   "cargo",
