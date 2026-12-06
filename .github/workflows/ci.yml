@@ -175,6 +175,25 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Check E2E JavaScript syntax
+        run: |
+          node --check tests/e2e/wdio.conf.mjs
+          node --check tests/e2e/run-dual-instance.mjs
+          node --check tests/e2e/instances/A.spec.mjs
+          node --check tests/e2e/instances/B.spec.mjs
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: Run Rust check with WDIO test feature
+        run: cargo check --locked --features wdio --manifest-path src-tauri/Cargo.toml
+
+      - name: Run Rust tests with WDIO test feature
+        run: cargo test --locked --features wdio --manifest-path src-tauri/Cargo.toml
+
+      - name: Run Rust Clippy with WDIO test feature
+        run: cargo clippy --all-targets --locked --features wdio --manifest-path src-tauri/Cargo.toml -- -D warnings
+
       - name: Build WDIO-enabled Tauri test binary
         run: npm run tauri -- build --config src-tauri/tauri.wdio.conf.json --features wdio --no-bundle --ci
         env:
