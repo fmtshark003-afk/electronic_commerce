@@ -51,6 +51,7 @@ jobs:
         run: |
           cargo update --manifest-path src-tauri/Cargo.toml -p tauri --precise 2.12.7
           cargo update --manifest-path src-tauri/Cargo.toml -p tauri-build --precise 2.7.6
+          cargo update --manifest-path src-tauri/Cargo.toml -p tauri-plugin-dialog --precise 2.8.4
 
       # @tauri-apps/api is pinned to the published 2.12.1 release; CLI and Rust core are aligned to 2.12.x.
       - name: Resolve npm lockfile
