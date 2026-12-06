@@ -35,6 +35,15 @@ fn validate_wdio_test_app_data_dir(root: &Path, requested: &Path) -> Result<Path
         return Err("WDIO 测试数据目录必须是绝对路径".to_string());
     }
 
+    let requested_parent = requested
+        .parent()
+        .ok_or_else(|| "WDIO 测试数据目录必须位于本次测试运行根目录之内".to_string())?;
+    let canonical_parent = fs::canonicalize(requested_parent)
+        .map_err(|_| "WDIO 测试数据目录的父目录不存在".to_string())?;
+    if canonical_parent != root && !canonical_parent.starts_with(&root) {
+        return Err("WDIO 测试数据目录必须位于本次测试运行根目录之内".to_string());
+    }
+
     fs::create_dir_all(requested).map_err(|_| "无法创建 WDIO 隔离测试数据目录".to_string())?;
     let canonical =
         fs::canonicalize(requested).map_err(|_| "无法解析 WDIO 隔离测试数据目录".to_string())?;
@@ -1702,9 +1711,11 @@ mod wdio_app_data_override_tests {
         )
         .expect("write WDIO marker");
 
-        let error = validate_wdio_test_app_data_dir(root.path(), outside.path())
+        let outside_requested = outside.path().join("must-not-be-created");
+        let error = validate_wdio_test_app_data_dir(root.path(), &outside_requested)
             .expect_err("outside path must be rejected");
 
         assert!(error.contains("必须位于本次测试运行根目录之内"));
+        assert!(!outside_requested.exists(), "reject the path before creating it");
     }
 }
