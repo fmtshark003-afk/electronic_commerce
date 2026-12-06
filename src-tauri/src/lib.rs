@@ -76,6 +76,63 @@ fn wdio_test_runtime_info(app: tauri::AppHandle) -> Result<WdioRuntimeInfo, Stri
     })
 }
 
+#[cfg(feature = "wdio")]
+#[derive(Default)]
+struct WdioLockState {
+    top_query: std::sync::Mutex<Option<taobao_reviews::TopQueryPermit>>,
+    media_mutation: std::sync::Mutex<Option<taobao_media::MediaMutationPermit>>,
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_hold_top_query_lock(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, WdioLockState>,
+) -> Result<(), String> {
+    let mut slot = state.top_query.lock().map_err(|_| "WDIO TOP 锁状态不可用".to_string())?;
+    if slot.is_some() {
+        return Err("WDIO TOP 测试锁已经持有".to_string());
+    }
+    let local = local_data::initialize(&app)?;
+    *slot = Some(taobao_reviews::TopQueryPermit::acquire(Path::new(&local.app_data_dir))?);
+    Ok(())
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_release_top_query_lock(state: tauri::State<'_, WdioLockState>) -> Result<(), String> {
+    let mut slot = state.top_query.lock().map_err(|_| "WDIO TOP 锁状态不可用".to_string())?;
+    if slot.take().is_none() {
+        return Err("WDIO TOP 测试锁当前未持有".to_string());
+    }
+    Ok(())
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_hold_media_mutation_lock(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, WdioLockState>,
+) -> Result<(), String> {
+    let mut slot = state.media_mutation.lock().map_err(|_| "WDIO 媒体锁状态不可用".to_string())?;
+    if slot.is_some() {
+        return Err("WDIO 媒体测试锁已经持有".to_string());
+    }
+    let local = local_data::initialize(&app)?;
+    *slot = Some(taobao_media::MediaMutationPermit::acquire(Path::new(&local.app_data_dir))?);
+    Ok(())
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_release_media_mutation_lock(state: tauri::State<'_, WdioLockState>) -> Result<(), String> {
+    let mut slot = state.media_mutation.lock().map_err(|_| "WDIO 媒体锁状态不可用".to_string())?;
+    if slot.take().is_none() {
+        return Err("WDIO 媒体测试锁当前未持有".to_string());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn set_workspace_directory(
     app: tauri::AppHandle,
@@ -437,6 +494,9 @@ pub fn run() {
         .plugin(tauri_plugin_wdio::init())
         .plugin(tauri_plugin_wdio_webdriver::init());
 
+    #[cfg(feature = "wdio")]
+    let builder = builder.manage(WdioLockState::default());
+
     let builder = builder.setup(|app| {
         startup_diagnostic("setup_started", None);
         let status = local_data::initialize(app.handle()).map_err(|error| {
@@ -473,7 +533,11 @@ pub fn run() {
         confirm_taobao_review_media_rights,
         confirm_taobao_archived_asset_rights,
         download_taobao_review_media,
-        wdio_test_runtime_info
+        wdio_test_runtime_info,
+        wdio_hold_top_query_lock,
+        wdio_release_top_query_lock,
+        wdio_hold_media_mutation_lock,
+        wdio_release_media_mutation_lock
     ]);
 
     #[cfg(not(feature = "wdio"))]
