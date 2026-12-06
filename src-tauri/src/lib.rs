@@ -77,6 +77,44 @@ fn wdio_test_runtime_info(app: tauri::AppHandle) -> Result<WdioRuntimeInfo, Stri
 }
 
 #[cfg(feature = "wdio")]
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WdioDatabaseIntegrity {
+    integrity_check: String,
+    foreign_key_violations: usize,
+    schema_version: i64,
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_database_integrity_check(
+    app: tauri::AppHandle,
+) -> Result<WdioDatabaseIntegrity, String> {
+    let status = local_data::initialize(&app)?;
+    let database_path = Path::new(&status.app_data_dir).join("database/workbench.sqlite");
+    let connection = rusqlite::Connection::open(database_path)
+        .map_err(|_| "无法打开 WDIO 数据库完整性检查连接".to_string())?;
+    let integrity_check = connection
+        .query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))
+        .map_err(|_| "无法执行 WDIO 数据库完整性检查".to_string())?;
+    let mut statement = connection
+        .prepare("PRAGMA foreign_key_check")
+        .map_err(|_| "无法执行 WDIO 外键完整性检查".to_string())?;
+    let foreign_key_violations = statement
+        .query_map([], |_| Ok(()))
+        .map_err(|_| "无法读取 WDIO 外键完整性结果".to_string())?
+        .collect::<rusqlite::Result<Vec<()>>>()
+        .map_err(|_| "WDIO 外键完整性检查结果读取失败".to_string())?
+        .len();
+
+    Ok(WdioDatabaseIntegrity {
+        integrity_check,
+        foreign_key_violations,
+        schema_version: status.schema_version,
+    })
+}
+
+#[cfg(feature = "wdio")]
 #[derive(Default)]
 struct WdioLockState {
     top_query: std::sync::Mutex<Option<taobao_reviews::TopQueryPermit>>,
@@ -550,6 +588,7 @@ pub fn run() {
         confirm_taobao_archived_asset_rights,
         download_taobao_review_media,
         wdio_test_runtime_info,
+        wdio_database_integrity_check,
         wdio_hold_top_query_lock,
         wdio_release_top_query_lock,
         wdio_hold_media_mutation_lock,
