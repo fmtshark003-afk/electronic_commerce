@@ -10,6 +10,10 @@ mod taobao_reviews;
 mod top_signing;
 
 use serde::Serialize;
+#[cfg(feature = "wdio")]
+use std::collections::HashMap;
+#[cfg(feature = "wdio")]
+use std::sync::Mutex;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
@@ -73,6 +77,164 @@ fn wdio_test_runtime_info(app: tauri::AppHandle) -> Result<WdioRuntimeInfo, Stri
         app_data_dir: status.app_data_dir,
         schema_version: status.schema_version,
         webdriver_port: std::env::var("TAURI_WEBDRIVER_PORT").ok(),
+    })
+}
+
+
+#[cfg(feature = "wdio")]
+#[derive(Default)]
+struct WdioTestState {
+    held_permits: Mutex<HashMap<String, WdioHeldPermit>>,
+}
+
+#[cfg(feature = "wdio")]
+enum WdioHeldPermit {
+    TopQuery { _permit: taobao_reviews::TopQueryPermit },
+    MediaMutation { _permit: taobao_media::MediaMutationPermit },
+}
+
+#[cfg(feature = "wdio")]
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WdioTestFixture {
+    item_id: String,
+    item_input: String,
+    media_id: i64,
+    initial_workspace_dir: String,
+}
+
+#[cfg(feature = "wdio")]
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WdioDatabaseReport {
+    integrity_check: String,
+    foreign_key_violations: i64,
+    review_count: i64,
+    query_count: i64,
+    media_count: i64,
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_test_seed_fixtures(app: tauri::AppHandle) -> Result<WdioTestFixture, String> {
+    let status = local_data::initialize(&app)?;
+    let app_data_dir = Path::new(&status.app_data_dir);
+    let _query_permit = taobao_reviews::TopQueryPermit::acquire(app_data_dir)?;
+    let _media_permit = taobao_media::MediaMutationPermit::acquire(app_data_dir)?;
+
+    let item_id = "987654321".to_string();
+    let item_input = format!("https://item.taobao.com/item.htm?id={item_id}");
+    let item = taobao_item::TaobaoItem {
+        item_id: item_id.clone(),
+        platform: "taobao",
+    };
+    let review = taobao_reviews::ReviewRecord {
+        item_id: Some(item_id.clone()),
+        sku_text: Some("G7.2-B synthetic fixture".to_string()),
+        review_word_content: Some("synthetic concurrent IPC fixture".to_string()),
+        user_nick: None,
+        head_pic_url: None,
+        review_date: Some("2026-12-06".to_string()),
+        review_pic_path_list: Some(vec!["https://img.alicdn.com/fixture.jpg".to_string()]),
+        append: None,
+        video_list: None,
+    };
+
+    review_store::save_success(app_data_dir, &item, &item_input, &[review])?;
+    let snapshot = review_store::snapshot(app_data_dir, &item)?;
+    let media_id = snapshot
+        .media
+        .first()
+        .map(|media| media.id)
+        .ok_or_else(|| "WDIO fixture did not create a media row".to_string())?;
+    review_store::confirm_media_rights(app_data_dir, media_id)?;
+    let _download_source = review_store::claim_media_download(app_data_dir, media_id)?;
+
+    Ok(WdioTestFixture {
+        item_id,
+        item_input,
+        media_id,
+        initial_workspace_dir: status.workspace_dir,
+    })
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_test_acquire_permit(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, WdioTestState>,
+    domain: String,
+) -> Result<(), String> {
+    let status = local_data::initialize(&app)?;
+    let mut held = state
+        .held_permits
+        .lock()
+        .map_err(|_| "WDIO permit state is unavailable".to_string())?;
+    if held.contains_key(&domain) {
+        return Err("WDIO test process already holds this permit".to_string());
+    }
+
+    let permit = match domain.as_str() {
+        "top-query" => WdioHeldPermit::TopQuery {
+            _permit: taobao_reviews::TopQueryPermit::acquire(Path::new(&status.app_data_dir))?,
+        },
+        "media-mutation" => WdioHeldPermit::MediaMutation {
+            _permit: taobao_media::MediaMutationPermit::acquire(Path::new(&status.app_data_dir))?,
+        },
+        _ => return Err("Unknown WDIO permit domain".to_string()),
+    };
+    held.insert(domain, permit);
+    Ok(())
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_test_release_permit(
+    state: tauri::State<'_, WdioTestState>,
+    domain: String,
+) -> Result<(), String> {
+    let mut held = state
+        .held_permits
+        .lock()
+        .map_err(|_| "WDIO permit state is unavailable".to_string())?;
+    if held.remove(&domain).is_some() {
+        Ok(())
+    } else {
+        Err("WDIO test process does not hold this permit".to_string())
+    }
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_test_database_report(app: tauri::AppHandle) -> Result<WdioDatabaseReport, String> {
+    let status = local_data::initialize(&app)?;
+    let database_path = Path::new(&status.app_data_dir)
+        .join("database")
+        .join("workbench.sqlite");
+    let connection = rusqlite::Connection::open(database_path)
+        .map_err(|_| "无法打开 WDIO 测试数据库".to_string())?;
+    let integrity_check: String = connection
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|_| "无法执行 WDIO SQLite 完整性检查".to_string())?;
+    let foreign_key_violations: i64 = connection
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| row.get(0))
+        .map_err(|_| "无法执行 WDIO SQLite 外键检查".to_string())?;
+    let review_count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM taobao_reviews", [], |row| row.get(0))
+        .map_err(|_| "无法统计 WDIO 评价夹具".to_string())?;
+    let query_count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM taobao_review_queries", [], |row| row.get(0))
+        .map_err(|_| "无法统计 WDIO 查询历史".to_string())?;
+    let media_count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM taobao_review_media", [], |row| row.get(0))
+        .map_err(|_| "无法统计 WDIO 媒体夹具".to_string())?;
+
+    Ok(WdioDatabaseReport {
+        integrity_check,
+        foreign_key_violations,
+        review_count,
+        query_count,
+        media_count,
     })
 }
 
@@ -437,6 +599,9 @@ pub fn run() {
         .plugin(tauri_plugin_wdio::init())
         .plugin(tauri_plugin_wdio_webdriver::init());
 
+    #[cfg(feature = "wdio")]
+    let builder = builder.manage(WdioTestState::default());
+
     let builder = builder.setup(|app| {
         startup_diagnostic("setup_started", None);
         let status = local_data::initialize(app.handle()).map_err(|error| {
@@ -473,7 +638,11 @@ pub fn run() {
         confirm_taobao_review_media_rights,
         confirm_taobao_archived_asset_rights,
         download_taobao_review_media,
-        wdio_test_runtime_info
+        wdio_test_runtime_info,
+        wdio_test_seed_fixtures,
+        wdio_test_acquire_permit,
+        wdio_test_release_permit,
+        wdio_test_database_report
     ]);
 
     #[cfg(not(feature = "wdio"))]
