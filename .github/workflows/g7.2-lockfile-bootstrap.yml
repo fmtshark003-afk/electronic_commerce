@@ -13,7 +13,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  actions: write
 
 concurrency:
   group: g7.2-lockfile-bootstrap-${{ github.ref }}
@@ -21,9 +22,9 @@ concurrency:
 
 jobs:
   resolve-lockfiles:
-    name: Resolve and verify locked dependencies
+    name: Resolve, compile and smoke-test WDIO
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -45,32 +46,71 @@ jobs:
         run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
 
       - name: Install exact npm lockfile
+        id: npm_ci
         run: npm ci --no-audit --no-fund
+
+      - name: Check E2E JavaScript syntax
+        run: |
+          node --check tests/e2e/wdio.conf.mjs
+          node --check tests/e2e/run-dual-instance.mjs
+          node --check tests/e2e/instances/A.spec.mjs
+          node --check tests/e2e/instances/B.spec.mjs
+          node --check scripts/verify-production-wdio-absence.mjs
+
+      - name: Run frontend unit tests
+        run: npm run test:unit
 
       - name: Build WDIO frontend
         run: npm run build
         env:
           VITE_WDIO_TEST: "true"
 
-      - name: Resolve and compile optional Rust plugins
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: Build WDIO-enabled Tauri test binary
+        id: tauri_build
         run: npm run tauri -- build --config src-tauri/tauri.wdio.conf.json --features wdio --no-bundle --ci
         env:
           VITE_WDIO_TEST: "true"
 
-      - name: Verify lockfiles exist
-        if: always()
-        shell: bash
-        run: |
-          test -s package-lock.json
-          test -s src-tauri/Cargo.lock
+      - name: Run Rust tests with WDIO feature
+        run: cargo test --locked --features wdio --manifest-path src-tauri/Cargo.toml
 
-      - name: Upload resolved lockfiles
+      - name: Run Rust Clippy with WDIO feature
+        run: cargo clippy --all-targets --locked --features wdio --manifest-path src-tauri/Cargo.toml -- -D warnings
+
+      - name: Run two real Tauri instances through native IPC
+        id: dual_ipc
+        run: npm run test:e2e:dual
+        timeout-minutes: 10
+
+      - name: Upload resolved lockfiles and IPC evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: g7.2-resolved-lockfiles
+          name: g7.2-bootstrap-evidence
           path: |
             package-lock.json
             src-tauri/Cargo.lock
+            src-tauri/target/wdio-artifacts/**
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
+
+      - name: Commit generated lockfiles
+        if: success()
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json src-tauri/Cargo.lock
+          if ! git diff --cached --quiet; then
+            git commit -m "build: lock WDIO and Tauri 2.13 test dependencies"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Dispatch full cross-platform desktop CI
+        if: success()
+        run: gh workflow run ci.yml --ref "${GITHUB_REF_NAME}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
