@@ -1686,7 +1686,8 @@ mod wdio_app_data_override_tests {
         let resolved =
             validate_wdio_test_app_data_dir(root.path(), &requested).expect("valid isolated path");
 
-        assert!(resolved.starts_with(root.path()));
+        let canonical_root = fs::canonicalize(root.path()).expect("canonical WDIO root");
+        assert!(resolved.starts_with(&canonical_root));
         assert!(resolved.ends_with("app-data"));
     }
 
