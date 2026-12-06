@@ -103,11 +103,14 @@ describe("G7.2 native Tauri dual-instance IPC — instance B", () => {
     }
     assert.ok(mediaDeleteError.includes("另一个应用进程正在处理媒体或素材目录"), `expected media lock conflict for history deletion, got: ${mediaDeleteError}`);
 
+    const workspacePath = process.env.ELECTRONIC_COMMERCE_WDIO_APP_DATA_DIR;
+    assert.ok(workspacePath, "isolated WDIO app-data directory must be supplied by the parent runner");
     let workspaceError = "";
     try {
-      await browser.tauri.execute(({ core }) => core.invoke("set_workspace_directory", {
-        selectedPath: process.env.ELECTRONIC_COMMERCE_WDIO_APP_DATA_DIR
-      }));
+      await browser.tauri.execute(
+        ({ core }, selectedPath) => core.invoke("set_workspace_directory", { selectedPath }),
+        workspacePath
+      );
     } catch (error) {
       workspaceError = String(error);
     }
