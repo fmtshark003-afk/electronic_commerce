@@ -40,7 +40,7 @@ mkdirSync(customWorkspaceDir, { recursive: true });
 mkdirSync(logsDir, { recursive: true });
 writeFileSync(
   join(tempRoot, ".wdio-test-root"),
-  "electronic-commerce-wdio-test-root-v1\\n",
+  "electronic-commerce-wdio-test-root-v1" + String.fromCharCode(10),
   { flag: "wx" }
 );
 
@@ -79,8 +79,9 @@ const runOne = (instance, port) =>
     child.stdout.pipe(logStream);
     child.stderr.pipe(logStream);
     child.once("error", (error) => {
+      child.spawnError = error;
       logStream.end();
-      rejectRun(error);
+      resolveRun({ instance, code: null, signal: null, error: String(error), logPath });
     });
     child.once("close", (code, signal) => {
       logStream.end();
@@ -133,6 +134,9 @@ async function waitForMarkerWithChild(markerName, child, timeoutMs = 240000) {
   const markerPath = join(barrierDir, markerName);
   const deadline = Date.now() + timeoutMs;
   while (!existsSync(markerPath)) {
+    if (child?.spawnError) {
+      throw new Error(`WDIO instance could not start before marker ${markerName}: ${child.spawnError}`);
+    }
     if (child && (child.exitCode !== null || child.signalCode !== null)) {
       throw new Error(`WDIO instance exited before marker ${markerName}: code=${child.exitCode}, signal=${child.signalCode}`);
     }

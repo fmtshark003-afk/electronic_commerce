@@ -89,8 +89,12 @@ struct WdioTestState {
 
 #[cfg(feature = "wdio")]
 enum WdioHeldPermit {
-    TopQuery { _permit: taobao_reviews::TopQueryPermit },
-    MediaMutation { _permit: taobao_media::MediaMutationPermit },
+    TopQuery {
+        _permit: taobao_reviews::TopQueryPermit,
+    },
+    MediaMutation {
+        _permit: taobao_media::MediaMutationPermit,
+    },
 }
 
 #[cfg(feature = "wdio")]
@@ -217,16 +221,32 @@ fn wdio_test_database_report(app: tauri::AppHandle) -> Result<WdioDatabaseReport
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
         .map_err(|_| "无法执行 WDIO SQLite 完整性检查".to_string())?;
     let foreign_key_violations: i64 = connection
-        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| row.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_foreign_key_check",
+            [],
+            |row| row.get(0),
+        )
         .map_err(|_| "无法执行 WDIO SQLite 外键检查".to_string())?;
     let review_count: i64 = connection
-        .query_row("SELECT COUNT(*) FROM taobao_reviews", [], |row| row.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM taobao_reviews",
+            [],
+            |row| row.get(0),
+        )
         .map_err(|_| "无法统计 WDIO 评价夹具".to_string())?;
     let query_count: i64 = connection
-        .query_row("SELECT COUNT(*) FROM taobao_review_queries", [], |row| row.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM taobao_review_queries",
+            [],
+            |row| row.get(0),
+        )
         .map_err(|_| "无法统计 WDIO 查询历史".to_string())?;
     let media_count: i64 = connection
-        .query_row("SELECT COUNT(*) FROM taobao_review_media", [], |row| row.get(0))
+        .query_row(
+            "SELECT COUNT(*) FROM taobao_review_media",
+            [],
+            |row| row.get(0),
+        )
         .map_err(|_| "无法统计 WDIO 媒体夹具".to_string())?;
 
     Ok(WdioDatabaseReport {

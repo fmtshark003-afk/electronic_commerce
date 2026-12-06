@@ -127,7 +127,7 @@ describe("G7.2-B real Tauri IPC — instance A", () => {
     await waitForMarker("ipc07-B-ready.json");
     for (let iteration = 0; iteration < 10; iteration += 1) assertLiveTaskPage(await listTasks(fixture), fixture);
     const relativePath = `g72b-${instance}.txt`;
-    const content = `G7.2-B IPC-07 ${instance} ${fixture.itemId}\\n`;
+    const content = `G7.2-B IPC-07 ${instance} ${fixture.itemId}` + String.fromCharCode(10);
     const savedPath = await writeWorkspaceWithRetry(relativePath, content);
     assert.equal(readFileSync(savedPath, "utf8"), content);
     mark("ipc07-A-write-done.json", { savedPath, content });
