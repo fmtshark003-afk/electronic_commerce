@@ -73,5 +73,15 @@ describe("G7.2 native Tauri dual-instance IPC — instance A", () => {
     const baseline = JSON.stringify(pages[0]);
     assert.ok(pages.every((page) => JSON.stringify(page) === baseline), "read-only concurrent pages must be stable");
     writeFileSync(join(barrierDir, "ipc-02-A-result.json"), JSON.stringify({ count: pages.length, total: pages[0].total }));
+
+    await browser.tauri.execute(({ core }) => core.invoke("wdio_hold_top_query_lock"));
+    writeFileSync(join(barrierDir, "ipc-03-A-held"), "held", { flag: "wx" });
+    await waitForPeer(join(barrierDir, "ipc-03-B-result.json"), "IPC-03 lock contention result");
+    await browser.tauri.execute(({ core }) => core.invoke("wdio_release_top_query_lock"));
+
+    await browser.tauri.execute(({ core }) => core.invoke("wdio_hold_media_mutation_lock"));
+    writeFileSync(join(barrierDir, "ipc-04-A-held"), "held", { flag: "wx" });
+    await waitForPeer(join(barrierDir, "ipc-04-B-result.json"), "IPC-04 media lock contention result");
+    await browser.tauri.execute(({ core }) => core.invoke("wdio_release_media_mutation_lock"));
   });
 });
