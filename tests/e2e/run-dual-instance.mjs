@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import {
   copyFileSync,
+  createWriteStream,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -41,7 +42,7 @@ const childProcesses = [];
 const runOne = (instance, port) =>
   new Promise((resolveRun, rejectRun) => {
     const logPath = join(logsDir, `instance-${instance}.log`);
-    const logStream = (awaitImportFsCreateWriteStream())(logPath);
+    const logStream = createWriteStream(logPath);
     const env = {
       ...process.env,
       WDIO_INSTANCE_ID: instance,
@@ -75,12 +76,6 @@ const runOne = (instance, port) =>
     });
   });
 
-function awaitImportFsCreateWriteStream() {
-  // Kept local to avoid opening log files before the runner-owned paths exist.
-  return requireCreateWriteStream;
-}
-
-import { createWriteStream as requireCreateWriteStream } from "node:fs";
 
 let timedOut = false;
 const timeout = setTimeout(() => {
