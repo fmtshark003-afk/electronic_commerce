@@ -42,6 +42,11 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      - name: Align Rust Tauri lockfile with CLI major/minor
+        run: |
+          cargo update --manifest-path src-tauri/Cargo.toml -p tauri --precise 2.12.7
+          cargo update --manifest-path src-tauri/Cargo.toml -p tauri-build --precise 2.7.6
+
       # @tauri-apps/api is pinned to the published 2.12.1 release; CLI and Rust core are aligned to 2.12.x.
       - name: Resolve npm lockfile
         run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
