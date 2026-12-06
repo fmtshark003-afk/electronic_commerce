@@ -12,6 +12,9 @@ use std::time::Duration;
 const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 static TOP_QUERY_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
+#[cfg(test)]
+pub(crate) static PERMIT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(crate) struct TopQueryPermit {
     _cross_process: CrossProcessPermit,
 }
@@ -262,10 +265,8 @@ pub(crate) async fn fetch_reviews_with_permit(
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_RESPONSE_BYTES, TopQueryPermit, http_status_error, parse_review_response};
+    use super::{MAX_RESPONSE_BYTES, PERMIT_TEST_LOCK, TopQueryPermit, http_status_error, parse_review_response};
     use reqwest::StatusCode;
-
-    static PERMIT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn parses_official_wrapped_main_review_append_photos_and_videos() {
@@ -359,7 +360,7 @@ mod tests {
 
     #[test]
     fn permits_only_one_top_query_at_a_time_and_releases_after_completion() {
-        let _guard = PERMIT_TEST_LOCK.lock().expect("serialize TOP permit tests");
+        let _guard = PERMIT_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let directory = tempfile::tempdir().expect("app data directory");
         std::fs::create_dir_all(directory.path().join("database")).expect("database directory");
         let first = TopQueryPermit::acquire(directory.path()).expect("first query permit");
