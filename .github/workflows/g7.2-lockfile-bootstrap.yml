@@ -9,6 +9,11 @@ on:
       - "src-tauri/Cargo.toml"
       - "tests/e2e/**"
       - "src-tauri/src/**"
+      - "src-tauri/tauri.conf.json"
+      - "src-tauri/tauri.wdio.conf.json"
+      - "src-tauri/capabilities/**"
+      - "scripts/verify-production-wdio-absence.mjs"
+      - ".github/workflows/ci.yml"
       - ".github/workflows/g7.2-lockfile-bootstrap.yml"
   workflow_dispatch:
 
