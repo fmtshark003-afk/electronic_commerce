@@ -79,6 +79,15 @@ jobs:
         working-directory: .upstream/social-auto-upload
         run: cp conf.example.py conf.py
 
+      - name: Install Chromium for upstream browser login
+        shell: bash
+        working-directory: .upstream/social-auto-upload
+        run: |
+          if [ -f .venv/Scripts/patchright.exe ]; then PATCHRIGHT=.venv/Scripts/patchright.exe; else PATCHRIGHT=.venv/bin/patchright; fi
+          "$PATCHRIGHT" install chromium
+          if [ -f .venv/Scripts/python.exe ]; then PYTHON=.venv/Scripts/python.exe; else PYTHON=.venv/bin/python; fi
+          "$PYTHON" -c "from patchright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True); b.close(); p.stop()"
+
       - name: Verify CLI entrypoints
         shell: bash
         working-directory: .upstream/social-auto-upload
@@ -148,6 +157,11 @@ jobs:
         working-directory: .upstream/douyin-downloader
         run: uv sync --extra dev --extra server --extra browser
 
+      - name: Install Chromium for user login
+        shell: bash
+        working-directory: .upstream/douyin-downloader
+        run: uv run python -m playwright install chromium
+
       - name: Run upstream tests and CLI smoke
         shell: bash
         working-directory: .upstream/douyin-downloader
@@ -155,7 +169,16 @@ jobs:
           uv run --extra dev --extra server --extra browser python -m pytest -q
           uv run douyin-dl --help
           uv run douyin-dl agent --help
-          uv run douyin-dl agent doctor
+          uv run douyin-dl agent doctor > doctor.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          data = json.loads(Path("doctor.json").read_text(encoding="utf-8").splitlines()[-1])
+          assert data["deps"]["ffmpeg"]["available"] is True, data
+          assert data["deps"]["playwright"]["available"] is True, data
+          assert data["capabilities"]["verbs"]["login"]["ready"] is True, data
+          print("login capability ready; ffmpeg and Playwright available")
+          PY
 
       - name: Record upstream pin and runtime
         shell: bash
