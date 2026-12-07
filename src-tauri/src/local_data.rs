@@ -10,6 +10,62 @@ use tauri::{AppHandle, Manager};
 
 static CLEANED_WORKSPACES: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 
+fn resolve_app_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    #[cfg(feature = "wdio")]
+    if let Some(path) = wdio_test_app_data_dir()? {
+        return Ok(path);
+    }
+
+    app.path()
+        .app_data_dir()
+        .map_err(|_| "无法确定应用本地数据目录".to_string())
+}
+
+#[cfg(feature = "wdio")]
+fn validate_wdio_test_app_data_dir(root: &Path, requested: &Path) -> Result<PathBuf, String> {
+    const MARKER_CONTENT: &str = "electronic-commerce-wdio-test-root-v1";
+
+    let root = fs::canonicalize(root).map_err(|_| "无法解析 WDIO 测试运行根目录".to_string())?;
+    let marker_content = fs::read_to_string(root.join(".wdio-test-root"))
+        .map_err(|_| "WDIO 测试运行根目录标记不存在".to_string())?;
+    if marker_content.trim() != MARKER_CONTENT {
+        return Err("WDIO 测试运行根目录标记无效".to_string());
+    }
+    if !requested.is_absolute() {
+        return Err("WDIO 测试数据目录必须是绝对路径".to_string());
+    }
+
+    let requested_parent = requested
+        .parent()
+        .ok_or_else(|| "WDIO 测试数据目录必须位于本次测试运行根目录之内".to_string())?;
+    let canonical_parent = fs::canonicalize(requested_parent)
+        .map_err(|_| "WDIO 测试数据目录的父目录不存在".to_string())?;
+    if canonical_parent != root && !canonical_parent.starts_with(&root) {
+        return Err("WDIO 测试数据目录必须位于本次测试运行根目录之内".to_string());
+    }
+
+    fs::create_dir_all(requested).map_err(|_| "无法创建 WDIO 隔离测试数据目录".to_string())?;
+    let canonical =
+        fs::canonicalize(requested).map_err(|_| "无法解析 WDIO 隔离测试数据目录".to_string())?;
+    if canonical == root || !canonical.starts_with(&root) {
+        return Err("WDIO 测试数据目录必须位于本次测试运行根目录之内".to_string());
+    }
+
+    Ok(canonical)
+}
+
+#[cfg(feature = "wdio")]
+fn wdio_test_app_data_dir() -> Result<Option<PathBuf>, String> {
+    let Some(raw_data_dir) = std::env::var_os("ELECTRONIC_COMMERCE_WDIO_APP_DATA_DIR") else {
+        return Ok(None);
+    };
+    let raw_root = std::env::var_os("ELECTRONIC_COMMERCE_WDIO_RUN_ROOT")
+        .ok_or_else(|| "WDIO 测试数据目录缺少运行根目录".to_string())?;
+
+    validate_wdio_test_app_data_dir(&PathBuf::from(raw_root), &PathBuf::from(raw_data_dir))
+        .map(Some)
+}
+
 fn cleanup_workspace_once_with<F>(workspace_dir: &Path, cleanup: F)
 where
     F: FnOnce(&Path) -> Result<(), String>,
@@ -65,18 +121,12 @@ pub struct LocalDataStatus {
 }
 
 pub fn initialize(app: &AppHandle) -> Result<LocalDataStatus, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|_| "无法确定应用本地数据目录".to_string())?;
+    let app_data_dir = resolve_app_data_dir(app)?;
     initialize_at(&app_data_dir, true)
 }
 
 pub(crate) fn initialize_for_media_operation(app: &AppHandle) -> Result<LocalDataStatus, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|_| "无法确定应用本地数据目录".to_string())?;
+    let app_data_dir = resolve_app_data_dir(app)?;
     initialize_at(&app_data_dir, false)
 }
 
@@ -84,10 +134,7 @@ pub fn set_workspace_directory(
     app: &AppHandle,
     selected_path: &str,
 ) -> Result<LocalDataStatus, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|_| "无法确定应用本地数据目录".to_string())?;
+    let app_data_dir = resolve_app_data_dir(app)?;
     set_workspace_directory_at(&app_data_dir, selected_path)
 }
 
@@ -146,10 +193,7 @@ fn set_workspace_directory_at(
 }
 
 pub fn reset_workspace_directory(app: &AppHandle) -> Result<LocalDataStatus, String> {
-    let app_data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|_| "无法确定应用本地数据目录".to_string())?;
+    let app_data_dir = resolve_app_data_dir(app)?;
     reset_workspace_directory_at(&app_data_dir)
 }
 
@@ -1620,5 +1664,62 @@ mod tests {
             })
             .expect("foreign key check");
         assert_eq!(violations, 0);
+    }
+}
+
+#[cfg(all(test, feature = "wdio"))]
+mod wdio_app_data_override_tests {
+    use super::validate_wdio_test_app_data_dir;
+    use std::fs;
+    use tempfile::tempdir;
+
+    #[test]
+    fn accepts_only_a_marked_child_directory() {
+        let root = tempdir().expect("temporary WDIO root");
+        fs::write(
+            root.path().join(".wdio-test-root"),
+            "electronic-commerce-wdio-test-root-v1\n",
+        )
+        .expect("write WDIO marker");
+        let requested = root.path().join("app-data");
+
+        let resolved =
+            validate_wdio_test_app_data_dir(root.path(), &requested).expect("valid isolated path");
+
+        let canonical_root = fs::canonicalize(root.path()).expect("canonical WDIO root");
+        assert!(resolved.starts_with(&canonical_root));
+        assert!(resolved.ends_with("app-data"));
+    }
+
+    #[test]
+    fn rejects_a_root_without_the_runner_marker() {
+        let root = tempdir().expect("temporary WDIO root");
+        let requested = root.path().join("app-data");
+
+        let error = validate_wdio_test_app_data_dir(root.path(), &requested)
+            .expect_err("unmarked root must be rejected");
+
+        assert!(error.contains("标记不存在"));
+    }
+
+    #[test]
+    fn rejects_a_data_directory_outside_the_runner_root() {
+        let root = tempdir().expect("temporary WDIO root");
+        let outside = tempdir().expect("outside directory");
+        fs::write(
+            root.path().join(".wdio-test-root"),
+            "electronic-commerce-wdio-test-root-v1\n",
+        )
+        .expect("write WDIO marker");
+
+        let outside_requested = outside.path().join("must-not-be-created");
+        let error = validate_wdio_test_app_data_dir(root.path(), &outside_requested)
+            .expect_err("outside path must be rejected");
+
+        assert!(error.contains("必须位于本次测试运行根目录之内"));
+        assert!(
+            !outside_requested.exists(),
+            "reject the path before creating it"
+        );
     }
 }

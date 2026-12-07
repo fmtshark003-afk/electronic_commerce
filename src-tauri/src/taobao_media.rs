@@ -659,13 +659,11 @@ mod tests {
         claim_media_download, confirm_media_rights, fail_media_download, save_success,
     };
     use crate::taobao_item::TaobaoItem;
-    use crate::taobao_reviews::{ReviewAppend, ReviewRecord, TopQueryPermit};
+    use crate::taobao_reviews::{PERMIT_TEST_LOCK, ReviewAppend, ReviewRecord, TopQueryPermit};
     use rusqlite::Connection;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::process::Command;
     use tempfile::tempdir;
-
-    static PERMIT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn deletion_fixture() -> (tempfile::TempDir, TaobaoItem, i64) {
         let app_data = tempdir().expect("app data directory");

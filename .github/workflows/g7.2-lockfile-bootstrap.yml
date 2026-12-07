@@ -1,0 +1,126 @@
+name: g7.2-lockfile-bootstrap
+
+on:
+  push:
+    branches:
+      - work/g7.2-tauri-ipc-harness
+    paths:
+      - "package.json"
+      - "src-tauri/Cargo.toml"
+      - "tests/e2e/**"
+      - "src-tauri/src/**"
+      - "src-tauri/tauri.conf.json"
+      - "src-tauri/tauri.wdio.conf.json"
+      - "src-tauri/capabilities/**"
+      - "scripts/verify-production-wdio-absence.mjs"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/g7.2-lockfile-bootstrap.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: g7.2-lockfile-bootstrap-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  resolve-lockfiles:
+    name: Resolve, compile and smoke-test WDIO
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.4"
+
+      - name: Pin npm
+        run: npm install --global npm@10.9.2
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Verify Rust lockfile matches pinned Tauri dependencies
+        run: cargo metadata --locked --manifest-path src-tauri/Cargo.toml --format-version 1 > /dev/null
+
+      # @tauri-apps/api is pinned to the published 2.12.1 release; CLI and Rust core are aligned to 2.12.x.
+      - name: Resolve npm lockfile
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
+      - name: Install exact npm lockfile
+        id: npm_ci
+        run: npm ci --no-audit --no-fund
+
+      - name: Check E2E JavaScript syntax
+        run: |
+          node --check tests/e2e/wdio.conf.mjs
+          node --check tests/e2e/run-dual-instance.mjs
+          node --check tests/e2e/instances/A.spec.mjs
+          node --check tests/e2e/instances/B.spec.mjs
+          node --check scripts/verify-production-wdio-absence.mjs
+
+      - name: Run frontend unit tests
+        run: npm run test:unit
+
+      - name: Build WDIO frontend
+        run: npm run build
+        env:
+          VITE_WDIO_TEST: "true"
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: Build WDIO-enabled Tauri test binary
+        id: tauri_build
+        run: npm run tauri -- build --config src-tauri/tauri.wdio.conf.json --features wdio --no-bundle --ci
+        env:
+          VITE_WDIO_TEST: "true"
+
+      - name: Run Rust tests with WDIO feature
+        run: cargo test --locked --features wdio --manifest-path src-tauri/Cargo.toml
+
+      - name: Run Rust Clippy with WDIO feature
+        run: cargo clippy --all-targets --locked --features wdio --manifest-path src-tauri/Cargo.toml -- -D warnings
+
+      - name: Run two real Tauri instances through native IPC
+        id: dual_ipc
+        run: npm run test:e2e:dual
+        timeout-minutes: 10
+
+      - name: Upload resolved lockfiles and IPC evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g7.2-bootstrap-evidence
+          path: |
+            package-lock.json
+            src-tauri/Cargo.lock
+            src-tauri/target/wdio-artifacts/**
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Commit generated lockfiles
+        if: success()
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json src-tauri/Cargo.lock
+          if ! git diff --cached --quiet; then
+            git commit -m "build: lock WDIO and Tauri test dependencies"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      # A GITHUB_TOKEN push does not start another workflow run; explicitly dispatch the cross-platform matrix.
+      - name: Dispatch full cross-platform desktop CI
+        if: success()
+        run: gh workflow run ci.yml --ref "${GITHUB_REF_NAME}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

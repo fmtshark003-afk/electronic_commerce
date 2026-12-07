@@ -54,6 +54,191 @@ fn get_local_data_status(app: tauri::AppHandle) -> Result<local_data::LocalDataS
     local_data::initialize(&app)
 }
 
+#[cfg(feature = "wdio")]
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WdioRuntimeInfo {
+    pid: u32,
+    app_data_dir: String,
+    schema_version: i64,
+    webdriver_port: Option<String>,
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_test_runtime_info(app: tauri::AppHandle) -> Result<WdioRuntimeInfo, String> {
+    let status = local_data::initialize(&app)?;
+    Ok(WdioRuntimeInfo {
+        pid: std::process::id(),
+        app_data_dir: status.app_data_dir,
+        schema_version: status.schema_version,
+        webdriver_port: std::env::var("TAURI_WEBDRIVER_PORT").ok(),
+    })
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_seed_collection_tasks(app: tauri::AppHandle) -> Result<usize, String> {
+    let status = local_data::initialize(&app)?;
+    let database_path = Path::new(&status.app_data_dir).join("database/workbench.sqlite");
+    let mut connection = rusqlite::Connection::open(database_path)
+        .map_err(|_| "无法打开 WDIO 测试数据库".to_string())?;
+    connection
+        .pragma_update(None, "foreign_keys", "ON")
+        .map_err(|_| "无法启用 WDIO 测试数据库外键约束".to_string())?;
+    let transaction = connection
+        .transaction()
+        .map_err(|_| "无法开始 WDIO 测试数据事务".to_string())?;
+    let existing: i64 = transaction
+        .query_row("SELECT COUNT(*) FROM taobao_review_queries", [], |row| {
+            row.get(0)
+        })
+        .map_err(|_| "无法检查 WDIO 测试数据是否为空".to_string())?;
+    if existing != 0 {
+        return Err("WDIO 测试数据库不是空数据库，拒绝重复写入测试数据".to_string());
+    }
+
+    let fixtures = [
+        ("990000000001", 2_i64, 2_i64),
+        ("990000000002", 1_i64, 1_i64),
+    ];
+    for (external_id, returned_count, inserted_count) in fixtures {
+        transaction
+            .execute(
+                "INSERT INTO source_items (platform, external_id, source_url, title, raw_metadata_json)
+                 VALUES ('taobao', ?1, ?2, ?3, '{}')",
+                rusqlite::params![
+                    external_id,
+                    format!("https://item.taobao.com/item.htm?id={external_id}"),
+                    format!("WDIO synthetic fixture {external_id}")
+                ],
+            )
+            .map_err(|_| "无法写入 WDIO 测试商品".to_string())?;
+        let source_item_id = transaction.last_insert_rowid();
+        transaction
+            .execute(
+                "INSERT INTO taobao_review_queries (source_item_id, status, returned_count, inserted_count)
+                 VALUES (?1, 'success', ?2, ?3)",
+                rusqlite::params![source_item_id, returned_count, inserted_count],
+            )
+            .map_err(|_| "无法写入 WDIO 测试评价任务".to_string())?;
+    }
+
+    transaction
+        .commit()
+        .map_err(|_| "无法提交 WDIO 测试数据事务".to_string())?;
+    Ok(fixtures.len())
+}
+
+#[cfg(feature = "wdio")]
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WdioDatabaseIntegrity {
+    integrity_check: String,
+    foreign_key_violations: usize,
+    schema_version: i64,
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_database_integrity_check(app: tauri::AppHandle) -> Result<WdioDatabaseIntegrity, String> {
+    let status = local_data::initialize(&app)?;
+    let database_path = Path::new(&status.app_data_dir).join("database/workbench.sqlite");
+    let connection = rusqlite::Connection::open(database_path)
+        .map_err(|_| "无法打开 WDIO 数据库完整性检查连接".to_string())?;
+    let integrity_check = connection
+        .query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))
+        .map_err(|_| "无法执行 WDIO 数据库完整性检查".to_string())?;
+    let mut statement = connection
+        .prepare("PRAGMA foreign_key_check")
+        .map_err(|_| "无法执行 WDIO 外键完整性检查".to_string())?;
+    let foreign_key_violations = statement
+        .query_map([], |_| Ok(()))
+        .map_err(|_| "无法读取 WDIO 外键完整性结果".to_string())?
+        .collect::<rusqlite::Result<Vec<()>>>()
+        .map_err(|_| "WDIO 外键完整性检查结果读取失败".to_string())?
+        .len();
+
+    Ok(WdioDatabaseIntegrity {
+        integrity_check,
+        foreign_key_violations,
+        schema_version: status.schema_version,
+    })
+}
+
+#[cfg(feature = "wdio")]
+#[derive(Default)]
+struct WdioLockState {
+    top_query: std::sync::Mutex<Option<taobao_reviews::TopQueryPermit>>,
+    media_mutation: std::sync::Mutex<Option<taobao_media::MediaMutationPermit>>,
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_hold_top_query_lock(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, WdioLockState>,
+) -> Result<(), String> {
+    let mut slot = state
+        .top_query
+        .lock()
+        .map_err(|_| "WDIO TOP 锁状态不可用".to_string())?;
+    if slot.is_some() {
+        return Err("WDIO TOP 测试锁已经持有".to_string());
+    }
+    let local = local_data::initialize(&app)?;
+    *slot = Some(taobao_reviews::TopQueryPermit::acquire(Path::new(
+        &local.app_data_dir,
+    ))?);
+    Ok(())
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_release_top_query_lock(state: tauri::State<'_, WdioLockState>) -> Result<(), String> {
+    let mut slot = state
+        .top_query
+        .lock()
+        .map_err(|_| "WDIO TOP 锁状态不可用".to_string())?;
+    if slot.take().is_none() {
+        return Err("WDIO TOP 测试锁当前未持有".to_string());
+    }
+    Ok(())
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_hold_media_mutation_lock(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, WdioLockState>,
+) -> Result<(), String> {
+    let mut slot = state
+        .media_mutation
+        .lock()
+        .map_err(|_| "WDIO 媒体锁状态不可用".to_string())?;
+    if slot.is_some() {
+        return Err("WDIO 媒体测试锁已经持有".to_string());
+    }
+    let local = local_data::initialize(&app)?;
+    *slot = Some(taobao_media::MediaMutationPermit::acquire(Path::new(
+        &local.app_data_dir,
+    ))?);
+    Ok(())
+}
+
+#[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_release_media_mutation_lock(state: tauri::State<'_, WdioLockState>) -> Result<(), String> {
+    let mut slot = state
+        .media_mutation
+        .lock()
+        .map_err(|_| "WDIO 媒体锁状态不可用".to_string())?;
+    if slot.take().is_none() {
+        return Err("WDIO 媒体测试锁当前未持有".to_string());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn set_workspace_directory(
     app: tauri::AppHandle,
@@ -408,43 +593,83 @@ fn confirm_taobao_archived_asset_rights(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            startup_diagnostic("setup_started", None);
-            let status = local_data::initialize(app.handle()).map_err(|error| {
-                startup_diagnostic("local_data_initialization_failed", Some(&error));
-                std::io::Error::other(error)
-            })?;
-            startup_diagnostic("local_data_initialized", Some(&status.app_data_dir));
-            let logs_dir = Path::new(&status.app_data_dir).join("logs");
-            logging::initialize(&logs_dir).map_err(|error| {
-                startup_diagnostic("logging_initialization_failed", Some(&error));
-                std::io::Error::other(error)
-            })?;
-            logging::record("INFO", "application_started", "local", "success", None);
-            startup_diagnostic("application_started", Some(&status.app_data_dir));
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            get_app_status,
-            get_local_data_status,
-            set_workspace_directory,
-            reset_workspace_directory,
-            set_platform_credential,
-            platform_credential_exists,
-            delete_platform_credential,
-            write_workspace_text,
-            validate_taobao_item_input,
-            fetch_taobao_reviews,
-            list_taobao_media_assets,
-            get_taobao_review_snapshot,
-            list_collection_tasks,
-            delete_taobao_review_history,
-            confirm_taobao_review_media_rights,
-            confirm_taobao_archived_asset_rights,
-            download_taobao_review_media
-        ])
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+
+    #[cfg(feature = "wdio")]
+    let builder = builder
+        .plugin(tauri_plugin_wdio::init())
+        .plugin(tauri_plugin_wdio_webdriver::init());
+
+    #[cfg(feature = "wdio")]
+    let builder = builder.manage(WdioLockState::default());
+
+    let builder = builder.setup(|app| {
+        startup_diagnostic("setup_started", None);
+        let status = local_data::initialize(app.handle()).map_err(|error| {
+            startup_diagnostic("local_data_initialization_failed", Some(&error));
+            std::io::Error::other(error)
+        })?;
+        startup_diagnostic("local_data_initialized", Some(&status.app_data_dir));
+        let logs_dir = Path::new(&status.app_data_dir).join("logs");
+        logging::initialize(&logs_dir).map_err(|error| {
+            startup_diagnostic("logging_initialization_failed", Some(&error));
+            std::io::Error::other(error)
+        })?;
+        logging::record("INFO", "application_started", "local", "success", None);
+        startup_diagnostic("application_started", Some(&status.app_data_dir));
+        Ok(())
+    });
+
+    #[cfg(feature = "wdio")]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        get_app_status,
+        get_local_data_status,
+        set_workspace_directory,
+        reset_workspace_directory,
+        set_platform_credential,
+        platform_credential_exists,
+        delete_platform_credential,
+        write_workspace_text,
+        validate_taobao_item_input,
+        fetch_taobao_reviews,
+        list_taobao_media_assets,
+        get_taobao_review_snapshot,
+        list_collection_tasks,
+        delete_taobao_review_history,
+        confirm_taobao_review_media_rights,
+        confirm_taobao_archived_asset_rights,
+        download_taobao_review_media,
+        wdio_test_runtime_info,
+        wdio_seed_collection_tasks,
+        wdio_database_integrity_check,
+        wdio_hold_top_query_lock,
+        wdio_release_top_query_lock,
+        wdio_hold_media_mutation_lock,
+        wdio_release_media_mutation_lock
+    ]);
+
+    #[cfg(not(feature = "wdio"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        get_app_status,
+        get_local_data_status,
+        set_workspace_directory,
+        reset_workspace_directory,
+        set_platform_credential,
+        platform_credential_exists,
+        delete_platform_credential,
+        write_workspace_text,
+        validate_taobao_item_input,
+        fetch_taobao_reviews,
+        list_taobao_media_assets,
+        get_taobao_review_snapshot,
+        list_collection_tasks,
+        delete_taobao_review_history,
+        confirm_taobao_review_media_rights,
+        confirm_taobao_archived_asset_rights,
+        download_taobao_review_media
+    ]);
+
+    builder
         .run(tauri::generate_context!())
         .expect("failed to run the desktop application");
 }
