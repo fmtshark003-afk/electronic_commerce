@@ -59,23 +59,34 @@ jobs:
           test -s uv.lock
           test -s pyproject.toml
 
-      - name: Install pinned upstream dependencies
+      - name: Install upstream using its documented editable install
         shell: bash
         working-directory: .upstream/social-auto-upload
-        run: uv sync --locked --no-dev
+        run: |
+          uv venv .venv
+          if [ -f .venv/Scripts/python.exe ]; then
+            PYTHON=.venv/Scripts/python.exe
+            SAU=.venv/Scripts/sau.exe
+          else
+            PYTHON=.venv/bin/python
+            SAU=.venv/bin/sau
+          fi
+          uv pip install --python "$PYTHON" -e .
+          test -x "$SAU" || test -f "$SAU"
 
       - name: Verify CLI entrypoints
         shell: bash
         working-directory: .upstream/social-auto-upload
         run: |
-          uv run --locked sau --help
-          uv run --locked sau douyin --help
-          uv run --locked sau douyin login --help
-          uv run --locked sau douyin upload-video --help
-          uv run --locked sau xiaohongshu --help
-          uv run --locked sau xiaohongshu login --help
-          uv run --locked sau xiaohongshu upload-video --help
-          uv run --locked sau xiaohongshu upload-note --help
+          if [ -f .venv/Scripts/sau.exe ]; then SAU=.venv/Scripts/sau.exe; else SAU=.venv/bin/sau; fi
+          "$SAU" --help
+          "$SAU" douyin --help
+          "$SAU" douyin login --help
+          "$SAU" douyin upload-video --help
+          "$SAU" xiaohongshu --help
+          "$SAU" xiaohongshu login --help
+          "$SAU" xiaohongshu upload-video --help
+          "$SAU" xiaohongshu upload-note --help
 
       - name: Record upstream pin and runtime
         shell: bash
