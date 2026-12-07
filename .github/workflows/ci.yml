@@ -177,6 +177,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Generate icons for WDIO test binary
+        run: npm run icon
+
       - name: Check E2E JavaScript syntax
         run: |
           node --check tests/e2e/wdio.conf.mjs
