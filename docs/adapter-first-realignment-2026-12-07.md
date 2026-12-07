@@ -22,6 +22,9 @@
 
 | 平台/用途 | 上游项目 | 许可证/近期状态 | 已确认能力 | 运行/兼容性 | 结论 |
 |---|---|---|---|---|---|
+| 拼多多官方 API | [niltor/open-pdd-net-sdk](https://github.com/niltor/open-pdd-net-sdk) | Apache-2.0；2026-03-30 有推送；约 178 stars；NuGet SDK | 拼多多 OpenAPI .NET SDK；README 展示 OAuth、商品推荐、商品/订单等 API | .NET 8+ / .NET Standard 2.1；可考虑 self-contained sidecar；当前 dev 分支有更新但 release 标签较旧 | **PDD 官方 API POC 候选**。需核实当前 API 目录、应用权限、构建和三平台 self-contained 发布 |
+| 拼多多官方 API 备选 | [whalesky-labs/pdd-sdk-php](https://github.com/whalesky-labs/pdd-sdk-php) | MIT；2026-10-05 更新；Packagist v1.1.0 | README 自述覆盖 27 分类、287 个 API；签名、OAuth、Guzzle 7 | PHP 8.1+、Composer；需要随包管理 PHP runtime | **备选**。近期且接口覆盖较广，但维护者体量小（约 3 stars），须独立核验 API 清单和 PHP runtime |
+| 京东商品研究（Windows） | [qs3c/E-commerce-cli](https://github.com/qs3c/E-commerce-cli) | MIT；2026-08-27 更新；约 2 stars | JD 商品搜索/详情、批次恢复、CSV/JSONL、Excel 报告；JSON CLI | Node >=22.12；`package.json` 明确 `os: ["win32"]`，README 标注 Windows | **仅作 Windows 候选/架构参考**。不满足当前 Mac 双架构目标；不直接纳入跨平台发行 |
 | 抖音/下载 | [jiji262/douyin-downloader](https://github.com/jiji262/douyin-downloader) | MIT；2026-12-02 有推送；约 12.8k stars | CLI 批量下载视频/图文/合集/音乐；主页/单条/增量/失败重试；SQLite 去重；可选 REST API；Agent 子命令可 JSON 输出 | Python 3.10+；README 明确 Windows/macOS/Linux；浏览器登录可选安装 Playwright | **首选下载适配器 POC**。固定 commit；先跑 CLI/REST smoke 和测试，再验证用户自有/有权保存内容；Cookie/config 默认文件化，必须迁移到私有目录并保护 |
 | 抖音、小红书及多平台内容发布 | [dreammis/social-auto-upload](https://github.com/dreammis/social-auto-upload) | MIT；2026-11-27 有推送；约 17.3k stars | 统一 `sau` CLI；README 列出抖音、小红书视频/图文发布及多个其他平台 | Python 3.10–3.12；uv + patchright + Chromium；安装文档含 Windows PowerShell 与 macOS/Linux 步骤 | **首选发布适配器 POC**。先调用 CLI，不复制业务源码；必须验证登录、预览/确认、发布回执、失败语义和 Windows/macOS 实包 |
 | 闲鱼商品监控 | [Usagi-org/ai-goofish-monitor](https://github.com/Usagi-org/ai-goofish-monitor) | MIT；2026-12-05 有推送；约 21.7k stars | 多任务关键词监控、价格/地区过滤、定时任务、AI 分析、通知、SQLite、FastAPI/Web UI | README 提供 Windows 免预装 Python 的打包 ZIP；依赖 Playwright、AI Key。Mac ARM64/Intel 发行包尚未核实 | **闲鱼监控 POC**。以本地 sidecar 运行并复用其 API；隐藏/不暴露其独立 Web 管理界面。先验证 API 和 Mac 打包，不把监控能力说成发布/交易能力 |
@@ -39,7 +42,8 @@
 2. 京东/淘宝先用 `JD-Taobao-MCP` 验证只读商品研究；淘宝评价已有自研 TOP 代码可保留，但必须用真实授权凭证完成线上 POC。
 3. 目前没有通过许可证门禁的 F2 商业分发方案；先单独评估许可证清晰的下载引擎，不因缺少下载器而重写整个桌面宿主。
 4. 抖音下载已有许可证清晰、近期活跃的候选 `jiji262/douyin-downloader`，优先验证其 CLI/REST 接口，不自研下载核心。
-5. 目前没有足够证据声称已找到可直接用于拼多多真实商品采集的成熟开源项目。PDD 必须另行检索和官方接口准入，不拿通用网页抓取脚手架充数。
+5. 拼多多已找到官方 OpenAPI SDK 候选（`niltor/open-pdd-net-sdk` Apache-2.0、`whalesky-labs/pdd-sdk-php` MIT），但这类 SDK 只封装获批 API，不是任意商品网页爬虫；必须先核实应用权限和接口覆盖。
+6. 目前没有通过商业使用和三平台兼容门禁的 PDD 网页采集器；旧版 PDD crawler 有无许可证/明确非商业限制/绕过验证描述，均不进入商业包。
 
 ## 3. 官方权限边界（产品能力矩阵必须如实呈现）
 
@@ -113,7 +117,8 @@
 - [ ] 不实现绕过 DRM、付费墙、登录权限或平台访问控制的能力。
 
 ### R6 — 拼多多与官方平台接入
-- [ ] 继续寻找真实 PDD 商品/店铺 API SDK 或有明确授权的成熟项目；`tamnd/pinduoduo-cli` 当前仅为 page/links scaffold，不进入产品。
+- [ ] PDD 官方 API POC：比较 `niltor/open-pdd-net-sdk`（Apache-2.0/.NET 8）和 `whalesky-labs/pdd-sdk-php`（MIT/PHP 8.1），固定 commit、核对 API 目录、构建 self-contained sidecar 并跑获批接口。
+- [ ] PDD 的商品搜索/详情能力必须按实际应用类型和权限验证；SDK 覆盖接口不代表账号已获权。
 - [ ] 京东、拼多多、小红书、抖音、闲鱼逐项核实应用主体、权限、回调、服务端部署要求。
 - [ ] 任何需服务端/聚石塔的能力单独设计受控服务，不把凭证放在客户端。
 - [ ] 先有官方权限再实现，不用逆向协议或浏览器自动化冒充官方 API。
