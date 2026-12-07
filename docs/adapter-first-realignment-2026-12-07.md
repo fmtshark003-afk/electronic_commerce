@@ -139,3 +139,21 @@
 - 不继续增加与首个真实 POC 无关的自研淘宝功能。
 - 不为了追求测试数量扩展复杂双实例场景；仅保留发行所必需的单实例/进程恢复/数据完整性门禁。
 - 不在上游许可证、平台权限和真实业务 POC 未过关时承诺全部六个平台同等可用。
+
+
+## 8. 二次源码检查发现的集成安全注意事项
+
+### social-auto-upload
+已检查 `sau_commands/arguments.py`、`sau_commands/douyin.py`、`sau_commands/xiaohongshu.py`：
+- 账号会话默认落在上游项目目录 `cookies/<platform>_<account>.json`，不是系统 Keychain/Credential Manager。
+- 抖音/小红书上传命令成功返回后，CLI 打印的是“upload submitted”；不能仅凭进程退出码 0 或该文本就宣称平台最终发布成功。
+- 登录流程返回账号文件路径；宿主日志必须过滤路径与会话相关信息，账号文件应迁移到应用私有数据目录并限制文件 ACL/权限。
+- POC 必须验证平台侧作品/草稿状态；遇到 `submission_unknown`、待审核或状态不明时，标记为“待核验”，禁止自动重发。
+
+### ai-goofish-monitor
+已检查 `src/infrastructure/config/settings.py`、`src/api/routes/accounts.py`、`src/api/routes/login_state.py`：
+- 默认 Web 凭证为 `admin/admin123`，不可原样用于发行。
+- 账号路由把账号 JSON 写入 `state/<name>.json`，并提供读取账号内容的 API；登录状态路由把内容写入 `xianyu_state.json`。
+- 这些文件包含登录态/Cookie，属于高敏感凭证。不能把 API 无保护地开放到局域网；sidecar 必须只绑定 loopback、启动时生成随机高熵凭证/令牌、限制端口访问，且将数据目录设为用户私有。
+- 首选做法是评估上游是否支持自定义状态目录及禁用账号内容回读；如需改上游代码，必须将补丁单独维护并清晰标注，不得悄悄声称是“纯封装”。
+- 上游依赖 AI API Key；没有配置时应禁用 AI 研判或明确提示，不能静默使用默认值。
