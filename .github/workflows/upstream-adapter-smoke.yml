@@ -179,7 +179,9 @@ jobs:
           python - <<'PY'
           import json
           from pathlib import Path
-          data = json.loads(Path("doctor.json").read_text(encoding="utf-8").splitlines()[-1])
+          payload = json.loads(Path("doctor.json").read_text(encoding="utf-8").splitlines()[-1])
+          assert payload["ok"] is True, payload
+          data = payload["data"]
           assert data["deps"]["ffmpeg"]["available"] is True, data
           assert data["deps"]["playwright"]["available"] is True, data
           assert data["capabilities"]["verbs"]["login"]["ready"] is True, data
