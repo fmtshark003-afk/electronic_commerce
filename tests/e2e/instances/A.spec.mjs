@@ -46,6 +46,10 @@ describe("G7.2 native Tauri dual-instance IPC — instance A", () => {
     assert.equal(result.appDataDir, peer.appDataDir, "both processes must use the same isolated app-data directory");
     assert.equal(result.schemaVersion, peer.schemaVersion);
 
+    const seededCount = await browser.tauri.execute(({ core }) => core.invoke("wdio_seed_collection_tasks"));
+    assert.equal(seededCount, 2, "the isolated database must contain two synthetic collection tasks");
+    writeFileSync(join(barrierDir, "ipc-01-fixtures-ready"), JSON.stringify({ seededCount }), { flag: "wx" });
+
     const readyFile = join(barrierDir, "ipc-02-A-ready");
     const peerReadyFile = join(barrierDir, "ipc-02-B-ready");
     writeFileSync(readyFile, "ready", { flag: "wx" });
@@ -70,9 +74,24 @@ describe("G7.2 native Tauri dual-instance IPC — instance A", () => {
         assert.equal(typeof task.platform, "string");
       }
     }
+    assert.equal(pages[0].total, 2, "both synthetic tasks must be visible through real IPC");
+    assert.equal(pages[0].tasks.length, 2);
+    assert.deepEqual(
+      pages[0].tasks.map((task) => task.productId).sort(),
+      ["990000000001", "990000000002"]
+    );
+    for (const task of pages[0].tasks) {
+      assert.equal(task.taskType, "review_query");
+      assert.equal(task.status, "success");
+      assert.equal(task.state, "completed");
+      assert.equal(task.platform, "taobao");
+    }
     const baseline = JSON.stringify(pages[0]);
     assert.ok(pages.every((page) => JSON.stringify(page) === baseline), "read-only concurrent pages must be stable");
-    writeFileSync(join(barrierDir, "ipc-02-A-result.json"), JSON.stringify({ count: pages.length, total: pages[0].total }));
+    writeFileSync(
+      join(barrierDir, "ipc-02-A-result.json"),
+      JSON.stringify({ count: pages.length, total: pages[0].total, fixtureProductIds: pages[0].tasks.map((task) => task.productId).sort() })
+    );
 
     await browser.tauri.execute(({ core }) => core.invoke("wdio_hold_top_query_lock"));
     writeFileSync(join(barrierDir, "ipc-03-A-held"), "held", { flag: "wx" });
@@ -102,19 +121,6 @@ describe("G7.2 native Tauri dual-instance IPC — instance A", () => {
     );
     await waitForPeer(join(barrierDir, "ipc-05-B-result.json"), "instance B workspace persistence verification");
 
-    const resetStatus = await browser.tauri.execute(({ core }) => core.invoke("reset_workspace_directory"));
-    assert.equal(resetStatus.workspaceCustom, false, "workspace reset must restore the default workspace");
-    writeFileSync(
-      join(barrierDir, "ipc-06-A-result.json"),
-      JSON.stringify({
-        workspaceDir: resetStatus.workspaceDir,
-        workspaceCustom: resetStatus.workspaceCustom,
-        schemaVersion: resetStatus.schemaVersion
-      }),
-      { flag: "wx" }
-    );
-    await waitForPeer(join(barrierDir, "ipc-06-B-result.json"), "instance B workspace reset verification");
-
     const integrity = await browser.tauri.execute(({ core }) => core.invoke("wdio_database_integrity_check"));
     assert.equal(integrity.integrityCheck, "ok", "SQLite integrity_check must pass");
     assert.equal(integrity.foreignKeyViolations, 0, "SQLite foreign_key_check must be empty");
@@ -125,5 +131,26 @@ describe("G7.2 native Tauri dual-instance IPC — instance A", () => {
       { flag: "wx" }
     );
     await waitForPeer(join(barrierDir, "ipc-07-B-result.json"), "instance B database integrity verification");
+
+    const resetStatus = await browser.tauri.execute(({ core }) => core.invoke("reset_workspace_directory"));
+    assert.equal(resetStatus.workspaceCustom, false, "workspace reset must restore the default workspace");
+    writeFileSync(
+      join(barrierDir, "ipc-08-A-result.json"),
+      JSON.stringify({
+        workspaceDir: resetStatus.workspaceDir,
+        workspaceCustom: resetStatus.workspaceCustom,
+        schemaVersion: resetStatus.schemaVersion
+      }),
+      { flag: "wx" }
+    );
+    await waitForPeer(join(barrierDir, "ipc-08-B-result.json"), "instance B workspace reset verification");
+
+    await browser.tauri.execute(({ core }) => core.invoke("wdio_hold_top_query_lock"));
+    writeFileSync(
+      join(barrierDir, "ipc-06-A-held.json"),
+      JSON.stringify({ pid: runtime.pid, lockDomain: "review-query" }),
+      { flag: "wx" }
+    );
+    await waitForPeer(join(barrierDir, "ipc-06-A-terminated"), "runner confirmation that instance A was force-terminated");
   });
 });
