@@ -195,3 +195,12 @@ The first `upstream-adapter-smoke` run exposed a real upstream packaging issue o
 - Initial `agent doctor` on macOS showed FFmpeg available but Playwright missing, so login capability was not ready. The smoke workflow has now been expanded to install the browser extra and Chromium, then assert `doctor` reports Playwright and login capability ready. This expanded run is pending.
 - A Windows-only JD candidate `qs3c/E-commerce-cli` (MIT) was also inspected. It supports JD product research and JSON/Excel batch output, but `package.json` explicitly declares `os: ["win32"]`; it is not a cross-platform candidate as-is.
 - `CherryPainter/jd-product-crawler` declares MIT in LICENSE, but its README says it is for personal/graduation research and must not be used commercially. Exclude until the author clarifies the conflicting usage terms in writing.
+
+
+### 闲鱼监控候选的安全阻断项
+进一步检查 `ai-goofish-monitor` 的 `src/app.py`、`settings.py`、`accounts.py`、`login_state.py` 和各 API router 后发现：
+- 通过 `python -m src.app` 启动时，Uvicorn 固定绑定 `0.0.0.0`；sidecar 不能使用该入口，必须通过 Uvicorn CLI 显式绑定 `127.0.0.1` 和随机端口。
+- `WEB_USERNAME/WEB_PASSWORD` 默认是 `admin/admin123`，而 `/auth/status` 只是一个登录校验端点；当前 `/api/tasks`、`/api/results`、`/api/accounts`、`/api/settings` 等路由没有统一认证依赖。不能把 Web UI 的前端登录误认为 API 已鉴权。
+- `/api/accounts/{name}` 可回读账号 Cookie JSON；账号 Cookie 以明文 JSON 写入 `state/`，登录状态另写入 `xianyu_state.json`。
+- 如果继续 POC，必须在外层 ASGI middleware 或受控代理中对所有 API 强制随机 Bearer Token；禁用/限制账号 Cookie 回读；只绑定 loopback；随机端口；用户私有目录/ACL；凭证不得进日志。还需要明确是否能在不修改上游业务核心的情况下完成。
+- 因为上述问题，`ai-goofish-monitor` 当前状态从“可直接封装候选”降为 **安全阻断的隔离 POC**。在安全补丁和完整测试通过前，不进入正式安装包。
