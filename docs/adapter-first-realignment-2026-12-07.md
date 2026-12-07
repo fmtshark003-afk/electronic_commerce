@@ -222,3 +222,6 @@ The first `upstream-adapter-smoke` run exposed a real upstream packaging issue o
 - The expanded downloader smoke successfully installed Playwright Chromium on Windows x64, but `douyin-dl --help` then failed before `agent doctor` because Python stdout used the Windows runner's CP1252 console encoding and the help text contains Chinese characters (`UnicodeEncodeError`).
 - The workflow now sets `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8` for the Windows downloader job. This is a host-side environment correction; it does not modify upstream code.
 - The next run must prove CLI help, doctor login readiness, and the remaining upstream test suite under UTF-8. Windows remains unaccepted until then.
+
+
+- The first UTF-8 retry reached the downloader's structured `agent doctor` output successfully; our CI assertion then failed because the script looked for `deps` at the JSON root instead of under `payload.data`. This was a smoke-script bug, not an upstream failure. The parser now validates the `ok` envelope and reads `payload.data.deps/capabilities`. A new run is pending.
