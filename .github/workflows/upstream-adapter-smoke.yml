@@ -74,6 +74,11 @@ jobs:
           uv pip install --python "$PYTHON" -e .
           test -x "$SAU" || test -f "$SAU"
 
+      - name: Create local config from upstream example
+        shell: bash
+        working-directory: .upstream/social-auto-upload
+        run: cp conf.example.py conf.py
+
       - name: Verify CLI entrypoints
         shell: bash
         working-directory: .upstream/social-auto-upload
