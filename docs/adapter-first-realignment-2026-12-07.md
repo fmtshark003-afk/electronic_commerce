@@ -204,3 +204,15 @@ The first `upstream-adapter-smoke` run exposed a real upstream packaging issue o
 - `/api/accounts/{name}` 可回读账号 Cookie JSON；账号 Cookie 以明文 JSON 写入 `state/`，登录状态另写入 `xianyu_state.json`。
 - 如果继续 POC，必须在外层 ASGI middleware 或受控代理中对所有 API 强制随机 Bearer Token；禁用/限制账号 Cookie 回读；只绑定 loopback；随机端口；用户私有目录/ACL；凭证不得进日志。还需要明确是否能在不修改上游业务核心的情况下完成。
 - 因为上述问题，`ai-goofish-monitor` 当前状态从“可直接封装候选”降为 **安全阻断的隔离 POC**。在安全补丁和完整测试通过前，不进入正式安装包。
+
+
+### 闲鱼上架/运营项目的补充检索结论
+- [cnstephen/XianYuPilo](https://github.com/cnstephen/XianYuPilo)：Apache-2.0，功能覆盖商品上/下架、订单、消息、自动发货、卡密、AI 回复；但架构是 Python FastAPI + Vue + Node/Playwright crawler + MySQL 8 + Redis 7 + Nginx + Docker Compose。README 的“3 分钟快速开始”要求 Docker/Compose，体积、运行依赖和本地数据栈远超轻量 sidecar。**保留为高功能参考/重型候选**，暂不作为首期轻量封装。
+- [donggeai/xianyu-skills](https://github.com/donggeai/xianyu-skills)：有 Python CLI + Chrome 扩展，支持商品搜索、发布、消息和运营分析，命令输出 JSON；但仓库未提供 LICENSE 文件（pyproject 仅声明 MIT metadata），且要求用户安装 Chrome、加载解压扩展。**许可证和依赖来源未清晰前不分发**。
+- [DoLovya/pyxianyu](https://github.com/DoLovya/pyxianyu)：虽有 MIT LICENSE，但 README 明确声明仅供学习/研究和个人自动化实践、不用于商业用途，且通过逆向闲鱼 Web API。**商业集成阻断**。
+- [DoLovya/xianyu-mcp-server](https://github.com/DoLovya/xianyu-mcp-server)：GPL-3.0-only，README 继承“仅供学习/研究”声明，底层依赖 pyxianyu。**闭源商业包不纳入**。
+- [bixipeng/Xianyu-Auto](https://github.com/bixipeng/Xianyu-Auto)：无 LICENSE 文件，README 声明仅供学习研究、勿用于商业；**排除**。
+- [t3rhetto/goofish-catcher](https://github.com/t3rhetto/goofish-catcher)：截至 2026-10-15 的 v1.4.0，README 声明 Linux AMD64 + Docker 部署；仓库未提供 LICENSE。**排除首期 Windows/macOS 商业包**。
+- [tnoobt/fishclaw_mcp](https://github.com/tnoobt/fishclaw_mcp)：README 明确仅供学习交流，不用于商业；**排除**。
+
+结论：当前未找到一个同时满足“可商业分发、无需 Docker/浏览器开发环境、Windows x64 + macOS 双架构、成熟稳定、覆盖闲鱼商品发布/消息/交易”的轻量上游项目。XianYuPilo 是 Apache-2.0 的重型备选，但需另做 Docker/本地化可行性评估；其余候选多数因许可证、非商业声明或缺失许可证被排除。不能为了凑平台数把这些项目塞进安装包。
