@@ -46,6 +46,7 @@ jobs:
       - name: Fetch pinned upstream source
         shell: bash
         run: |
+          mkdir -p .upstream
           git clone --filter=blob:none https://github.com/dreammis/social-auto-upload.git .upstream/social-auto-upload
           git -C .upstream/social-auto-upload checkout ea113097bd14956975129f0008ecccd221d02218
           test "$(git -C .upstream/social-auto-upload rev-parse HEAD)" = "ea113097bd14956975129f0008ecccd221d02218"
