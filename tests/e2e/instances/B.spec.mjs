@@ -39,6 +39,9 @@ describe("G7.2 native Tauri dual-instance IPC — instance B", () => {
     const peerFile = join(barrierDir, "instance-A.json");
     writeFileSync(ownFile, JSON.stringify(result, null, 2), { flag: "wx" });
     await waitForPeer(peerFile, "instance A startup IPC");
+    await waitForPeer(join(barrierDir, "ipc-01-fixtures-ready"), "synthetic collection-task fixture setup");
+    const fixtureSetup = JSON.parse(readFileSync(join(barrierDir, "ipc-01-fixtures-ready"), "utf8"));
+    assert.equal(fixtureSetup.seededCount, 2);
 
     const peer = JSON.parse(readFileSync(peerFile, "utf8"));
     assert.notEqual(result.pid, peer.pid, "the two Tauri applications must be distinct OS processes");
@@ -70,9 +73,24 @@ describe("G7.2 native Tauri dual-instance IPC — instance B", () => {
         assert.equal(typeof task.platform, "string");
       }
     }
+    assert.equal(pages[0].total, 2, "both synthetic tasks must be visible through real IPC");
+    assert.equal(pages[0].tasks.length, 2);
+    assert.deepEqual(
+      pages[0].tasks.map((task) => task.productId).sort(),
+      ["990000000001", "990000000002"]
+    );
+    for (const task of pages[0].tasks) {
+      assert.equal(task.taskType, "review_query");
+      assert.equal(task.status, "success");
+      assert.equal(task.state, "completed");
+      assert.equal(task.platform, "taobao");
+    }
     const baseline = JSON.stringify(pages[0]);
     assert.ok(pages.every((page) => JSON.stringify(page) === baseline), "read-only concurrent pages must be stable");
-    writeFileSync(join(barrierDir, "ipc-02-B-result.json"), JSON.stringify({ count: pages.length, total: pages[0].total }));
+    writeFileSync(
+      join(barrierDir, "ipc-02-B-result.json"),
+      JSON.stringify({ count: pages.length, total: pages[0].total, fixtureProductIds: pages[0].tasks.map((task) => task.productId).sort() })
+    );
 
     await waitForPeer(join(barrierDir, "ipc-03-A-held"), "instance A TOP-query lock");
     let topDeleteError = "";
@@ -93,6 +111,8 @@ describe("G7.2 native Tauri dual-instance IPC — instance B", () => {
       offset: 0
     }));
     assert.ok(Array.isArray(readDuringMediaLock.tasks), "read-only task listing must remain available during media mutation");
+    assert.equal(readDuringMediaLock.total, 2, "read-only listing must retain both synthetic tasks during media mutation");
+    assert.equal(readDuringMediaLock.tasks.length, 2);
     let mediaDeleteError = "";
     try {
       await browser.tauri.execute(({ core }) => core.invoke("delete_taobao_review_history", {
@@ -139,22 +159,6 @@ describe("G7.2 native Tauri dual-instance IPC — instance B", () => {
       { flag: "wx" }
     );
 
-    await waitForPeer(join(barrierDir, "ipc-06-A-result.json"), "instance A workspace reset result");
-    const expectedReset = JSON.parse(readFileSync(join(barrierDir, "ipc-06-A-result.json"), "utf8"));
-    const persistedReset = await browser.tauri.execute(({ core }) => core.invoke("get_local_data_status"));
-    assert.equal(persistedReset.workspaceCustom, false);
-    assert.equal(persistedReset.workspaceDir, expectedReset.workspaceDir, "workspace reset must be visible across processes");
-    assert.equal(persistedReset.schemaVersion, expectedReset.schemaVersion);
-    writeFileSync(
-      join(barrierDir, "ipc-06-B-result.json"),
-      JSON.stringify({
-        workspaceDir: persistedReset.workspaceDir,
-        workspaceCustom: persistedReset.workspaceCustom,
-        schemaVersion: persistedReset.schemaVersion
-      }),
-      { flag: "wx" }
-    );
-
     await waitForPeer(join(barrierDir, "ipc-07-A-result.json"), "instance A database integrity result");
     const expectedIntegrity = JSON.parse(readFileSync(join(barrierDir, "ipc-07-A-result.json"), "utf8"));
     const integrity = await browser.tauri.execute(({ core }) => core.invoke("wdio_database_integrity_check"));
@@ -164,6 +168,48 @@ describe("G7.2 native Tauri dual-instance IPC — instance B", () => {
     writeFileSync(
       join(barrierDir, "ipc-07-B-result.json"),
       JSON.stringify(integrity),
+      { flag: "wx" }
+    );
+
+    await waitForPeer(join(barrierDir, "ipc-08-A-result.json"), "instance A workspace reset result");
+    const expectedReset = JSON.parse(readFileSync(join(barrierDir, "ipc-08-A-result.json"), "utf8"));
+    const persistedReset = await browser.tauri.execute(({ core }) => core.invoke("get_local_data_status"));
+    assert.equal(persistedReset.workspaceCustom, false);
+    assert.equal(persistedReset.workspaceDir, expectedReset.workspaceDir, "workspace reset must be visible across processes");
+    assert.equal(persistedReset.schemaVersion, expectedReset.schemaVersion);
+    writeFileSync(
+      join(barrierDir, "ipc-08-B-result.json"),
+      JSON.stringify({
+        workspaceDir: persistedReset.workspaceDir,
+        workspaceCustom: persistedReset.workspaceCustom,
+        schemaVersion: persistedReset.schemaVersion
+      }),
+      { flag: "wx" }
+    );
+
+    await waitForPeer(join(barrierDir, "ipc-06-A-held.json"), "instance A holds the TOP-query OS lock");
+    let lockBeforeTerminationError = "";
+    try {
+      await browser.tauri.execute(({ core }) => core.invoke("wdio_hold_top_query_lock"));
+    } catch (error) {
+      lockBeforeTerminationError = String(error);
+    }
+    assert.ok(
+      lockBeforeTerminationError.includes("另一个应用进程正在查询或清除淘宝评价数据"),
+      `expected the live Tauri process to hold the TOP-query OS lock, got: ${lockBeforeTerminationError}`
+    );
+    writeFileSync(
+      join(barrierDir, "ipc-06-B-before.json"),
+      JSON.stringify({ rejected: true, message: lockBeforeTerminationError }),
+      { flag: "wx" }
+    );
+
+    await waitForPeer(join(barrierDir, "ipc-06-A-terminated"), "runner confirmation that instance A exited");
+    await browser.tauri.execute(({ core }) => core.invoke("wdio_hold_top_query_lock"));
+    await browser.tauri.execute(({ core }) => core.invoke("wdio_release_top_query_lock"));
+    writeFileSync(
+      join(barrierDir, "ipc-06-B-after.json"),
+      JSON.stringify({ acquired: true, released: true, pid: runtime.pid }),
       { flag: "wx" }
     );
   });
