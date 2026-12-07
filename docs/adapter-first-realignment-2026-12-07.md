@@ -1,0 +1,141 @@
+# 适配器优先纠偏方案（2026-12-07）
+
+> 决策：停止以自研平台业务模块作为主线。保留已有 Tauri/Vue/Rust、SQLite、凭证和淘宝 TOP 代码；新功能优先通过成熟上游 CLI / HTTP / MCP / 独立进程集成。不开启大规模重写，不把“仓库里有代码”当成“真实业务已验收”。
+
+## 1. 当前仓库事实
+
+检查基线：`work/g7.2-b-concurrency-recovery`，commit `c619e251961949e0bf202b0c443a33f362ace2d4`。
+
+- `main` 当前只有 README.md；主要应用代码存在工作分支，尚未形成统一主干产品。
+- 现有应用使用 Tauri 2 + Vue 3 + TypeScript + Rust。
+- 现有业务源文件集中在 `src-tauri/src/taobao_*`、`review_store.rs`、`file_store.rs`、`local_data.rs`、`src/App.vue`。
+- 没有发现已落地的通用上游插件注册表、sidecar 进程管理器或平台适配器目录。
+- 当前已有代码不是全部浪费：本地数据库、凭证、素材归档、任务状态、淘宝 TOP 接口可以保留，作为桌面宿主和必要的自研官方 API 适配器。
+- 本文不把 CI、README、静态代码检查视为真实平台端到端验收。
+
+## 2. 上游项目初筛（必须固定 commit 后再做二次审查）
+
+状态定义：
+- **候选**：值得做隔离 POC，不代表已经集成或真实可用。
+- **阻断**：当前不进入商业安装包，需先解决许可证/权限/兼容问题。
+- **排除**：功能不匹配或只是脚手架，不投入集成。
+
+| 平台/用途 | 上游项目 | 许可证/近期状态 | 已确认能力 | 运行/兼容性 | 结论 |
+|---|---|---|---|---|---|
+| 抖音、小红书及多平台内容发布 | [dreammis/social-auto-upload](https://github.com/dreammis/social-auto-upload) | MIT；2026-11-27 有推送；约 17.3k stars | 统一 `sau` CLI；README 列出抖音、小红书视频/图文发布及多个其他平台 | Python 3.10–3.12；uv + patchright + Chromium；安装文档含 Windows PowerShell 与 macOS/Linux 步骤 | **首选发布适配器 POC**。先调用 CLI，不复制业务源码；必须验证登录、预览/确认、发布回执、失败语义和 Windows/macOS 实包 |
+| 闲鱼商品监控 | [Usagi-org/ai-goofish-monitor](https://github.com/Usagi-org/ai-goofish-monitor) | MIT；2026-12-05 有推送；约 21.7k stars | 多任务关键词监控、价格/地区过滤、定时任务、AI 分析、通知、SQLite、FastAPI/Web UI | README 提供 Windows 免预装 Python 的打包 ZIP；依赖 Playwright、AI Key。Mac ARM64/Intel 发行包尚未核实 | **闲鱼监控 POC**。以本地 sidecar 运行并复用其 API；隐藏/不暴露其独立 Web 管理界面。先验证 API 和 Mac 打包，不把监控能力说成发布/交易能力 |
+| 京东/淘宝只读商品研究 | [HaonanYu123/JD-Taobao-MCP](https://github.com/HaonanYu123/JD-Taobao-MCP) | MIT；最后推送 2026-08-26 | Playwright 可见浏览器；商品搜索、详情、价格、店铺、规格、有限评价与截图；默认只读 | Python 3.11+、Playwright；仓库有 Windows 安装脚本；Mac 尚需实测 | **只读研究 POC**。适合人工参与的低频商品查询，不适合作为高并发采集器；不绕过验证码/风控 |
+| 小红书 CLI/MCP 备选 | [Youhai020616/xiaohongshu](https://github.com/Youhai020616/xiaohongshu) | MIT；最后推送 2026-09-12；约 33 stars | 搜索、发布、互动、导出；MCP + CDP 双引擎；统一 JSON 输出 | README 声明 CLI/CDP 支持 Windows、macOS ARM64、macOS Intel；上游 MCP 二进制在 macOS Intel 不支持，可用 CDP | **备选，不优先于 social-auto-upload**。README 将项目标注 Alpha 且有平台自动化风险提示；只做隔离 POC |
+| 抖音等平台作品下载 | [Johnserf-Seed/f2](https://github.com/Johnserf-Seed/f2) | 仓库标注 Apache-2.0；最后推送 2026-10-19 | Douyin、TikTok、Twitter、微博等作品下载与接口数据处理 | Python >=3.11；项目声明 OS Independent | **许可证阻断**。README 另有“仅供学习/研究”及商业化须注明仓库、不得删版权信息等额外使用声明。Apache-2.0 与 README 额外声明之间需法律/上游书面澄清；未澄清前不打包、不分发 |
+| 闲鱼协议 SDK | [XianyuStudio/goofish-client](https://github.com/XianyuStudio/goofish-client) | GPL-3.0；2026-01-22 最后推送 | 搜索、用户资料、收藏、订单、IM 等 SDK 能力（README 声称） | Node >=14；npm 包；README 明确“仅供学习和研究” | **商业分发阻断**。GPL-3.0 对分发和衍生/组合方式有相应义务；闭源客户端集成前必须做法律分析并确认上游使用范围 |
+| 拼多多只读页面 | [tamnd/pinduoduo-cli](https://github.com/tamnd/pinduoduo-cli) | Apache-2.0；2026-06-29 创建，只有 2 commits | 目前只有通用 page fetch 和 links 操作 | Go 单二进制，CLI/HTTP/MCP 结构 | **排除当前版本**。仓库自身说明这是 scaffold，尚未实现拼多多具体资源类型，不能把它宣传成已完成的 PDD 采集器 |
+| 淘宝评价爬虫备选 | [LeapYa/taobao-review-crawler](https://github.com/LeapYa/taobao-review-crawler) | GitHub API 未识别到许可证；2026-11 有更新 | mtop 评价采集、CSV/JSONL、断点续采（README 自述） | Python + 登录态/Cookie + Chrome | **排除商业包**。无明确许可证；README 使用“绕过风控”等描述且要求仅本地研究，不能作为商业发行依赖 |
+| 多平台视频下载桌面参考 | [video-bulk-downloader-with-PH](https://github.com/biaoHuynh/video-bulk-downloader-with-PH) | GitHub API 未识别到许可证；2026-06 更新 | Electron 本地桌面，按平台选择 F2/yt-dlp/BBDown 引擎 | Electron/Node/SQLite/ffmpeg，README 自述支持 Windows 桌面 | **仅作架构参考**。无明确许可证，不能复制或打包其代码/二进制 |
+
+### 初筛结论
+
+1. 当前可优先做的真实封装 POC 是 `social-auto-upload`（抖音/小红书发布）和 `ai-goofish-monitor`（闲鱼监控）。
+2. 京东/淘宝先用 `JD-Taobao-MCP` 验证只读商品研究；淘宝评价已有自研 TOP 代码可保留，但必须用真实授权凭证完成线上 POC。
+3. 目前没有通过许可证门禁的 F2 商业分发方案；先单独评估许可证清晰的下载引擎，不因缺少下载器而重写整个桌面宿主。
+4. 目前没有足够证据声称已找到可直接用于拼多多真实商品采集的成熟开源项目。PDD 必须另行检索和官方接口准入，不拿通用网页抓取脚手架充数。
+
+## 3. 官方权限边界（产品能力矩阵必须如实呈现）
+
+- 抖音官方 `video.create` 需要申请权限和用户授权；官方规范要求用户明确感知代发布动作。参考：[创建视频](https://open.douyin.com/platform/resource/docs/openapi/video-management/douyin/create/create-video)、[内容发布接入方案](https://open.douyin.com/platform/resource/docs/ability/content-management/douyin-publish-solution/)。
+- 小红书开放平台 Scope 文档当前列出首期已开放 `basic_info`；`write_notes` 仍属规划中/敏感权限，需额外审核。参考：[小红书 Scope](https://openaccount.xiaohongshu.com/docs/scope)。因此不能把第三方网页自动化称作官方开放 API。
+- 闲鱼合作方服务端接入文档要求服务端接入聚石塔，并对用户/订单数据存储有部署要求。参考：[闲鱼合作方服务端接入](https://open.goofish.com/doc/development/dev/server.html)。本地桌面端不能假设拥有该合作方权限。
+- 淘宝开放平台商品接口按 API 的授权标签、应用身份和接口用途开放；不能把卖家商品管理 API 误认为面向任意商品的通用搜索 API。参考：[淘宝商品 API](https://developer.alibaba.com/docs/api.htm?apiId=10)。
+- 其他平台未核实到的 API/权限，一律标记“待平台申请/待核实”，不得根据第三方项目 README 推断官方授权。
+
+## 4. 新架构：桌面宿主 + 独立上游 Sidecar
+
+### 桌面宿主保留
+- Tauri 2 + Vue 3 现有壳子，不重写 UI。
+- 本地账号别名、系统凭证库、统一任务中心、素材索引、日志和配置保留。
+- SQLite 作为宿主自己的索引和任务状态库；不得直接接管/篡改上游私有数据库，除非上游明确提供 API。
+
+### 上游适配器统一契约
+每个适配器独立版本化，优先复用上游公开 CLI / HTTP / MCP：
+- `manifest.json`：id、version、platforms、upstream_url、upstream_commit、license、capabilities、entrypoint、healthcheck。
+- `start()` / `stop()` / `health()` / `login()` / `execute()` / `cancel()` / `collect_logs()`。
+- 任务输入/输出使用 versioned JSON schema；stdout 只保留机器可读结果，stderr 写运行日志。
+- 宿主统一做进程启动、超时、取消、崩溃恢复、重试策略和用户确认；不复制上游核心爬虫/上传实现。
+- 上游登录会话按平台和账号隔离，凭证存系统 Keychain/Credential Manager；不在 SQLite 明文存 Cookie/Secret，不上传云端。
+- Sidecar 仅监听 loopback；启动时使用随机端口/令牌；进程退出后清理端口和临时目录。
+- 上游原生 Web UI 默认关闭或仅允许本机受控入口；统一由宿主 UI 展示业务数据。
+- 不承诺所有平台都具有相同能力。每个 capability 必须有状态：available / needs_login / needs_permission / unsupported / blocked / failed。
+
+### 打包策略
+- 用户不安装 Python、Node、Go、Java；发行包内含经锁定的运行时和必要浏览器依赖。
+- 每个 OS/CPU 架构单独构建：Windows x64、macOS ARM64、macOS Intel。
+- 优先按需下载/安装经过签名和校验的适配器运行时；若离线安装包必须包含，则在安装包中打包。
+- 上游二进制与资源必须固定版本/commit，记录 SHA-256、许可证、来源 URL 和 SBOM；禁止运行时盲目拉取 `latest`。
+- 不把开发工具链、源码仓库、Cookie、测试账号或用户数据打进发行包。
+
+## 5. 近期执行计划（以可运行 POC 为第一优先级）
+
+### R1 — 上游清单与法律/运行门禁
+- [x] 完成第一轮上游项目检索与许可证/能力初筛。
+- [ ] 对首选候选固定 commit、读取完整 LICENSE、NOTICE、依赖许可证和发布条款。
+- [ ] 为每个候选建立 Windows x64 / macOS ARM64 / macOS Intel 构建与运行矩阵。
+- [ ] 明确每项能力是官方 API、上游网页自动化还是第三方协议实现。
+- [ ] 许可证/平台条款未通过的项目不得进入安装包。
+
+### R2 — 第一个真实封装：social-auto-upload
+- [ ] 锁定上游版本/commit 和依赖锁文件。
+- [ ] 建立 sidecar 启动器，先不复制 `uploader/` 业务代码。
+- [ ] 跑通 `sau --help`、抖音登录状态检查、小红书登录状态检查。
+- [ ] 在用户明确确认后，使用用户自有测试素材做一次私密/可控测试发布；检查平台侧结果，不以 CLI 退出码冒充发布成功。
+- [ ] Windows x64、macOS ARM64、macOS Intel 全部完成真实安装包内运行。
+- [ ] 输出统一 JSON 任务结果、脱敏日志、失败重试和进程退出状态。
+
+### R3 — 闲鱼监控 Sidecar
+- [ ] 固定 `ai-goofish-monitor` commit，审查 MIT 许可证及全部依赖。
+- [ ] 调查 FastAPI 路由，选择只读 API，不把它的独立 Web UI 作为主 UI。
+- [ ] Windows 发行包复用其上游发布物或从源码可复现构建；Mac ARM64/Intel 分别构建和验收。
+- [ ] 用户在本机扫码/导入登录态；不自动处理验证码，不做静默私聊/下单。
+- [ ] 完成关键词任务创建、运行、结果查询、停止、日志、数据目录迁移与卸载保留。
+
+### R4 — 京东/淘宝只读研究与淘宝评价
+- [ ] 固定 `JD-Taobao-MCP` commit；核实 MCP 工具清单、参数、返回 schema 和浏览器登录隔离。
+- [ ] 在可见浏览器中跑通 JD 商品搜索/详情和淘宝详情读取；仅人工参与、只读。
+- [ ] 淘宝 TOP 现有代码录入真实 AppKey/AppSecret/source 后完成线上请求；凭证只能在本机输入，不提交到 Git/Issue。
+- [ ] 明确接口限额、空结果、授权失败、账号限制和字段缺失的用户提示。
+
+### R5 — 下载引擎
+- [ ] 重新评估 yt-dlp、F2、其他候选的许可证、平台覆盖、版本活跃度和 OS 二进制。
+- [ ] F2 在获得上游书面澄清前不分发。
+- [ ] 先完成一个平台的合法来源媒体下载 POC、断点续传、校验、路径安全和用户权利确认，再扩展。
+- [ ] 不实现绕过 DRM、付费墙、登录权限或平台访问控制的能力。
+
+### R6 — 拼多多与官方平台接入
+- [ ] 继续寻找真实 PDD 商品/店铺 API SDK 或有明确授权的成熟项目；`tamnd/pinduoduo-cli` 当前仅为 page/links scaffold，不进入产品。
+- [ ] 京东、拼多多、小红书、抖音、闲鱼逐项核实应用主体、权限、回调、服务端部署要求。
+- [ ] 任何需服务端/聚石塔的能力单独设计受控服务，不把凭证放在客户端。
+- [ ] 先有官方权限再实现，不用逆向协议或浏览器自动化冒充官方 API。
+
+### R7 — 统一产品和发行
+- [ ] 把真实适配器能力映射到现有 UI：货源、发布、下载、任务、素材、账号。
+- [ ] 三平台干净环境安装、登录、真实任务、重启恢复、升级、卸载和数据保留验收。
+- [ ] 完成代码签名、公证、SBOM、许可证清单、哈希和正式 GitHub Release。
+
+## 6. 单个适配器的“完成”定义
+
+以下项目必须全部通过，才能把该适配器标记为“已完成”：
+1. 固定上游 commit/release 和全部许可证。
+2. Windows x64、macOS ARM64、macOS Intel 可由最终安装包启动。
+3. 用户无需预装 Python/Node/Go/Java。
+4. 首次登录、会话过期、用户主动退出登录和凭证删除闭环。
+5. 至少一个真实、获授权的业务任务成功，并在平台侧/上游结果侧核实。
+6. 任务进度、成功/失败、错误原因、取消、超时和重试行为真实。
+7. 崩溃/断网/磁盘满/重复提交不会造成假成功或重复发布。
+8. 数据路径、日志脱敏、账号隔离和卸载保留行为通过测试。
+9. 上游 NOTICE、许可证、依赖 SBOM 和 SHA-256 可追溯。
+10. 所有不支持/未获批能力在 UI 明确禁用，不显示虚构的“已发布/已采集”。
+
+## 7. 本轮明确不做
+
+- 不重写 social-auto-upload、ai-goofish-monitor、F2 或其他上游业务核心。
+- 不继续增加与首个真实 POC 无关的自研淘宝功能。
+- 不为了追求测试数量扩展复杂双实例场景；仅保留发行所必需的单实例/进程恢复/数据完整性门禁。
+- 不在上游许可证、平台权限和真实业务 POC 未过关时承诺全部六个平台同等可用。
