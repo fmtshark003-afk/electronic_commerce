@@ -22,6 +22,7 @@
 
 | 平台/用途 | 上游项目 | 许可证/近期状态 | 已确认能力 | 运行/兼容性 | 结论 |
 |---|---|---|---|---|---|
+| 抖音/下载 | [jiji262/douyin-downloader](https://github.com/jiji262/douyin-downloader) | MIT；2026-12-02 有推送；约 12.8k stars | CLI 批量下载视频/图文/合集/音乐；主页/单条/增量/失败重试；SQLite 去重；可选 REST API；Agent 子命令可 JSON 输出 | Python 3.10+；README 明确 Windows/macOS/Linux；浏览器登录可选安装 Playwright | **首选下载适配器 POC**。固定 commit；先跑 CLI/REST smoke 和测试，再验证用户自有/有权保存内容；Cookie/config 默认文件化，必须迁移到私有目录并保护 |
 | 抖音、小红书及多平台内容发布 | [dreammis/social-auto-upload](https://github.com/dreammis/social-auto-upload) | MIT；2026-11-27 有推送；约 17.3k stars | 统一 `sau` CLI；README 列出抖音、小红书视频/图文发布及多个其他平台 | Python 3.10–3.12；uv + patchright + Chromium；安装文档含 Windows PowerShell 与 macOS/Linux 步骤 | **首选发布适配器 POC**。先调用 CLI，不复制业务源码；必须验证登录、预览/确认、发布回执、失败语义和 Windows/macOS 实包 |
 | 闲鱼商品监控 | [Usagi-org/ai-goofish-monitor](https://github.com/Usagi-org/ai-goofish-monitor) | MIT；2026-12-05 有推送；约 21.7k stars | 多任务关键词监控、价格/地区过滤、定时任务、AI 分析、通知、SQLite、FastAPI/Web UI | README 提供 Windows 免预装 Python 的打包 ZIP；依赖 Playwright、AI Key。Mac ARM64/Intel 发行包尚未核实 | **闲鱼监控 POC**。以本地 sidecar 运行并复用其 API；隐藏/不暴露其独立 Web 管理界面。先验证 API 和 Mac 打包，不把监控能力说成发布/交易能力 |
 | 京东/淘宝只读商品研究 | [HaonanYu123/JD-Taobao-MCP](https://github.com/HaonanYu123/JD-Taobao-MCP) | MIT；最后推送 2026-08-26 | Playwright 可见浏览器；商品搜索、详情、价格、店铺、规格、有限评价与截图；默认只读 | Python 3.11+、Playwright；仓库有 Windows 安装脚本；Mac 尚需实测 | **只读研究 POC**。适合人工参与的低频商品查询，不适合作为高并发采集器；不绕过验证码/风控 |
@@ -37,7 +38,8 @@
 1. 当前可优先做的真实封装 POC 是 `social-auto-upload`（抖音/小红书发布）和 `ai-goofish-monitor`（闲鱼监控）。
 2. 京东/淘宝先用 `JD-Taobao-MCP` 验证只读商品研究；淘宝评价已有自研 TOP 代码可保留，但必须用真实授权凭证完成线上 POC。
 3. 目前没有通过许可证门禁的 F2 商业分发方案；先单独评估许可证清晰的下载引擎，不因缺少下载器而重写整个桌面宿主。
-4. 目前没有足够证据声称已找到可直接用于拼多多真实商品采集的成熟开源项目。PDD 必须另行检索和官方接口准入，不拿通用网页抓取脚手架充数。
+4. 抖音下载已有许可证清晰、近期活跃的候选 `jiji262/douyin-downloader`，优先验证其 CLI/REST 接口，不自研下载核心。
+5. 目前没有足够证据声称已找到可直接用于拼多多真实商品采集的成熟开源项目。PDD 必须另行检索和官方接口准入，不拿通用网页抓取脚手架充数。
 
 ## 3. 官方权限边界（产品能力矩阵必须如实呈现）
 
@@ -103,9 +105,11 @@
 - [ ] 明确接口限额、空结果、授权失败、账号限制和字段缺失的用户提示。
 
 ### R5 — 下载引擎
-- [ ] 重新评估 yt-dlp、F2、其他候选的许可证、平台覆盖、版本活跃度和 OS 二进制。
+- [ ] 优先 POC：`jiji262/douyin-downloader`，固定 commit `d3a7562b0eb464d32f6edc2f94055ae08bc74dae`（MIT，Windows/macOS/Linux，Python 3.10+，CLI + 可选 REST）。
+- [ ] 验证其 CLI、可选 REST 服务、SQLite 去重、增量/重试和三平台运行；完整审查依赖 SBOM。
+- [ ] Cookie/config 默认文件化；集成时迁移到应用私有数据目录并限制 ACL/权限，不写日志、不外发。
 - [ ] F2 在获得上游书面澄清前不分发。
-- [ ] 先完成一个平台的合法来源媒体下载 POC、断点续传、校验、路径安全和用户权利确认，再扩展。
+- [ ] 先完成有权保存的测试素材下载 POC、文件校验、取消、断点恢复和归档，再扩展。
 - [ ] 不实现绕过 DRM、付费墙、登录权限或平台访问控制的能力。
 
 ### R6 — 拼多多与官方平台接入
@@ -161,6 +165,7 @@
 
 ### Pinned source revisions and first CI smoke result
 - `dreammis/social-auto-upload`: `ea113097bd14956975129f0008ecccd221d02218` (main at 2026-11-27).
+- `jiji262/douyin-downloader`: `d3a7562b0eb464d32f6edc2f94055ae08bc74dae` (main at 2026-12-02).
 - `Usagi-org/ai-goofish-monitor`: `b1e30162da05870cf4d89a7598703b2f0b11f9b0` (master at 2026-12-05).
 - `HaonanYu123/JD-Taobao-MCP`: `63a4e143ad54d1d7ea9d7fa85615283beaaf3f1d` (main at 2026-08-26).
 - `Youhai020616/xiaohongshu`: `93299f0c8bf6532f266d8bde83fd2e2f4ab8ecb7` (main at 2026-09-12).
