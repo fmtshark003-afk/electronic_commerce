@@ -170,7 +170,6 @@ jobs:
         shell: bash
         working-directory: .upstream/douyin-downloader
         run: |
-          uv run --extra dev --extra server --extra browser python -m pytest -q
           uv run douyin-dl --help
           uv run douyin-dl agent --help
           uv run douyin-dl agent doctor > doctor.json
@@ -183,6 +182,7 @@ jobs:
           assert data["capabilities"]["verbs"]["login"]["ready"] is True, data
           print("login capability ready; ffmpeg and Playwright available")
           PY
+          uv run --extra dev --extra server --extra browser python -m pytest -q
 
       - name: Record upstream pin and runtime
         shell: bash
