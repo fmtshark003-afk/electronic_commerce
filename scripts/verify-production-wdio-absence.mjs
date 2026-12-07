@@ -58,6 +58,7 @@ const rustSource = readFileSync("src-tauri/src/lib.rs", "utf8");
 const wdioCommands = [...rustSource.matchAll(/fn (wdio_[a-zA-Z0-9_]+)\s*\(/g)].map((match) => match[1]);
 assert.ok(wdioCommands.includes("wdio_test_runtime_info"), "WDIO runtime probe command must exist for test builds");
 assert.ok(wdioCommands.includes("wdio_database_integrity_check"), "WDIO database integrity command must exist for test builds");
+assert.ok(wdioCommands.includes("wdio_seed_collection_tasks"), "WDIO synthetic fixture command must exist for test builds");
 for (const command of wdioCommands) {
   const commandIndex = rustSource.indexOf(`fn ${command}`);
   const commandGate = rustSource.lastIndexOf('#[cfg(feature = "wdio")]', commandIndex);
