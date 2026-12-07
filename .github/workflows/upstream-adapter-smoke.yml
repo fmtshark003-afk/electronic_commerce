@@ -1,5 +1,9 @@
 name: upstream-adapter-smoke
 
+concurrency:
+  group: upstream-adapter-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:
@@ -33,10 +37,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout host repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
 
@@ -126,10 +130,10 @@ jobs:
     timeout-minutes: 35
     steps:
       - name: Checkout host repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.12"
 
