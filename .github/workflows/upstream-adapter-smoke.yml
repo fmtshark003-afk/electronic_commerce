@@ -146,13 +146,13 @@ jobs:
       - name: Install upstream and test dependencies
         shell: bash
         working-directory: .upstream/douyin-downloader
-        run: uv sync --extra dev --extra server
+        run: uv sync --extra dev --extra server --extra browser
 
       - name: Run upstream tests and CLI smoke
         shell: bash
         working-directory: .upstream/douyin-downloader
         run: |
-          uv run --extra dev --extra server python -m pytest -q
+          uv run --extra dev --extra server --extra browser python -m pytest -q
           uv run douyin-dl --help
           uv run douyin-dl agent --help
           uv run douyin-dl agent doctor
