@@ -216,3 +216,9 @@ The first `upstream-adapter-smoke` run exposed a real upstream packaging issue o
 - [tnoobt/fishclaw_mcp](https://github.com/tnoobt/fishclaw_mcp)：README 明确仅供学习交流，不用于商业；**排除**。
 
 结论：当前未找到一个同时满足“可商业分发、无需 Docker/浏览器开发环境、Windows x64 + macOS 双架构、成熟稳定、覆盖闲鱼商品发布/消息/交易”的轻量上游项目。XianYuPilo 是 Apache-2.0 的重型备选，但需另做 Docker/本地化可行性评估；其余候选多数因许可证、非商业声明或缺失许可证被排除。不能为了凑平台数把这些项目塞进安装包。
+
+
+### Windows browser/CLI smoke follow-up
+- The expanded downloader smoke successfully installed Playwright Chromium on Windows x64, but `douyin-dl --help` then failed before `agent doctor` because Python stdout used the Windows runner's CP1252 console encoding and the help text contains Chinese characters (`UnicodeEncodeError`).
+- The workflow now sets `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8` for the Windows downloader job. This is a host-side environment correction; it does not modify upstream code.
+- The next run must prove CLI help, doctor login readiness, and the remaining upstream test suite under UTF-8. Windows remains unaccepted until then.
