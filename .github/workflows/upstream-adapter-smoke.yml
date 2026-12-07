@@ -96,3 +96,67 @@ jobs:
           uv --version
           git rev-parse HEAD
           git status --short
+  jiji-douyin-downloader-cli:
+    name: jiji262 Douyin downloader smoke (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-latest
+          - platform: macos-arm64
+            runner: macos-15
+          - platform: macos-intel
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - name: Checkout host repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        run: python -m pip install --disable-pip-version-check uv
+
+      - name: Fetch pinned upstream source
+        shell: bash
+        run: |
+          mkdir -p .upstream
+          git clone --filter=blob:none https://github.com/jiji262/douyin-downloader.git .upstream/douyin-downloader
+          git -C .upstream/douyin-downloader checkout d3a7562b0eb464d32f6edc2f94055ae08bc74dae
+          test "$(git -C .upstream/douyin-downloader rev-parse HEAD)" = "d3a7562b0eb464d32f6edc2f94055ae08bc74dae"
+
+      - name: Verify upstream license and package metadata
+        shell: bash
+        working-directory: .upstream/douyin-downloader
+        run: |
+          grep -q "MIT License" LICENSE
+          grep -q 'name = "douyin-dl-cli"' pyproject.toml
+          grep -q 'requires-python = ">=3.10"' pyproject.toml
+
+      - name: Install upstream and test dependencies
+        shell: bash
+        working-directory: .upstream/douyin-downloader
+        run: uv sync --extra dev
+
+      - name: Run upstream tests and CLI smoke
+        shell: bash
+        working-directory: .upstream/douyin-downloader
+        run: |
+          uv run --extra dev python -m pytest -q
+          uv run douyin-dl --help
+          uv run douyin-dl agent --help
+          uv run douyin-dl agent doctor
+
+      - name: Record upstream pin and runtime
+        shell: bash
+        working-directory: .upstream/douyin-downloader
+        run: |
+          python --version
+          uv --version
+          git rev-parse HEAD
+          git status --short
