@@ -171,6 +171,8 @@
 ### Pinned source revisions and first CI smoke result
 - `dreammis/social-auto-upload`: `ea113097bd14956975129f0008ecccd221d02218` (main at 2026-11-27).
 - `jiji262/douyin-downloader`: `d3a7562b0eb464d32f6edc2f94055ae08bc74dae` (main at 2026-12-02).
+- `niltor/open-pdd-net-sdk`: `7d03bf1b19e8e0f5a4c69fccd7863236647c740f` (dev branch; Apache-2.0; verify current branch build/API coverage before packaging).
+- `whalesky-labs/pdd-sdk-php`: `48acb91849e29f1f65cf5786abd94dec376ad63e` (main; MIT; PHP 8.1+).
 - `Usagi-org/ai-goofish-monitor`: `b1e30162da05870cf4d89a7598703b2f0b11f9b0` (master at 2026-12-05).
 - `HaonanYu123/JD-Taobao-MCP`: `63a4e143ad54d1d7ea9d7fa85615283beaaf3f1d` (main at 2026-08-26).
 - `Youhai020616/xiaohongshu`: `93299f0c8bf6532f266d8bde83fd2e2f4ab8ecb7` (main at 2026-09-12).
