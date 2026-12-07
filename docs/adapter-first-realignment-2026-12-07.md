@@ -172,3 +172,10 @@
 - `Johnserf-Seed/f2`: `f6be8c0ffba9a127075bbeafe4838716650b6325` (development branch snapshot).
 
 The first `upstream-adapter-smoke` run exposed a real upstream packaging issue on macOS ARM64: at pinned `social-auto-upload` commit, `pyproject.toml` declares `tinycss2>=1.4,<2`, while the checked-in `uv.lock` does not include it. Therefore `uv sync --locked` fails before the CLI can be tested. The workflow was changed to follow the upstream's own documented `uv venv` + `uv pip install -e .` installation path for compatibility smoke only. This is **not** yet a reproducible production lock; a separate resolved, reviewed, cross-platform lockfile is still required before bundling.
+
+
+### Adapter POC smoke test findings (2026-12-07)
+- The first social-auto-upload dependency smoke exposed an upstream `uv.lock` that is stale relative to `pyproject.toml` (`tinycss2>=1.4,<2` is newly declared but absent from the lock). The compatibility smoke now follows the upstream documented editable-install path; a production-grade lock still must be generated, reviewed and committed separately.
+- The next CLI smoke installed dependencies successfully on all three architectures, then exposed a required local `conf.py` file: the upstream CLI imports `conf.BASE_DIR`, while the repository only ships `conf.example.py`. The smoke workflow now copies the example to a non-secret local `conf.py` before invoking CLI help. This is a configuration prerequisite, not a change to upstream business logic.
+- No login, upload or actual platform publication has been tested yet. The smoke workflow is only a dependency/CLI entrypoint check.
+- `jiji262/douyin-downloader` smoke job was added for Windows x64, macOS ARM64 and macOS Intel, including upstream tests, CLI help and offline `agent doctor`; results are pending at the time of this update.
