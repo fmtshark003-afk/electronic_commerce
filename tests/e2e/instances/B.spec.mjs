@@ -6,7 +6,7 @@ const instance = "B";
 const peer = "A";
 const barrierDir = process.env.ELECTRONIC_COMMERCE_WDIO_BARRIER_DIR;
 const customWorkspaceDir = process.env.ELECTRONIC_COMMERCE_WDIO_CUSTOM_WORKSPACE_DIR;
-const invoke = (command, args) => browser.tauri.execute(({ core }) => core.invoke(command, args));
+const invoke = (command, args) => browser.tauri.execute(({ core }, commandName, payload) => core.invoke(commandName, payload), command, args);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function mark(name, payload = {}) {
