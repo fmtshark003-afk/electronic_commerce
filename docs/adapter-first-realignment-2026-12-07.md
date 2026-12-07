@@ -184,3 +184,12 @@ The first `upstream-adapter-smoke` run exposed a real upstream packaging issue o
 - The next CLI smoke installed dependencies successfully on all three architectures, then exposed a required local `conf.py` file: the upstream CLI imports `conf.BASE_DIR`, while the repository only ships `conf.example.py`. The smoke workflow now copies the example to a non-secret local `conf.py` before invoking CLI help. This is a configuration prerequisite, not a change to upstream business logic.
 - No login, upload or actual platform publication has been tested yet. The smoke workflow is only a dependency/CLI entrypoint check.
 - `jiji262/douyin-downloader` smoke job was added for Windows x64, macOS ARM64 and macOS Intel, including upstream tests, CLI help and offline `agent doctor`; results are pending at the time of this update.
+
+
+### Windows/macOS upstream test results and remaining blockers (2026-12-07)
+- `social-auto-upload` CLI smoke passed on Windows x64, macOS ARM64 and macOS Intel at pinned commit `ea113097bd14956975129f0008ecccd221d02218`. The smoke verified package install and CLI help only; no login or publish was run.
+- `jiji262/douyin-downloader` full upstream suite passed on macOS ARM64 and macOS Intel: **1328 passed, 1 skipped** on each architecture. CLI help and `agent doctor` also ran.
+- On Windows x64, the same pinned downloader suite produced **1293 passed, 14 failed, 22 skipped**. The failures include POSIX-vs-Windows shell quoting expectations, POSIX permission-bit assumptions, Windows path/filename length behavior, and path encoding in live-segment tests. This is a real cross-platform quality blocker; Windows is **not accepted** yet. Do not silently skip these tests or call the adapter cross-platform complete.
+- Initial `agent doctor` on macOS showed FFmpeg available but Playwright missing, so login capability was not ready. The smoke workflow has now been expanded to install the browser extra and Chromium, then assert `doctor` reports Playwright and login capability ready. This expanded run is pending.
+- A Windows-only JD candidate `qs3c/E-commerce-cli` (MIT) was also inspected. It supports JD product research and JSON/Excel batch output, but `package.json` explicitly declares `os: ["win32"]`; it is not a cross-platform candidate as-is.
+- `CherryPainter/jd-product-crawler` declares MIT in LICENSE, but its README says it is for personal/graduation research and must not be used commercially. Exclude until the author clarifies the conflicting usage terms in writing.
