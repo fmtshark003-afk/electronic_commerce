@@ -90,7 +90,9 @@ fn wdio_seed_collection_tasks(app: tauri::AppHandle) -> Result<usize, String> {
         .transaction()
         .map_err(|_| "无法开始 WDIO 测试数据事务".to_string())?;
     let existing: i64 = transaction
-        .query_row("SELECT COUNT(*) FROM taobao_review_queries", [], |row| row.get(0))
+        .query_row("SELECT COUNT(*) FROM taobao_review_queries", [], |row| {
+            row.get(0)
+        })
         .map_err(|_| "无法检查 WDIO 测试数据是否为空".to_string())?;
     if existing != 0 {
         return Err("WDIO 测试数据库不是空数据库，拒绝重复写入测试数据".to_string());
