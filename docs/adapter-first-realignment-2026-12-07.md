@@ -157,3 +157,13 @@
 - 这些文件包含登录态/Cookie，属于高敏感凭证。不能把 API 无保护地开放到局域网；sidecar 必须只绑定 loopback、启动时生成随机高熵凭证/令牌、限制端口访问，且将数据目录设为用户私有。
 - 首选做法是评估上游是否支持自定义状态目录及禁用账号内容回读；如需改上游代码，必须将补丁单独维护并清晰标注，不得悄悄声称是“纯封装”。
 - 上游依赖 AI API Key；没有配置时应禁用 AI 研判或明确提示，不能静默使用默认值。
+
+
+### Pinned source revisions and first CI smoke result
+- `dreammis/social-auto-upload`: `ea113097bd14956975129f0008ecccd221d02218` (main at 2026-11-27).
+- `Usagi-org/ai-goofish-monitor`: `b1e30162da05870cf4d89a7598703b2f0b11f9b0` (master at 2026-12-05).
+- `HaonanYu123/JD-Taobao-MCP`: `63a4e143ad54d1d7ea9d7fa85615283beaaf3f1d` (main at 2026-08-26).
+- `Youhai020616/xiaohongshu`: `93299f0c8bf6532f266d8bde83fd2e2f4ab8ecb7` (main at 2026-09-12).
+- `Johnserf-Seed/f2`: `f6be8c0ffba9a127075bbeafe4838716650b6325` (development branch snapshot).
+
+The first `upstream-adapter-smoke` run exposed a real upstream packaging issue on macOS ARM64: at pinned `social-auto-upload` commit, `pyproject.toml` declares `tinycss2>=1.4,<2`, while the checked-in `uv.lock` does not include it. Therefore `uv sync --locked` fails before the CLI can be tested. The workflow was changed to follow the upstream's own documented `uv venv` + `uv pip install -e .` installation path for compatibility smoke only. This is **not** yet a reproducible production lock; a separate resolved, reviewed, cross-platform lockfile is still required before bundling.
