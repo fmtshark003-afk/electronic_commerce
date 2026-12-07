@@ -77,6 +77,58 @@ fn wdio_test_runtime_info(app: tauri::AppHandle) -> Result<WdioRuntimeInfo, Stri
 }
 
 #[cfg(feature = "wdio")]
+#[tauri::command]
+fn wdio_seed_collection_tasks(app: tauri::AppHandle) -> Result<usize, String> {
+    let status = local_data::initialize(&app)?;
+    let database_path = Path::new(&status.app_data_dir).join("database/workbench.sqlite");
+    let mut connection = rusqlite::Connection::open(database_path)
+        .map_err(|_| "无法打开 WDIO 测试数据库".to_string())?;
+    connection
+        .pragma_update(None, "foreign_keys", "ON")
+        .map_err(|_| "无法启用 WDIO 测试数据库外键约束".to_string())?;
+    let transaction = connection
+        .transaction()
+        .map_err(|_| "无法开始 WDIO 测试数据事务".to_string())?;
+    let existing: i64 = transaction
+        .query_row("SELECT COUNT(*) FROM taobao_review_queries", [], |row| row.get(0))
+        .map_err(|_| "无法检查 WDIO 测试数据是否为空".to_string())?;
+    if existing != 0 {
+        return Err("WDIO 测试数据库不是空数据库，拒绝重复写入测试数据".to_string());
+    }
+
+    let fixtures = [
+        ("990000000001", 2_i64, 2_i64),
+        ("990000000002", 1_i64, 1_i64),
+    ];
+    for (external_id, returned_count, inserted_count) in fixtures {
+        transaction
+            .execute(
+                "INSERT INTO source_items (platform, external_id, source_url, title, raw_metadata_json)
+                 VALUES ('taobao', ?1, ?2, ?3, '{}')",
+                rusqlite::params![
+                    external_id,
+                    format!("https://item.taobao.com/item.htm?id={external_id}"),
+                    format!("WDIO synthetic fixture {external_id}")
+                ],
+            )
+            .map_err(|_| "无法写入 WDIO 测试商品".to_string())?;
+        let source_item_id = transaction.last_insert_rowid();
+        transaction
+            .execute(
+                "INSERT INTO taobao_review_queries (source_item_id, status, returned_count, inserted_count)
+                 VALUES (?1, 'success', ?2, ?3)",
+                rusqlite::params![source_item_id, returned_count, inserted_count],
+            )
+            .map_err(|_| "无法写入 WDIO 测试评价任务".to_string())?;
+    }
+
+    transaction
+        .commit()
+        .map_err(|_| "无法提交 WDIO 测试数据事务".to_string())?;
+    Ok(fixtures.len())
+}
+
+#[cfg(feature = "wdio")]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct WdioDatabaseIntegrity {
@@ -586,6 +638,7 @@ pub fn run() {
         confirm_taobao_archived_asset_rights,
         download_taobao_review_media,
         wdio_test_runtime_info,
+        wdio_seed_collection_tasks,
         wdio_database_integrity_check,
         wdio_hold_top_query_lock,
         wdio_release_top_query_lock,
