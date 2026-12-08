@@ -918,7 +918,7 @@ where
             for byte in &chunk[..count] {
                 if *byte == b'\n' {
                     if oversized {
-                        lock(&output).push_line(b"[超长输出行已省略]");
+                        lock(&output).push_line("[超长输出行已省略]".as_bytes());
                     } else {
                         lock(&output).push_line(&line);
                     }
@@ -936,7 +936,7 @@ where
         }
 
         if oversized {
-            lock(&output).push_line(b"[超长输出行已省略]");
+            lock(&output).push_line("[超长输出行已省略]".as_bytes());
         } else if !line.is_empty() {
             lock(&output).push_line(&line);
         }
