@@ -12,7 +12,6 @@ mod taobao_reviews;
 mod top_signing;
 
 use serde::Serialize;
-use tauri::Manager;
 #[cfg(feature = "wdio")]
 use std::collections::HashMap;
 use std::fs::OpenOptions;
@@ -20,6 +19,7 @@ use std::io::Write;
 use std::path::Path;
 #[cfg(feature = "wdio")]
 use std::sync::Mutex;
+use tauri::Manager;
 
 fn write_startup_diagnostic_to(path: &Path, stage: &str, detail: Option<&str>) {
     let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) else {
@@ -80,7 +80,11 @@ fn start_douyin_login(
         .path()
         .resource_dir()
         .map_err(|_| "无法定位应用资源目录。".to_string())?;
-    state.start_douyin_login(&resource_dir, Path::new(&local.app_data_dir), &account_alias)
+    state.start_douyin_login(
+        &resource_dir,
+        Path::new(&local.app_data_dir),
+        &account_alias,
+    )
 }
 
 #[tauri::command]
@@ -94,7 +98,11 @@ fn check_douyin_login(
         .path()
         .resource_dir()
         .map_err(|_| "无法定位应用资源目录。".to_string())?;
-    state.start_douyin_check(&resource_dir, Path::new(&local.app_data_dir), &account_alias)
+    state.start_douyin_check(
+        &resource_dir,
+        Path::new(&local.app_data_dir),
+        &account_alias,
+    )
 }
 
 #[tauri::command]
