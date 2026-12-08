@@ -1,5 +1,4 @@
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -147,9 +146,8 @@ fn apply_private_directory_permissions(path: &Path) -> io::Result<()> {
 fn apply_private_tree_permissions(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-
         fn visit(path: &Path) -> io::Result<()> {
+            use std::os::unix::fs::PermissionsExt;
             let metadata = fs::symlink_metadata(path)?;
             if metadata.file_type().is_symlink() {
                 return Err(io::Error::new(
