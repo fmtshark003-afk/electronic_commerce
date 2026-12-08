@@ -58,8 +58,11 @@ jobs:
         working-directory: .upstream/social-auto-upload
         run: |
           grep -q "MIT License" LICENSE
-          # Use the exact lock committed at the pinned upstream source revision.
+          # Upstream's committed lock is stale for pinned uv 0.13.13.
+          # Resolve once, then enforce the reviewed lock digest.
+          uv lock
           uv lock --check
+          sha256sum -c ../../upstream-locks/social-auto-upload.uv.lock.sha256
           sha256sum uv.lock
 
       - name: Upload resolved dependency lock
