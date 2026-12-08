@@ -58,7 +58,7 @@ jobs:
         working-directory: .upstream/social-auto-upload
         run: |
           grep -q "MIT License" LICENSE
-          uv lock
+          # Use the exact lock committed at the pinned upstream source revision.
           uv lock --check
           sha256sum uv.lock
 
@@ -68,7 +68,7 @@ jobs:
           name: social-auto-upload-resolved-uv-lock
           path: .upstream/social-auto-upload/uv.lock
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 90
 
   social-auto-upload-cli:
     name: social-auto-upload CLI smoke (${{ matrix.platform }})
@@ -238,8 +238,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install uv
-        run: python -m pip install --disable-pip-version-check uv
+      - name: Install pinned uv
+        run: python -m pip install --disable-pip-version-check "uv==0.13.13"
 
       - name: Fetch pinned upstream source
         shell: bash
@@ -257,10 +257,14 @@ jobs:
           grep -q 'name = "douyin-dl-cli"' pyproject.toml
           grep -q 'requires-python = ">=3.10"' pyproject.toml
 
-      - name: Install upstream and test dependencies
+      - name: Resolve and install pinned upstream dependencies
         shell: bash
         working-directory: .upstream/douyin-downloader
-        run: uv sync --extra dev --extra server --extra browser
+        run: |
+          uv lock
+          uv lock --check
+          sha256sum uv.lock
+          uv sync --locked --extra dev --extra server --extra browser
 
       - name: Install Chromium for user login
         shell: bash
@@ -294,4 +298,13 @@ jobs:
           python --version
           uv --version
           git rev-parse HEAD
+          sha256sum uv.lock
           git status --short
+
+      - name: Upload resolved downloader dependency lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: douyin-downloader-resolved-uv-lock-${{ matrix.platform }}
+          path: .upstream/douyin-downloader/uv.lock
+          if-no-files-found: error
+          retention-days: 90
