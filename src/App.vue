@@ -300,7 +300,8 @@ function douyinTaskStateLabel(state: SidecarTaskSnapshot["state"]) {
 function douyinPlatformStatusLabel(status: string | null) {
   const labels: Record<string, string> = {
     authenticated: "登录有效",
-    not_authenticated: "未登录或登录已失效",
+    not_authenticated: "本机未保存登录态",
+    unknown: "未能确认登录状态",
     login_flow_completed_check_required: "登录流程已结束，待检查",
   };
   return status ? labels[status] ?? "结果待确认" : "尚无平台状态结论";
