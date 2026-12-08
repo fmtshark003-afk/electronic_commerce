@@ -1283,6 +1283,10 @@ mod tests {
         let url = redact_line("open https://example.invalid/path?campaign=private", &[]);
         assert!(!url.contains("campaign=private"));
         assert!(url.contains("[查询参数已脱敏]"));
+        let embedded_url =
+            redact_line("request_url=https://example.invalid/path?account=private", &[]);
+        assert!(!embedded_url.contains("account=private"));
+        assert!(embedded_url.contains("[查询参数已脱敏]"));
     }
 
     #[test]
