@@ -15,6 +15,7 @@ on:
       - "src-tauri/src/lib.rs"
       - "src-tauri/Cargo.toml"
       - "src-tauri/Cargo.lock"
+      - "upstream-locks/**"
   pull_request:
     paths:
       - ".github/workflows/upstream-adapter-smoke.yml"
@@ -305,6 +306,7 @@ jobs:
           git status --short
 
       - name: Upload resolved downloader dependency lock
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: douyin-downloader-resolved-uv-lock-${{ matrix.platform }}
