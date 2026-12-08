@@ -1,0 +1,1258 @@
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    env,
+    ffi::{OsStr, OsString},
+    fs::{self, File},
+    io::{Read, Write},
+    path::{Component, Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const ADAPTER_ID: &str = "social-auto-upload";
+const PINNED_UPSTREAM_COMMIT: &str = "ea113097bd14956975129f0008ecccd221d02218";
+const MANIFEST_NAME: &str = "runtime-manifest.json";
+const MAX_OUTPUT_BYTES: usize = 16 * 1024;
+const MAX_OUTPUT_LINE_BYTES: usize = 8 * 1024;
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const CHECK_TIMEOUT: Duration = Duration::from_secs(90);
+static TASK_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SupervisorState {
+    Stopped,
+    Starting,
+    Ready,
+    Running,
+    Stopping,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeStatus {
+    pub available: bool,
+    pub adapter: &'static str,
+    pub upstream_commit: &'static str,
+    pub python_version: Option<String>,
+    pub browser_version: Option<String>,
+    pub reason: Option<String>,
+}
+
+impl RuntimeStatus {
+    fn unavailable(reason: impl Into<String>) -> Self {
+        Self {
+            available: false,
+            adapter: ADAPTER_ID,
+            upstream_commit: PINNED_UPSTREAM_COMMIT,
+            python_version: None,
+            browser_version: None,
+            reason: Some(reason.into()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidecarTaskSnapshot {
+    pub task_id: String,
+    pub account_alias: String,
+    pub operation: String,
+    pub state: SupervisorState,
+    pub pid: Option<u32>,
+    pub started_at_ms: u128,
+    pub finished_at_ms: Option<u128>,
+    pub exit_code: Option<i32>,
+    pub platform_status: Option<String>,
+    pub message: String,
+    pub output_preview: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RuntimeManifest {
+    schema_version: u32,
+    adapter: String,
+    upstream_commit: String,
+    python_version: String,
+    browser_version: String,
+    python_executable: String,
+    cli_executable: String,
+    adapter_working_directory: String,
+    browser_root: String,
+    browser_executable: String,
+    sha256: BTreeMap<String, String>,
+}
+
+struct ManagedRuntime {
+    python_executable: PathBuf,
+    cli_executable: PathBuf,
+    adapter_working_directory: PathBuf,
+    browser_root: PathBuf,
+    python_version: String,
+    browser_version: String,
+}
+
+impl ManagedRuntime {
+    fn discover(resource_dir: &Path) -> Result<Self, String> {
+        let requested_root = resource_dir.join("sidecars").join(ADAPTER_ID);
+        let root_metadata = fs::symlink_metadata(&requested_root)
+            .map_err(|_| "未找到内置抖音运行环境。请安装包含完整适配器运行时的客户端版本。".to_string())?;
+        if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
+            return Err("内置适配器运行目录无效，已拒绝启动。".to_string());
+        }
+        let root = fs::canonicalize(&requested_root)
+            .map_err(|_| "无法验证内置适配器运行目录。".to_string())?;
+
+        let manifest_path = root.join(MANIFEST_NAME);
+        let manifest_metadata = fs::symlink_metadata(&manifest_path)
+            .map_err(|_| "内置适配器缺少运行时清单。".to_string())?;
+        if manifest_metadata.file_type().is_symlink() || !manifest_metadata.is_file() {
+            return Err("内置适配器运行时清单不是普通文件。".to_string());
+        }
+        let manifest_bytes =
+            fs::read(&manifest_path).map_err(|_| "无法读取内置适配器运行时清单。".to_string())?;
+        let manifest: RuntimeManifest = serde_json::from_slice(&manifest_bytes)
+            .map_err(|_| "内置适配器运行时清单格式无效。".to_string())?;
+
+        if manifest.schema_version != 1
+            || manifest.adapter != ADAPTER_ID
+            || manifest.upstream_commit != PINNED_UPSTREAM_COMMIT
+            || manifest.python_version.trim().is_empty()
+            || manifest.browser_version.trim().is_empty()
+        {
+            return Err("内置适配器版本或运行时清单不匹配。".to_string());
+        }
+
+        let python_executable =
+            resolve_verified_file(&root, &manifest.python_executable, &manifest.sha256)?;
+        let cli_executable =
+            resolve_verified_file(&root, &manifest.cli_executable, &manifest.sha256)?;
+        let adapter_working_directory =
+            resolve_verified_directory(&root, &manifest.adapter_working_directory)?;
+        let browser_root = resolve_verified_directory(&root, &manifest.browser_root)?;
+        let browser_executable =
+            resolve_verified_file(&root, &manifest.browser_executable, &manifest.sha256)?;
+
+        if !browser_executable.starts_with(&browser_root) {
+            return Err("内置 Chromium 可执行文件不在受验证的浏览器目录内。".to_string());
+        }
+
+        Ok(Self {
+            python_executable,
+            cli_executable,
+            adapter_working_directory,
+            browser_root,
+            python_version: manifest.python_version,
+            browser_version: manifest.browser_version,
+        })
+    }
+
+    fn status(&self) -> RuntimeStatus {
+        RuntimeStatus {
+            available: true,
+            adapter: ADAPTER_ID,
+            upstream_commit: PINNED_UPSTREAM_COMMIT,
+            python_version: Some(self.python_version.clone()),
+            browser_version: Some(self.browser_version.clone()),
+            reason: None,
+        }
+    }
+
+    fn environment(
+        &self,
+        session: &crate::adapter_sessions::SessionLayout,
+    ) -> Result<Vec<(OsString, OsString)>, String> {
+        let app_data_dir = &session.session_dir;
+        let app_data = ensure_private_subdirectory(app_data_dir, "appdata")?;
+        let local_app_data = ensure_private_subdirectory(app_data_dir, "localappdata")?;
+        let temporary = ensure_private_subdirectory(app_data_dir, "tmp")?;
+
+        let mut path_entries = Vec::new();
+        if let Some(parent) = self.cli_executable.parent() {
+            path_entries.push(parent.to_path_buf());
+        }
+        if let Some(parent) = self.python_executable.parent() {
+            path_entries.push(parent.to_path_buf());
+        }
+
+        #[cfg(windows)]
+        {
+            let system_root = env::var_os("SystemRoot")
+                .or_else(|| env::var_os("WINDIR"))
+                .ok_or_else(|| "Windows 系统运行目录不可用。".to_string())?;
+            path_entries.push(PathBuf::from(&system_root).join("System32"));
+        }
+
+        #[cfg(not(windows))]
+        {
+            path_entries.push(PathBuf::from("/usr/bin"));
+            path_entries.push(PathBuf::from("/bin"));
+        }
+
+        let path = env::join_paths(path_entries)
+            .map_err(|_| "无法构建受限的 Sidecar PATH。".to_string())?;
+
+        let mut values = vec![
+            (OsString::from("PATH"), path),
+            (
+                OsString::from("HOME"),
+                app_data_dir.as_os_str().to_os_string(),
+            ),
+            (
+                OsString::from("PYTHONPATH"),
+                session.config_dir.as_os_str().to_os_string(),
+            ),
+            (
+                OsString::from("PYTHONUTF8"),
+                OsString::from("1"),
+            ),
+            (
+                OsString::from("PYTHONIOENCODING"),
+                OsString::from("utf-8"),
+            ),
+            (
+                OsString::from("PYTHONNOUSERSITE"),
+                OsString::from("1"),
+            ),
+            (
+                OsString::from("PLAYWRIGHT_BROWSERS_PATH"),
+                self.browser_root.as_os_str().to_os_string(),
+            ),
+            (
+                OsString::from("PATCHRIGHT_BROWSERS_PATH"),
+                self.browser_root.as_os_str().to_os_string(),
+            ),
+            (
+                OsString::from("APPDATA"),
+                app_data.as_os_str().to_os_string(),
+            ),
+            (
+                OsString::from("LOCALAPPDATA"),
+                local_app_data.as_os_str().to_os_string(),
+            ),
+            (
+                OsString::from("TMP"),
+                temporary.as_os_str().to_os_string(),
+            ),
+            (
+                OsString::from("TEMP"),
+                temporary.as_os_str().to_os_string(),
+            ),
+            (
+                OsString::from("TMPDIR"),
+                temporary.as_os_str().to_os_string(),
+            ),
+        ];
+
+        #[cfg(windows)]
+        {
+            let system_root = env::var_os("SystemRoot")
+                .or_else(|| env::var_os("WINDIR"))
+                .ok_or_else(|| "Windows 系统运行目录不可用。".to_string())?;
+            values.push((OsString::from("SystemRoot"), system_root.clone()));
+            values.push((OsString::from("WINDIR"), system_root.clone()));
+            values.push((OsString::from("USERPROFILE"), app_data_dir.as_os_str().to_os_string()));
+        }
+
+        #[cfg(not(windows))]
+        {
+            values.push((
+                OsString::from("USERPROFILE"),
+                app_data_dir.as_os_str().to_os_string(),
+            ));
+        }
+
+        Ok(values)
+    }
+}
+
+fn validate_relative_path(raw: &str) -> Result<PathBuf, String> {
+    if raw.trim().is_empty() || raw.contains('\\') || raw.contains(':') {
+        return Err("运行时清单包含不安全的相对路径。".to_string());
+    }
+    let relative = Path::new(raw);
+    if relative.is_absolute()
+        || relative.components().any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err("运行时清单包含路径穿越或绝对路径。".to_string());
+    }
+    Ok(relative.to_path_buf())
+}
+
+fn resolve_verified_file(
+    root: &Path,
+    raw: &str,
+    hashes: &BTreeMap<String, String>,
+) -> Result<PathBuf, String> {
+    let relative = validate_relative_path(raw)?;
+    let path = resolve_without_symlinks(root, &relative)?;
+    let metadata = fs::metadata(&path).map_err(|_| "内置运行时文件不可用。".to_string())?;
+    if !metadata.is_file() {
+        return Err("内置运行时文件类型无效。".to_string());
+    }
+    let expected = hashes
+        .get(raw)
+        .ok_or_else(|| "运行时清单缺少可执行文件 SHA-256。".to_string())?;
+    let actual = sha256_file(&path)?;
+    if !actual.eq_ignore_ascii_case(expected) {
+        return Err("内置运行时文件 SHA-256 校验失败。".to_string());
+    }
+    Ok(path)
+}
+
+fn resolve_verified_directory(root: &Path, raw: &str) -> Result<PathBuf, String> {
+    let relative = validate_relative_path(raw)?;
+    let path = resolve_without_symlinks(root, &relative)?;
+    let metadata = fs::metadata(&path).map_err(|_| "内置运行时目录不可用。".to_string())?;
+    if !metadata.is_dir() {
+        return Err("内置运行时目录类型无效。".to_string());
+    }
+    Ok(path)
+}
+
+fn resolve_without_symlinks(root: &Path, relative: &Path) -> Result<PathBuf, String> {
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            return Err("运行时路径包含不安全的目录项。".to_string());
+        };
+        current.push(part);
+        let metadata = fs::symlink_metadata(&current)
+            .map_err(|_| "内置运行时文件或目录缺失。".to_string())?;
+        if metadata.file_type().is_symlink() {
+            return Err("内置运行时不允许使用符号链接。".to_string());
+        }
+    }
+
+    let canonical = fs::canonicalize(&current)
+        .map_err(|_| "无法解析内置运行时路径。".to_string())?;
+    if !canonical.starts_with(root) {
+        return Err("内置运行时路径超出受信任目录。".to_string());
+    }
+    Ok(canonical)
+}
+
+fn sha256_file(path: &Path) -> Result<String, String> {
+    let mut file = File::open(path).map_err(|_| "无法读取内置运行时文件。".to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 16 * 1024];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .map_err(|_| "无法校验内置运行时文件。".to_string())?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn ensure_private_subdirectory(parent: &Path, name: &str) -> Result<PathBuf, String> {
+    let path = parent.join(name);
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            return Err("账号私有运行目录类型无效。".to_string());
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir(&path).map_err(|_| "无法创建账号私有运行目录。".to_string())?;
+        }
+        Err(_) => return Err("无法检查账号私有运行目录。".to_string()),
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
+            .map_err(|_| "无法设置账号私有运行目录权限。".to_string())?;
+    }
+
+    Ok(path)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Operation {
+    Login,
+    Check,
+}
+
+impl Operation {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Login => "douyin_login",
+            Self::Check => "douyin_check",
+        }
+    }
+}
+
+struct LaunchSpec {
+    account_alias: String,
+    operation: Operation,
+    executable: PathBuf,
+    arguments: Vec<OsString>,
+    working_directory: PathBuf,
+    environment: Vec<(OsString, OsString)>,
+    timeout: Duration,
+    sensitive_paths: Vec<String>,
+}
+
+struct ActiveTask {
+    snapshot: SidecarTaskSnapshot,
+    cancel: Arc<AtomicBool>,
+    started: Instant,
+    timeout: Duration,
+}
+
+#[derive(Default)]
+struct SupervisorInner {
+    active: Option<ActiveTask>,
+    last: Option<SidecarTaskSnapshot>,
+}
+
+#[derive(Default)]
+pub struct SidecarSupervisor {
+    inner: Arc<Mutex<SupervisorInner>>,
+}
+
+impl SidecarSupervisor {
+    pub fn snapshot(&self) -> Option<SidecarTaskSnapshot> {
+        let inner = lock(&self.inner);
+        inner
+            .active
+            .as_ref()
+            .map(|active| active.snapshot.clone())
+            .or_else(|| inner.last.clone())
+    }
+
+    pub fn cancel(&self, task_id: &str) -> Result<SidecarTaskSnapshot, String> {
+        let mut inner = lock(&self.inner);
+        let active = inner
+            .active
+            .as_mut()
+            .ok_or_else(|| "当前没有正在运行的抖音任务。".to_string())?;
+        if active.snapshot.task_id != task_id {
+            return Err("任务编号已变化，请刷新任务状态后重试。".to_string());
+        }
+        active.cancel.store(true, Ordering::SeqCst);
+        active.snapshot.state = SupervisorState::Stopping;
+        active.snapshot.message = "正在停止抖音适配器任务...".to_string();
+        Ok(active.snapshot.clone())
+    }
+
+    pub fn start_douyin_login(
+        &self,
+        resource_dir: &Path,
+        app_data_dir: &Path,
+        account_alias: &str,
+    ) -> Result<SidecarTaskSnapshot, String> {
+        self.start_douyin_operation(resource_dir, app_data_dir, account_alias, Operation::Login)
+    }
+
+    pub fn start_douyin_check(
+        &self,
+        resource_dir: &Path,
+        app_data_dir: &Path,
+        account_alias: &str,
+    ) -> Result<SidecarTaskSnapshot, String> {
+        self.start_douyin_operation(resource_dir, app_data_dir, account_alias, Operation::Check)
+    }
+
+    fn start_douyin_operation(
+        &self,
+        resource_dir: &Path,
+        app_data_dir: &Path,
+        account_alias: &str,
+        operation: Operation,
+    ) -> Result<SidecarTaskSnapshot, String> {
+        let runtime = ManagedRuntime::discover(resource_dir)?;
+        let session = crate::adapter_sessions::prepare_social_auto_upload_session(
+            app_data_dir,
+            "douyin",
+            account_alias,
+        )?;
+        let environment = runtime.environment(&session)?;
+        let arguments = match operation {
+            Operation::Login => vec![
+                OsString::from("douyin"),
+                OsString::from("login"),
+                OsString::from("--account"),
+                OsString::from(session.upstream_account_id),
+                OsString::from("--headed"),
+            ],
+            Operation::Check => vec![
+                OsString::from("douyin"),
+                OsString::from("check"),
+                OsString::from("--account"),
+                OsString::from(session.upstream_account_id),
+            ],
+        };
+
+        self.start_process(LaunchSpec {
+            account_alias: account_alias.to_string(),
+            operation,
+            executable: runtime.cli_executable,
+            arguments,
+            working_directory: runtime.adapter_working_directory,
+            environment,
+            timeout: if operation == Operation::Login {
+                LOGIN_TIMEOUT
+            } else {
+                CHECK_TIMEOUT
+            },
+            sensitive_paths: vec![
+                session.session_dir.to_string_lossy().into_owned(),
+                session.cookie_dir.to_string_lossy().into_owned(),
+            ],
+        })
+    }
+
+    fn start_process(&self, spec: LaunchSpec) -> Result<SidecarTaskSnapshot, String> {
+        let sequence = TASK_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let started_at_ms = now_ms();
+        let task_id = format!("douyin-{}-{started_at_ms}-{sequence}", std::process::id());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let starting = SidecarTaskSnapshot {
+            task_id: task_id.clone(),
+            account_alias: spec.account_alias.clone(),
+            operation: spec.operation.label().to_string(),
+            state: SupervisorState::Starting,
+            pid: None,
+            started_at_ms,
+            finished_at_ms: None,
+            exit_code: None,
+            platform_status: None,
+            message: "正在启动抖音适配器...".to_string(),
+            output_preview: String::new(),
+        };
+
+        {
+            let mut inner = lock(&self.inner);
+            if inner.active.is_some() {
+                return Err("已有抖音适配器任务正在运行，请先等待结束或停止当前任务。".to_string());
+            }
+            inner.active = Some(ActiveTask {
+                snapshot: starting.clone(),
+                cancel: Arc::clone(&cancel),
+                started: Instant::now(),
+                timeout: spec.timeout,
+            });
+        }
+
+        let mut command = Command::new(&spec.executable);
+        command
+            .args(&spec.arguments)
+            .current_dir(&spec.working_directory)
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (key, value) in &spec.environment {
+            command.env(key, value);
+        }
+        configure_process_group(&mut command);
+
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(_) => {
+                let mut failed = starting;
+                failed.state = SupervisorState::Failed;
+                failed.finished_at_ms = Some(now_ms());
+                failed.message = "无法启动内置抖音运行环境。请检查安装完整性后重试。".to_string();
+                let mut inner = lock(&self.inner);
+                inner.active = None;
+                inner.last = Some(failed);
+                return Err("无法启动内置抖音运行环境。请检查安装完整性后重试。".to_string());
+            }
+        };
+
+        let pid = child.id();
+        let output = Arc::new(Mutex::new(OutputBuffer::new(spec.sensitive_paths)));
+        let stdout_reader = child
+            .stdout
+            .take()
+            .map(|reader| spawn_output_reader(reader, Arc::clone(&output)));
+        let stderr_reader = child
+            .stderr
+            .take()
+            .map(|reader| spawn_output_reader(reader, Arc::clone(&output)));
+
+        let running = {
+            let mut inner = lock(&self.inner);
+            let Some(active) = inner.active.as_mut() else {
+                terminate_process_tree(pid);
+                return Err("Sidecar 任务状态已丢失，已请求终止进程。".to_string());
+            };
+            active.snapshot.pid = Some(pid);
+            active.snapshot.state = SupervisorState::Running;
+            active.snapshot.message = match spec.operation {
+                Operation::Login => "抖音登录窗口已启动，请在打开的浏览器中完成登录。".to_string(),
+                Operation::Check => "正在检查抖音账号登录状态...".to_string(),
+            };
+            active.snapshot.clone()
+        };
+
+        let weak_inner = Arc::downgrade(&self.inner);
+        let timeout = spec.timeout;
+        let operation = spec.operation;
+        thread::spawn(move || {
+            monitor_process(
+                weak_inner,
+                child,
+                pid,
+                task_id,
+                operation,
+                cancel,
+                timeout,
+                output,
+                stdout_reader,
+                stderr_reader,
+            );
+        });
+
+        Ok(running)
+    }
+}
+
+impl Drop for SidecarSupervisor {
+    fn drop(&mut self) {
+        let pid = {
+            let inner = lock(&self.inner);
+            if let Some(active) = inner.active.as_ref() {
+                active.cancel.store(true, Ordering::SeqCst);
+                active.snapshot.pid
+            } else {
+                None
+            }
+        };
+        if let Some(pid) = pid {
+            terminate_process_tree(pid);
+        }
+    }
+}
+
+fn monitor_process(
+    weak_inner: Weak<Mutex<SupervisorInner>>,
+    mut child: Child,
+    pid: u32,
+    task_id: String,
+    operation: Operation,
+    cancel: Arc<AtomicBool>,
+    timeout: Duration,
+    output: Arc<Mutex<OutputBuffer>>,
+    stdout_reader: Option<JoinHandle<()>>,
+    stderr_reader: Option<JoinHandle<()>>,
+) {
+    let started = Instant::now();
+    let mut terminal_reason = None;
+    let exit_status = loop {
+        if cancel.load(Ordering::SeqCst) {
+            terminal_reason = Some("cancelled");
+            terminate_process_tree(pid);
+            break child.wait().ok();
+        }
+        if started.elapsed() >= timeout {
+            terminal_reason = Some("timed_out");
+            terminate_process_tree(pid);
+            break child.wait().ok();
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => thread::sleep(Duration::from_millis(100)),
+            Err(_) => {
+                terminal_reason = Some("process_wait_error");
+                terminate_process_tree(pid);
+                break child.wait().ok();
+            }
+        }
+    };
+
+    // The adapter must not leave a detached browser or helper process behind after
+    // the CLI exits. Unix process groups and Windows process-tree termination are
+    // both scoped to the process created for this task.
+    if terminal_reason.is_none() {
+        terminate_process_tree(pid);
+    }
+
+    if let Some(reader) = stdout_reader {
+        let _ = reader.join();
+    }
+    if let Some(reader) = stderr_reader {
+        let _ = reader.join();
+    }
+
+    let output_preview = lock(&output).text.clone();
+    let exit_code = exit_status.as_ref().and_then(|status| status.code());
+    let process_succeeded = exit_status.as_ref().is_some_and(|status| status.success());
+    let platform_status = match operation {
+        Operation::Login if process_succeeded => Some("login_flow_completed_check_required".to_string()),
+        Operation::Check => parse_check_status(&output_preview).map(str::to_string),
+        _ => None,
+    };
+
+    let (state, message) = match terminal_reason {
+        Some("cancelled") => (SupervisorState::Stopped, "抖音任务已停止。".to_string()),
+        Some("timed_out") => (SupervisorState::Failed, "抖音任务超过允许时限，已终止进程。".to_string()),
+        Some(_) => (SupervisorState::Failed, "抖音任务进程异常，未能确认执行结果。".to_string()),
+        None if operation == Operation::Check && platform_status.as_deref() == Some("not_authenticated") => {
+            (SupervisorState::Ready, "未检测到有效登录态，请先完成登录。".to_string())
+        }
+        None if operation == Operation::Check && platform_status.as_deref() == Some("authenticated") && process_succeeded => {
+            (SupervisorState::Ready, "抖音登录状态有效。".to_string())
+        }
+        None if operation == Operation::Login && process_succeeded => {
+            (SupervisorState::Ready, "登录流程已结束；请再执行一次登录状态检查，不会仅凭退出码认定登录成功。".to_string())
+        }
+        None if process_succeeded => (SupervisorState::Ready, "抖音适配器任务已完成。".to_string()),
+        None => (SupervisorState::Failed, "抖音适配器返回异常结果，登录状态未知。".to_string()),
+    };
+
+    let mut snapshot = SidecarTaskSnapshot {
+        task_id: task_id.clone(),
+        account_alias: String::new(),
+        operation: operation.label().to_string(),
+        state,
+        pid: Some(pid),
+        started_at_ms: 0,
+        finished_at_ms: Some(now_ms()),
+        exit_code,
+        platform_status,
+        message,
+        output_preview,
+    };
+
+    if let Some(inner) = weak_inner.upgrade() {
+        let mut inner = lock(&inner);
+        if let Some(active) = inner.active.take()
+            && active.snapshot.task_id == task_id
+        {
+            snapshot.account_alias = active.snapshot.account_alias;
+            snapshot.started_at_ms = active.snapshot.started_at_ms;
+        } else if let Some(previous) = inner.last.as_ref() {
+            snapshot.account_alias = previous.account_alias.clone();
+            snapshot.started_at_ms = previous.started_at_ms;
+        }
+        inner.last = Some(snapshot);
+    }
+}
+
+fn parse_check_status(output: &str) -> Option<&'static str> {
+    for line in output.lines().rev() {
+        match line.trim() {
+            "valid" => return Some("authenticated"),
+            "invalid" => return Some("not_authenticated"),
+            _ => {}
+        }
+    }
+    None
+}
+
+#[derive(Default)]
+struct OutputBuffer {
+    text: String,
+    truncated: bool,
+    sensitive_paths: Vec<String>,
+}
+
+impl OutputBuffer {
+    fn new(sensitive_paths: Vec<String>) -> Self {
+        Self {
+            text: String::new(),
+            truncated: false,
+            sensitive_paths,
+        }
+    }
+
+    fn push_line(&mut self, line: &[u8]) {
+        let decoded = String::from_utf8_lossy(line);
+        let sanitized = redact_line(&decoded, &self.sensitive_paths);
+        if self.text.len() + sanitized.len() + 1 > MAX_OUTPUT_BYTES {
+            if !self.truncated {
+                self.text.push_str("\n[后续输出已截断]");
+                self.truncated = true;
+            }
+            return;
+        }
+        self.text.push_str(&sanitized);
+        self.text.push('\n');
+    }
+}
+
+fn redact_line(line: &str, sensitive_paths: &[String]) -> String {
+    if sensitive_paths
+        .iter()
+        .any(|path| !path.is_empty() && line.contains(path))
+    {
+        return "[账号私有路径已脱敏]".to_string();
+    }
+
+    let lower = line.to_ascii_lowercase();
+    let sensitive_markers = [
+        "cookie",
+        "authorization",
+        "bearer ",
+        "access_token",
+        "refresh_token",
+        "password",
+        "app_secret",
+        "appsecret",
+        "verify_code",
+        "verifycode",
+        "sessionid",
+        "session_id",
+        "token=",
+    ];
+    if sensitive_markers.iter().any(|marker| lower.contains(marker)) {
+        return "[敏感输出已脱敏]".to_string();
+    }
+
+    line.split_whitespace()
+        .map(redact_token)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn redact_token(token: &str) -> String {
+    if token.contains('@') && token.rsplit_once('.').is_some() {
+        return "[邮箱已脱敏]".to_string();
+    }
+
+    let digits = token.chars().filter(char::is_ascii_digit).count();
+    if digits >= 10
+        && token.chars().all(|character| {
+            character.is_ascii_digit()
+                || matches!(character, '+' | '-' | '(' | ')' | '=' | ':')
+        })
+    {
+        return "[手机号已脱敏]".to_string();
+    }
+
+    if token.starts_with("http://") || token.starts_with("https://") {
+        if let Some(index) = token.find(|character| character == '?' || character == '#') {
+            return format!("{}?[查询参数已脱敏]", &token[..index]);
+        }
+    }
+    token.to_string()
+}
+
+fn spawn_output_reader<R>(reader: R, output: Arc<Mutex<OutputBuffer>>) -> JoinHandle<()>
+where
+    R: Read + Send + 'static,
+{
+    thread::spawn(move || {
+        let mut reader = reader;
+        let mut chunk = [0_u8; 4096];
+        let mut line = Vec::with_capacity(1024);
+        let mut oversized = false;
+
+        loop {
+            let count = match reader.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => count,
+            };
+
+            for byte in &chunk[..count] {
+                if *byte == b'\n' {
+                    if oversized {
+                        lock(&output).push_line(b"[超长输出行已省略]");
+                    } else {
+                        lock(&output).push_line(&line);
+                    }
+                    line.clear();
+                    oversized = false;
+                } else if !oversized {
+                    if line.len() < MAX_OUTPUT_LINE_BYTES {
+                        line.push(*byte);
+                    } else {
+                        line.clear();
+                        oversized = true;
+                    }
+                }
+            }
+        }
+
+        if oversized {
+            lock(&output).push_line(b"[超长输出行已省略]");
+        } else if !line.is_empty() {
+            lock(&output).push_line(&line);
+        }
+    })
+}
+
+fn configure_process_group(command: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    }
+}
+
+#[cfg(unix)]
+fn terminate_process_tree(pid: u32) {
+    use std::os::raw::c_int;
+    const SIGTERM: c_int = 15;
+    const SIGKILL: c_int = 9;
+
+    unsafe extern "C" {
+        fn kill(pid: c_int, signal: c_int) -> c_int;
+    }
+
+    let process_group = -(pid as c_int);
+    unsafe {
+        let _ = kill(process_group, SIGTERM);
+    }
+    thread::sleep(Duration::from_millis(500));
+    unsafe {
+        let _ = kill(process_group, SIGKILL);
+    }
+}
+
+#[cfg(windows)]
+fn terminate_process_tree(pid: u32) {
+    let system_root = env::var_os("SystemRoot")
+        .or_else(|| env::var_os("WINDIR"))
+        .unwrap_or_else(|| OsString::from(r"C:\Windows"));
+    let taskkill = PathBuf::from(system_root).join("System32").join("taskkill.exe");
+    let _ = Command::new(taskkill)
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+#[cfg(not(any(unix, windows)))]
+fn terminate_process_tree(pid: u32) {
+    let _ = pid;
+}
+
+fn now_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub fn runtime_status(resource_dir: &Path) -> RuntimeStatus {
+    match ManagedRuntime::discover(resource_dir) {
+        Ok(runtime) => runtime.status(),
+        Err(reason) => RuntimeStatus::unavailable(reason),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        process::Command,
+        thread,
+        time::{Duration, Instant},
+    };
+    use tempfile::tempdir;
+
+    fn file_hash(path: &Path) -> String {
+        sha256_file(path).expect("hash test runtime file")
+    }
+
+    fn create_runtime(resource_dir: &Path) -> PathBuf {
+        let root = resource_dir.join("sidecars").join(ADAPTER_ID);
+        fs::create_dir_all(root.join("python")).expect("create python dir");
+        fs::create_dir_all(root.join("venv").join("bin")).expect("create venv dir");
+        fs::create_dir_all(root.join("adapter")).expect("create adapter dir");
+        fs::create_dir_all(root.join("browser")).expect("create browser dir");
+        fs::write(root.join("python").join("python"), b"python-runtime").expect("write python");
+        fs::write(root.join("venv").join("bin").join("sau"), b"sau-cli").expect("write cli");
+        fs::write(root.join("browser").join("chromium"), b"chromium-runtime")
+            .expect("write chromium");
+
+        let mut sha256 = BTreeMap::new();
+        for relative in [
+            "python/python",
+            "venv/bin/sau",
+            "browser/chromium",
+        ] {
+            sha256.insert(relative.to_string(), file_hash(&root.join(relative)));
+        }
+
+        let manifest = RuntimeManifest {
+            schema_version: 1,
+            adapter: ADAPTER_ID.to_string(),
+            upstream_commit: PINNED_UPSTREAM_COMMIT.to_string(),
+            python_version: "3.12.9".to_string(),
+            browser_version: "Chromium 131.0.6778.0".to_string(),
+            python_executable: "python/python".to_string(),
+            cli_executable: "venv/bin/sau".to_string(),
+            adapter_working_directory: "adapter".to_string(),
+            browser_root: "browser".to_string(),
+            browser_executable: "browser/chromium".to_string(),
+            sha256,
+        };
+        fs::write(
+            root.join(MANIFEST_NAME),
+            serde_json::to_vec_pretty(&manifest).expect("serialize runtime manifest"),
+        )
+        .expect("write runtime manifest");
+        root
+    }
+
+    fn fake_process_spec(mode: &str, timeout: Duration, pid_file: Option<&Path>) -> LaunchSpec {
+        let executable = env::current_exe().expect("current test executable");
+        let working_directory = executable.parent().expect("test executable directory").to_path_buf();
+        let mut environment = vec![
+            (OsString::from("ECW_FAKE_SIDECAR_MODE"), OsString::from(mode)),
+        ];
+        if let Some(path) = pid_file {
+            environment.push((
+                OsString::from("ECW_FAKE_SIDECAR_CHILD_PID_FILE"),
+                path.as_os_str().to_os_string(),
+            ));
+        }
+        LaunchSpec {
+            account_alias: "test-account".to_string(),
+            operation: Operation::Login,
+            executable,
+            arguments: vec![
+                OsString::from("--exact"),
+                OsString::from("sidecar::tests::fake_sidecar_child"),
+                OsString::from("--nocapture"),
+            ],
+            working_directory,
+            environment,
+            timeout,
+            sensitive_paths: Vec::new(),
+        }
+    }
+
+    fn wait_for_terminal(supervisor: &SidecarSupervisor, task_id: &str) -> SidecarTaskSnapshot {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            if let Some(snapshot) = supervisor.snapshot()
+                && snapshot.task_id == task_id
+                && matches!(snapshot.state, SupervisorState::Stopped | SupervisorState::Ready | SupervisorState::Failed)
+            {
+                return snapshot;
+            }
+            assert!(Instant::now() < deadline, "sidecar task did not reach a terminal state");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn fake_sidecar_child() {
+        let Ok(mode) = env::var("ECW_FAKE_SIDECAR_MODE") else {
+            return;
+        };
+        println!("Authorization: Bearer do-not-leak-this-token");
+        println!("contact operator@example.invalid");
+        println!("open https://example.invalid/path?account=private-value");
+
+        if mode == "tree" {
+            let executable = env::current_exe().expect("current test executable");
+            let pid_file = env::var_os("ECW_FAKE_SIDECAR_CHILD_PID_FILE")
+                .expect("child pid file");
+            let child = Command::new(executable)
+                .args([
+                    "--exact",
+                    "sidecar::tests::fake_sidecar_child",
+                    "--nocapture",
+                ])
+                .env_clear()
+                .env("ECW_FAKE_SIDECAR_MODE", "child")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("spawn fake grandchild");
+            fs::write(pid_file, child.id().to_string()).expect("write grandchild pid");
+        }
+
+        if mode == "short" {
+            println!("valid");
+            return;
+        }
+
+        loop {
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    #[test]
+    fn runtime_requires_pinned_manifest_and_hashes() {
+        let directory = tempdir().expect("resource directory");
+        let root = create_runtime(directory.path());
+        let runtime = ManagedRuntime::discover(directory.path()).expect("discover runtime");
+        assert_eq!(runtime.cli_executable, root.join("venv/bin/sau"));
+        assert_eq!(runtime.python_executable, root.join("python/python"));
+        assert_eq!(runtime.browser_root, root.join("browser"));
+        assert_eq!(runtime.python_version, "3.12.9");
+        assert_eq!(runtime.browser_version, "Chromium 131.0.6778.0");
+    }
+
+    #[test]
+    fn runtime_rejects_hash_mismatch_and_path_traversal() {
+        let directory = tempdir().expect("resource directory");
+        let root = create_runtime(directory.path());
+        fs::write(root.join("venv/bin/sau"), b"tampered-cli").expect("tamper cli");
+        assert!(ManagedRuntime::discover(directory.path()).is_err());
+
+        let mut manifest: RuntimeManifest = serde_json::from_slice(
+            &fs::read(root.join(MANIFEST_NAME)).expect("read manifest"),
+        )
+        .expect("parse manifest");
+        manifest.cli_executable = "../outside/sau".to_string();
+        fs::write(
+            root.join(MANIFEST_NAME),
+            serde_json::to_vec(&manifest).expect("serialize manifest"),
+        )
+        .expect("write traversal manifest");
+        assert!(ManagedRuntime::discover(directory.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runtime_rejects_symlinked_executables() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempdir().expect("resource directory");
+        let root = create_runtime(directory.path());
+        let outside = directory.path().join("outside-python");
+        fs::write(&outside, b"outside").expect("write outside file");
+        fs::remove_file(root.join("python/python")).expect("remove python");
+        symlink(&outside, root.join("python/python")).expect("create python symlink");
+        assert!(ManagedRuntime::discover(directory.path()).is_err());
+    }
+
+    #[test]
+    fn output_redaction_removes_secrets_personal_identifiers_and_url_queries() {
+        let line = "authorization header; user=operator@example.invalid; phone=+8613800138000; https://example.invalid/path?campaign=private";
+        let sanitized = redact_line(line, &[]);
+        assert!(!sanitized.contains("operator@example.invalid"));
+        assert!(!sanitized.contains("13800138000"));
+        assert!(!sanitized.contains("campaign=private"));
+        assert!(sanitized.contains("[敏感输出已脱敏]") || sanitized.contains("[邮箱已脱敏]"));
+    }
+
+    #[test]
+    fn check_status_requires_an_explicit_upstream_result() {
+        assert_eq!(parse_check_status("log line\nvalid\n"), Some("authenticated"));
+        assert_eq!(parse_check_status("log line\ninvalid\n"), Some("not_authenticated"));
+        assert_eq!(parse_check_status("process exited 0\n"), None);
+    }
+
+    #[test]
+    fn supervisor_rejects_duplicate_active_tasks() {
+        let supervisor = SidecarSupervisor::default();
+        let first = supervisor
+            .start_process(fake_process_spec("sleep", Duration::from_secs(30), None))
+            .expect("start first task");
+        let second = supervisor.start_process(fake_process_spec("sleep", Duration::from_secs(30), None));
+        assert!(second.is_err());
+        supervisor.cancel(&first.task_id).expect("cancel first task");
+        let stopped = wait_for_terminal(&supervisor, &first.task_id);
+        assert_eq!(stopped.state, SupervisorState::Stopped);
+    }
+
+    #[test]
+    fn supervisor_timeout_terminates_process_and_redacts_output() {
+        let supervisor = SidecarSupervisor::default();
+        let task = supervisor
+            .start_process(fake_process_spec("timeout", Duration::from_millis(350), None))
+            .expect("start timeout task");
+        let finished = wait_for_terminal(&supervisor, &task.task_id);
+        assert_eq!(finished.state, SupervisorState::Failed);
+        assert!(finished.message.contains("超过允许时限"));
+        assert!(!finished.output_preview.contains("do-not-leak-this-token"));
+        assert!(!finished.output_preview.contains("operator@example.invalid"));
+        assert!(finished.output_preview.contains("[敏感输出已脱敏]"));
+    }
+
+    #[test]
+    fn supervisor_cancellation_terminates_parent_and_child_processes() {
+        let directory = tempdir().expect("test temp directory");
+        let pid_file = directory.path().join("grandchild.pid");
+        let supervisor = SidecarSupervisor::default();
+        let task = supervisor
+            .start_process(fake_process_spec("tree", Duration::from_secs(30), Some(&pid_file)))
+            .expect("start process tree");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !pid_file.is_file() {
+            assert!(Instant::now() < deadline, "fake child process was not started");
+            thread::sleep(Duration::from_millis(25));
+        }
+        let child_pid: u32 = fs::read_to_string(&pid_file)
+            .expect("read child pid")
+            .parse()
+            .expect("parse child pid");
+
+        supervisor.cancel(&task.task_id).expect("cancel process tree");
+        let finished = wait_for_terminal(&supervisor, &task.task_id);
+        assert_eq!(finished.state, SupervisorState::Stopped);
+        assert!(!process_is_alive(task.pid.expect("sidecar pid")));
+        let child_deadline = Instant::now() + Duration::from_secs(5);
+        while process_is_alive(child_pid) && Instant::now() < child_deadline {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!process_is_alive(child_pid), "sidecar grandchild remained alive");
+    }
+}
+
+#[cfg(test)]
+fn process_is_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::raw::c_int;
+        unsafe extern "C" {
+            fn kill(pid: c_int, signal: c_int) -> c_int;
+        }
+        unsafe { kill(pid as c_int, 0) == 0 }
+    }
+
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        type Handle = *mut c_void;
+        unsafe extern "system" {
+            fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> Handle;
+            fn GetExitCodeProcess(process: Handle, exit_code: *mut u32) -> i32;
+            fn CloseHandle(object: Handle) -> i32;
+        }
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        const STILL_ACTIVE: u32 = 259;
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let mut exit_code = 0;
+            let success = GetExitCodeProcess(handle, &mut exit_code) != 0;
+            let _ = CloseHandle(handle);
+            success && exit_code == STILL_ACTIVE
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = pid;
+        false
+    }
+}
