@@ -59,7 +59,8 @@ The social-auto-upload adapter installs Chromium through Patchright for browser 
 
 ## Policy
 
-- Unknown, GPL, AGPL, LGPL, SSPL, EUPL, MPL, CDDL, or proprietary licenses are not silently accepted into the closed-source installer.
+- Unknown, GPL, AGPL, LGPL, SSPL, EUPL, CDDL, or proprietary licenses are not accepted into the closed-source installer.
+- MPL-2.0 is allowed only as an unmodified weak-copyleft dependency with its full license text and package notices preserved. The Python inventory currently identifies `certifi` as MPL-2.0; its license text is covered by `third-party-notices/MPL-2.0.txt`.
 - Build-only dependencies are inventoried separately from runtime dependencies. Their presence in a developer lock file does not mean they are shipped in the installer.
 - Dual-license expressions are reviewed as expressions; a permissive choice must be documented rather than inferred from a package name.
 - Preserve original license and NOTICE files. Do not remove upstream attribution when removing source-control branding.
