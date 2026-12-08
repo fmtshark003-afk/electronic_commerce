@@ -743,6 +743,11 @@ pub fn run() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         get_app_status,
         get_local_data_status,
+        get_douyin_runtime_status,
+        start_douyin_login,
+        check_douyin_login,
+        get_douyin_sidecar_task_status,
+        cancel_douyin_sidecar_task,
         set_workspace_directory,
         reset_workspace_directory,
         set_platform_credential,
