@@ -225,3 +225,46 @@ The first `upstream-adapter-smoke` run exposed a real upstream packaging issue o
 
 
 - The first UTF-8 retry reached the downloader's structured `agent doctor` output successfully; our CI assertion then failed because the script looked for `deps` at the JSON root instead of under `payload.data`. This was a smoke-script bug, not an upstream failure. The parser now validates the `ok` envelope and reads `payload.data.deps/capabilities`. A new run is pending.
+
+## 2026-12-08 — latest verification and adapter blockers
+
+### Verified on commit `9bee91201398cebb84a4842af96055e8778604fa`
+
+- `jiji262/douyin-downloader` upstream suite: Windows x64 **1305 passed, 24 skipped, 0 failed**; macOS Intel **1328 passed, 1 skipped, 0 failed**; macOS ARM64 **1328 passed, 1 skipped, 0 failed**.
+- `social-auto-upload` CLI installation/help smoke and Patchright Chromium install/headless launch passed on Windows x64, macOS Intel and macOS ARM64.
+- Real two-process Tauri IPC tests passed on Windows x64, macOS Intel and macOS ARM64.
+- The macOS Intel desktop installer build, mount/install, launch, architecture, SQLite initialization, replacement, uninstall and user-data-retention smoke all passed. The job was marked failed only because GitHub artifact upload timed out after five attempts; this is an artifact-service failure, not a test failure. The artifact must still be retained by a successful retry before treating the installer evidence as complete.
+- The separate pinned LGPL FFmpeg candidate passed SHA-256, binary execution and AAC-to-M4A smoke checks on all three platforms. It remains **not approved for distribution** because the current closed-source policy excludes LGPL.
+
+### Security correction
+
+- The generated per-account `conf.py` overlay now sets `DEBUG_MODE = False` and has a regression assertion. The upstream example defaults to debug mode; production sessions must not inherit that default.
+- UI wording no longer describes the third-party browser automation as an official Douyin Open Platform integration. It is explicitly labelled an upstream browser-publishing adapter under validation.
+
+### Xiaohongshu is not yet a runnable adapter
+
+At the pinned `social-auto-upload` revision:
+
+- `uploader/xhs_uploader/main.py` posts signing requests to `XHS_SERVER + /sign`.
+- `conf.example.py` defaults this endpoint to `http://127.0.0.1:11901`.
+- The pinned CLI package does not start or ship a matching signing service. The repository's `sau_backend.py` is a separate legacy Flask web backend bound to `0.0.0.0:5409`; it does not provide the required `/sign` route.
+- A `sign_local` browser-based helper exists in the upstream module, but it has not been accepted as a substitute: its session handling, lifecycle, rate, stability and platform-policy implications still require tests.
+
+Therefore, **do not advertise Xiaohongshu publishing as available**. The first real adapter POC should be Douyin login/check only; Xiaohongshu remains blocked until a supported, isolated signer is implemented and tested. Do not start the legacy web backend on `0.0.0.0` as a workaround.
+
+### License audit scope correction
+
+- The product SBOM workflow now audits the desktop host and the currently integrated social-auto-upload adapter only.
+- The unintegrated R5 downloader candidate is excluded from the product payload inventory and has a separate manual-only `r5-downloader-license-gate.yml`. This is a scope correction, not a waiver: its `gmssl==3.2.2` license evidence remains unresolved and its `imageio-ffmpeg` binaries are GPL on the tested target platforms.
+- The product audit must pass independently. R5 remains blocked until its own manual candidate gate passes and the final runtime payload is re-audited.
+
+### Still not implemented / not accepted
+
+- No managed Python runtime or Patchright Chromium package inside the Tauri installer.
+- No Tauri Sidecar process supervisor with bounded output, timeout, cancellation, process-tree cleanup and crash recovery.
+- No end-to-end account login or account check from the desktop UI.
+- No user-confirmed upload, platform-side publication verification or duplicate/failed publish recovery.
+- No Xiaohongshu signer service.
+- No self-contained, signed and notarized final Windows/macOS release package.
+
+PR #36 remains Draft. Keep the adapter POC separate from the G7.2 merge chain and do not mark this work as product-complete based on CLI smoke alone.
