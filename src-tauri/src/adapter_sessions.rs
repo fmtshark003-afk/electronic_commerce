@@ -385,12 +385,8 @@ mod tests {
     #[test]
     fn applies_private_windows_acl_to_session_tree() {
         let app_data = tempdir().expect("app data");
-        let session = prepare_social_auto_upload_session(
-            app_data.path(),
-            "douyin",
-            "shop-a",
-        )
-        .expect("prepare session");
+        let session = prepare_social_auto_upload_session(app_data.path(), "douyin", "shop-a")
+            .expect("prepare session");
 
         assert!(session.session_dir.is_dir());
         assert!(session.config_dir.join("conf.py").is_file());
