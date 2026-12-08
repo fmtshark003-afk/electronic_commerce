@@ -38,7 +38,7 @@ concurrency:
 jobs:
   inventory:
     name: SBOM and dependency license inventory
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - name: Checkout
