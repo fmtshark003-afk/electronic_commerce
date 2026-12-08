@@ -14,6 +14,7 @@ on:
       - "src-tauri/deny.toml"
       - "scripts/audit-npm-lock.mjs"
       - "docs/supply-chain/**"
+      - "upstream-locks/**"
   pull_request:
     paths:
       - ".github/workflows/supply-chain-audit.yml"
@@ -73,11 +74,13 @@ jobs:
       - name: Install pinned cargo-deny
         run: cargo install cargo-deny --version 0.22.3 --locked
 
+      - name: Inventory Rust dependency licenses
+        working-directory: src-tauri
+        run: cargo deny list > ../artifacts/rust-licenses.txt
+
       - name: Enforce Rust dependency license policy
         working-directory: src-tauri
-        run: |
-          cargo deny check licenses
-          cargo deny list > ../artifacts/rust-licenses.txt
+        run: cargo deny check licenses
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
