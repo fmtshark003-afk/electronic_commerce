@@ -181,14 +181,14 @@ jobs:
               (session_root / "cookies").mkdir(parents=True, exist_ok=True)
               config_dir.mkdir(parents=True, exist_ok=True)
               config = (
-                  "from pathlib import Path\\n"
-                  "BASE_DIR = Path(" + json.dumps(str(session_root)) + ").resolve()\\n"
-                  'XHS_SERVER = "http://127.0.0.1:11901"\\n'
-                  'LOCAL_CHROME_PATH = ""\\n'
-                  "LOCAL_CHROME_HEADLESS = True\\n"
-                  "DEBUG_MODE = True\\n"
-                  "YT_PROXY = None\\n"
-                  "BROWSER_LAUNCH_ARGS = []\\n"
+                  "from pathlib import Path\n"
+                  "BASE_DIR = Path(" + json.dumps(str(session_root)) + ").resolve()\n"
+                  'XHS_SERVER = "http://127.0.0.1:11901"\n'
+                  'LOCAL_CHROME_PATH = ""\n'
+                  "LOCAL_CHROME_HEADLESS = True\n"
+                  "DEBUG_MODE = True\n"
+                  "YT_PROXY = None\n"
+                  "BROWSER_LAUNCH_ARGS = []\n"
               )
               (config_dir / "conf.py").write_text(config, encoding="utf-8")
               env = os.environ.copy()
