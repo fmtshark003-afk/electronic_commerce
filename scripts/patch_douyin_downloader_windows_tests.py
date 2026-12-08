@@ -10,13 +10,13 @@ from pathlib import Path
 import os
 
 
-def replace_once(root: Path, relative: str, old: str, new: str) -> None:
+def replace_exact(root: Path, relative: str, old: str, new: str, expected_count: int = 1) -> None:
     path = root / relative
     text = path.read_text(encoding="utf-8")
     count = text.count(old)
-    if count != 1:
-        raise SystemExit(f"{relative}: expected one patch anchor, found {count}")
-    path.write_text(text.replace(old, new, 1), encoding="utf-8", newline="\n")
+    if count != expected_count:
+        raise SystemExit(f"{relative}: expected {expected_count} patch anchor(s), found {count}")
+    path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
 
 
 def main() -> None:
@@ -24,7 +24,7 @@ def main() -> None:
     if not (root / "pyproject.toml").is_file() or not (root / "tests").is_dir():
         raise SystemExit("run this script from the pinned douyin-downloader repository root")
 
-    replace_once(
+    replace_exact(
         root,
         "tests/test_agent_entry_args.py",
         '''def test_shell_quote_neutralises_shell_syntax(monkeypatch):
@@ -49,89 +49,73 @@ def main() -> None:
 ''',
     )
 
-    replace_once(
+    replace_exact(
         root,
         "tests/test_agent_envelope.py",
         "import shlex\n",
         "",
     )
-    replace_once(
+    replace_exact(
         root,
         "tests/test_agent_envelope.py",
         "shlex.quote(sys.executable)",
         "envelope.shell_quote(sys.executable)",
-    )
-    replace_once(
-        root,
-        "tests/test_agent_envelope.py",
-        "shlex.quote(sys.executable)",
-        "envelope.shell_quote(sys.executable)",
+        expected_count=2,
     )
 
-    replace_once(
+    replace_exact(
         root,
         "tests/test_agent_login.py",
         "import shlex\n",
         "",
     )
-    replace_once(
+    replace_exact(
         root,
         "tests/test_agent_login.py",
         "from agent_mode import entry, login_cmd, state",
         "from agent_mode import entry, envelope, login_cmd, state",
     )
-    replace_once(
+    replace_exact(
         root,
         "tests/test_agent_login.py",
         "shlex.quote(sys.executable)",
         "envelope.shell_quote(sys.executable)",
-    )
-    replace_once(
-        root,
-        "tests/test_agent_login.py",
-        "shlex.quote(sys.executable)",
-        "envelope.shell_quote(sys.executable)",
-    )
-    replace_once(
-        root,
-        "tests/test_agent_login.py",
-        "shlex.quote(sys.executable)",
-        "envelope.shell_quote(sys.executable)",
+        expected_count=3,
     )
 
-    replace_once(
+    replace_exact(
         root,
         "tests/test_agent_transcribe.py",
         "import shlex\n",
         "",
     )
-    replace_once(
+    replace_exact(
         root,
         "tests/test_agent_transcribe.py",
         "from agent_mode import entry, media_transcribe",
         "from agent_mode import entry, envelope, media_transcribe",
     )
-    replace_once(
+    replace_exact(
         root,
         "tests/test_agent_transcribe.py",
         "shlex.quote(sys.executable)",
         "envelope.shell_quote(sys.executable)",
     )
 
-    replace_once(
+    replace_exact(
         root,
         "tests/test_agent_state.py",
         "def test_existing_state_dir_keeps_its_mode_and_is_reported(home):",
         "@posix_only\ndef test_existing_state_dir_keeps_its_mode_and_is_reported(home):",
     )
-    replace_once(
+    replace_exact(
         root,
         "tests/test_agent_state.py",
         "def test_permission_hint_quotes_the_path_for_the_shell(tmp_path, monkeypatch):",
         "@posix_only\ndef test_permission_hint_quotes_the_path_for_the_shell(tmp_path, monkeypatch):",
     )
 
-    replace_once(
+    replace_exact(
         root,
         "tests/test_naming_limits.py",
         '''    if title == "a" * 150:
@@ -150,7 +134,7 @@ def main() -> None:
             assert title in stem
 ''',
     )
-    replace_once(
+    replace_exact(
         root,
         "tests/test_naming_limits.py",
         '''        if title.startswith("a"):
