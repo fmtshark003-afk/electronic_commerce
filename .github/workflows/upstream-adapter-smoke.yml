@@ -164,7 +164,7 @@ jobs:
         shell: bash
         working-directory: .upstream/social-auto-upload
         env:
-          SAU_SESSION_TEST_ROOT: ${{ runner.temp }}/sau-session-isolation
+          SAU_SESSION_TEST_ROOT: \${{ runner.temp }}/sau-session-isolation
         run: |
           if [ -f .venv/Scripts/python.exe ]; then PYTHON=.venv/Scripts/python.exe; else PYTHON=.venv/bin/python; fi
           "$PYTHON" - <<'PY'
@@ -181,11 +181,45 @@ jobs:
               config_dir = session_root / "config"
               (session_root / "cookies").mkdir(parents=True, exist_ok=True)
               config_dir.mkdir(parents=True, exist_ok=True)
-              config = "from pathlib import Path\nBASE_DIR = Path(" + json.dumps(str(session_root)) + ").resolve()\n"
+              config = (
+                  "from pathlib import Path\\n"
+                  "BASE_DIR = Path(" + json.dumps(str(session_root)) + ").resolve()\\n"
+                  'XHS_SERVER = "http://127.0.0.1:11901"\\n'
+                  'LOCAL_CHROME_PATH = ""\\n'
+                  "LOCAL_CHROME_HEADLESS = True\\n"
+                  "DEBUG_MODE = True\\n"
+                  "YT_PROXY = None\\n"
+                  "BROWSER_LAUNCH_ARGS = []\\n"
+              )
               (config_dir / "conf.py").write_text(config, encoding="utf-8")
               env = os.environ.copy()
               env["PYTHONPATH"] = str(config_dir)
               env["PYTHONNOUSERSITE"] = "1"
+              verify_conf = (
+                  "import conf; "
+                  "assert conf.XHS_SERVER == 'http://127.0.0.1:11901'; "
+                  "assert conf.LOCAL_CHROME_HEADLESS is True; "
+                  "assert conf.DEBUG_MODE is True; "
+                  "assert conf.YT_PROXY is None; "
+                  "assert conf.BROWSER_LAUNCH_ARGS == []"
+              )
+              subprocess.run(
+                  [sys.executable, "-c", verify_conf],
+                  cwd=config_dir,
+                  env=env,
+                  capture_output=True,
+                  text=True,
+                  check=True,
+              )
+              cli = subprocess.run(
+                  [sys.executable, "-m", "sau_cli", "douyin", "--help"],
+                  cwd=config_dir,
+                  env=env,
+                  capture_output=True,
+                  text=True,
+                  check=True,
+              )
+              assert "usage:" in cli.stdout.lower()
               code = (
                   "import json; "
                   "from sau_commands.arguments import resolve_account_file; "
@@ -205,7 +239,7 @@ jobs:
               assert cookie_path.parent.is_dir()
               resolved.append(cookie_path)
           assert resolved[0] != resolved[1]
-          print("per-account upstream cookie path isolation passed")
+          print("per-account upstream config and cookie-path isolation passed")
           PY
 
       - name: Record upstream pin and runtime
