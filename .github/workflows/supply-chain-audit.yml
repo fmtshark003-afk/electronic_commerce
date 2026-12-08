@@ -1,0 +1,282 @@
+name: supply-chain-audit
+
+on:
+  push:
+    branches:
+      - work/adapter-first-realignment
+    paths:
+      - ".github/workflows/supply-chain-audit.yml"
+      - ".github/workflows/upstream-adapter-smoke.yml"
+      - "package-lock.json"
+      - "package.json"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - "src-tauri/deny.toml"
+      - "scripts/audit-npm-lock.mjs"
+      - "docs/supply-chain/**"
+  pull_request:
+    paths:
+      - ".github/workflows/supply-chain-audit.yml"
+      - ".github/workflows/upstream-adapter-smoke.yml"
+      - "package-lock.json"
+      - "package.json"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - "src-tauri/deny.toml"
+      - "scripts/audit-npm-lock.mjs"
+      - "docs/supply-chain/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supply-chain-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  inventory:
+    name: SBOM and dependency license inventory
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.4"
+
+      - name: Pin npm
+        run: npm install --global npm@10.9.2
+
+      - name: Install host frontend dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Create report directory
+        run: mkdir -p artifacts
+
+      - name: Generate desktop source SBOM
+        uses: anchore/sbom-action@92b464300035a50ad713bf1da54de89a69a3e959
+        with:
+          path: .
+          format: cyclonedx-json
+          syft-version: v1.57.2
+          output-file: artifacts/desktop-source.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install pinned cargo-deny
+        run: cargo install cargo-deny --version 0.22.3 --locked
+
+      - name: Enforce Rust dependency license policy
+        working-directory: src-tauri
+        run: |
+          cargo deny check licenses
+          cargo deny list > ../artifacts/rust-licenses.txt
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned uv
+        run: python -m pip install --disable-pip-version-check "uv==0.13.13"
+
+      - name: Fetch pinned social-auto-upload source
+        shell: bash
+        run: |
+          mkdir -p .upstream
+          git clone --filter=blob:none https://github.com/dreammis/social-auto-upload.git .upstream/social-auto-upload
+          git -C .upstream/social-auto-upload checkout ea113097bd14956975129f0008ecccd221d02218
+          test "$(git -C .upstream/social-auto-upload rev-parse HEAD)" = "ea113097bd14956975129f0008ecccd221d02218"
+
+      - name: Verify upstream committed Python lock
+        working-directory: .upstream/social-auto-upload
+        run: |
+          grep -q "MIT License" LICENSE
+          test -s uv.lock
+          uv lock --check
+          sha256sum uv.lock > ../../artifacts/social-auto-upload-uv-lock.sha256
+
+      - name: Install social-auto-upload from committed lock
+        working-directory: .upstream/social-auto-upload
+        run: uv sync --locked
+
+      - name: Install article renderer from committed npm lock
+        working-directory: .upstream/social-auto-upload/utils/article_renderer
+        run: npm ci --no-audit --no-fund
+
+      - name: Install pinned Chromium browser for license inventory
+        working-directory: .upstream/social-auto-upload
+        shell: bash
+        run: |
+          export PLAYWRIGHT_BROWSERS_PATH="$GITHUB_WORKSPACE/.upstream/social-auto-upload/.playwright-browsers"
+          uv run patchright install chromium
+
+      - name: Generate social-auto-upload SBOM
+        uses: anchore/sbom-action@92b464300035a50ad713bf1da54de89a69a3e959
+        with:
+          path: .upstream/social-auto-upload
+          format: cyclonedx-json
+          syft-version: v1.57.2
+          output-file: artifacts/social-auto-upload.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Capture social-auto-upload Python license texts
+        working-directory: .upstream/social-auto-upload
+        shell: bash
+        run: |
+          uv pip install --python .venv/bin/python "pip-licenses==6.0.1"
+          .venv/bin/pip-licenses --from=all --format=json --with-license-file --with-notice-file --with-urls --output-file ../../artifacts/social-auto-upload-python-licenses.json
+          .venv/bin/pip-licenses --from=all --partial-match --fail-on="GPL;AGPL;LGPL;SSPL;EUPL;MPL;CDDL;UNKNOWN;UNLICENSED;Proprietary" --format=plain
+
+      - name: Fetch pinned Douyin downloader source
+        shell: bash
+        run: |
+          git clone --filter=blob:none https://github.com/jiji262/douyin-downloader.git .upstream/douyin-downloader
+          git -C .upstream/douyin-downloader checkout d3a7562b0eb464d32f6edc2f94055ae08bc74dae
+          test "$(git -C .upstream/douyin-downloader rev-parse HEAD)" = "d3a7562b0eb464d32f6edc2f94055ae08bc74dae"
+
+      - name: Generate and install locked Douyin downloader dependencies
+        working-directory: .upstream/douyin-downloader
+        run: |
+          uv lock
+          uv lock --check
+          sha256sum uv.lock > ../../artifacts/douyin-downloader-uv-lock.sha256
+          uv sync --locked --extra browser --extra server
+
+      - name: Generate Douyin downloader SBOM
+        uses: anchore/sbom-action@92b464300035a50ad713bf1da54de89a69a3e959
+        with:
+          path: .upstream/douyin-downloader
+          format: cyclonedx-json
+          syft-version: v1.57.2
+          output-file: artifacts/douyin-downloader.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Capture Douyin downloader Python license texts
+        working-directory: .upstream/douyin-downloader
+        shell: bash
+        run: |
+          uv pip install --python .venv/bin/python "pip-licenses==6.0.1"
+          .venv/bin/pip-licenses --from=all --format=json --with-license-file --with-notice-file --with-urls --output-file ../../artifacts/douyin-downloader-python-licenses.json
+          .venv/bin/pip-licenses --from=all --partial-match --fail-on="GPL;AGPL;LGPL;SSPL;EUPL;MPL;CDDL;UNKNOWN;UNLICENSED;Proprietary" --format=plain
+
+      - name: Audit production npm dependency licenses
+        run: |
+          node scripts/audit-npm-lock.mjs --output artifacts/npm-production-licenses.json package-lock.json .upstream/social-auto-upload/utils/article_renderer/package-lock.json
+
+      - name: Inventory build-only npm dependency licenses
+        run: |
+          node scripts/audit-npm-lock.mjs --include-dev --output artifacts/npm-build-licenses.json package-lock.json
+
+      - name: Record pinned source revisions
+        shell: bash
+        run: |
+          {
+            echo "social-auto-upload $(git -C .upstream/social-auto-upload rev-parse HEAD)"
+            echo "douyin-downloader $(git -C .upstream/douyin-downloader rev-parse HEAD)"
+            echo "syft v1.57.2"
+            echo "cargo-deny 0.22.3"
+            echo "pip-licenses 6.0.1"
+          } > artifacts/tool-and-source-pins.txt
+
+      - name: Upload SBOM and license reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g3-sbom-license-inventory
+          path: artifacts/**
+          if-no-files-found: warn
+          retention-days: 90
+
+  ffmpeg-binary-license:
+    name: Verify bundled FFmpeg license (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-latest
+          - platform: macos-arm64
+            runner: macos-15
+          - platform: macos-intel
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned uv
+        run: python -m pip install --disable-pip-version-check "uv==0.13.13"
+
+      - name: Fetch pinned downloader and install runtime dependencies
+        shell: bash
+        run: |
+          git clone --filter=blob:none https://github.com/jiji262/douyin-downloader.git .upstream
+          git -C .upstream checkout d3a7562b0eb464d32f6edc2f94055ae08bc74dae
+          cd .upstream
+          uv lock
+          uv sync --locked --extra browser --extra server
+
+      - name: Inspect actual bundled FFmpeg binary license
+        shell: bash
+        working-directory: .upstream
+        run: |
+          if [ -f .venv/Scripts/python.exe ]; then PYTHON=.venv/Scripts/python.exe; else PYTHON=.venv/bin/python; fi
+          "$PYTHON" - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          import imageio_ffmpeg
+
+          executable = imageio_ffmpeg.get_ffmpeg_exe()
+          license_run = subprocess.run([executable, "-L"], capture_output=True, text=True)
+          buildconf_run = subprocess.run([executable, "-buildconf"], capture_output=True, text=True)
+          license_text = license_run.stdout + "\n" + license_run.stderr
+          buildconf_text = buildconf_run.stdout + "\n" + buildconf_run.stderr
+          combined = (license_text + "\n" + buildconf_text).lower()
+
+          if "gnu general public license" in combined or "--enable-gpl" in combined:
+              classification = "GPL"
+          elif "gnu lesser general public license" in combined:
+              classification = "LGPL"
+          else:
+              classification = "UNVERIFIED"
+
+          report = {
+              "platform": os.environ.get("RUNNER_OS", "unknown") + "-" + os.environ.get("RUNNER_ARCH", "unknown"),
+              "executable": executable,
+              "ffmpeg_license_output": license_text,
+              "ffmpeg_build_configuration": buildconf_text,
+              "classification": classification,
+          }
+          Path("../../ffmpeg-license-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          print(json.dumps({key: value for key, value in report.items() if key not in {"ffmpeg_license_output", "ffmpeg_build_configuration"}}, indent=2))
+          if classification not in {"PERMISSIVE"}:
+              raise SystemExit("Bundled FFmpeg license is not verified as permissive; do not ship this binary in the closed-source installer.")
+          PY
+
+      - name: Upload platform FFmpeg license evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g3-ffmpeg-license-${{ matrix.platform }}
+          path: ffmpeg-license-report.json
+          if-no-files-found: warn
+          retention-days: 90
