@@ -100,7 +100,9 @@ jobs:
         run: |
           grep -q "MIT License" LICENSE
           test -s uv.lock
+          uv lock
           uv lock --check
+          sha256sum -c ../../upstream-locks/social-auto-upload.uv.lock.sha256
           sha256sum uv.lock > ../../artifacts/social-auto-upload-uv-lock.sha256
 
       - name: Install social-auto-upload from committed lock
