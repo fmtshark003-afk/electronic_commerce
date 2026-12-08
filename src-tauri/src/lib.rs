@@ -292,23 +292,47 @@ fn prepare_social_auto_upload_session(
     account_alias: String,
 ) -> Result<adapter_sessions::AdapterSessionStatus, String> {
     let local = local_data::initialize(&app)?;
-    let result = adapter_sessions::prepare_social_auto_upload_session(
+    let layout = match adapter_sessions::prepare_social_auto_upload_session(
         Path::new(&local.app_data_dir),
         &platform,
         &account_alias,
-    );
+    ) {
+        Ok(layout) => layout,
+        Err(error) => {
+            logging::record(
+                "WARN",
+                "adapter_session_prepare",
+                "social-auto-upload",
+                "failed",
+                Some("adapter_session_error"),
+            );
+            return Err(error);
+        }
+    };
+
+    let ready = layout.session_dir.is_dir()
+        && layout.config_dir.join("conf.py").is_file()
+        && layout.cookie_dir.is_dir()
+        && layout.upstream_account_id == "default";
+    if !ready {
+        logging::record(
+            "WARN",
+            "adapter_session_prepare",
+            "social-auto-upload",
+            "failed",
+            Some("adapter_session_incomplete"),
+        );
+        return Err("账号隔离会话初始化未完成".to_string());
+    }
+
     logging::record(
-        if result.is_ok() { "INFO" } else { "WARN" },
+        "INFO",
         "adapter_session_prepare",
         "social-auto-upload",
-        if result.is_ok() { "success" } else { "failed" },
-        if result.is_err() {
-            Some("adapter_session_error")
-        } else {
-            None
-        },
+        "success",
+        None,
     );
-    result.map(|_| adapter_sessions::AdapterSessionStatus {
+    Ok(adapter_sessions::AdapterSessionStatus {
         adapter: "social-auto-upload",
         platform,
         account_alias,
