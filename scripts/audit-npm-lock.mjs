@@ -48,7 +48,7 @@ function readLock(file) {
   const packages = [];
   for (const [packagePath, entry] of Object.entries(lock.packages || {})) {
     if (!packagePath || !packagePath.includes("node_modules/")) continue;
-    if (entry.dev === true) continue;
+    if (!includeDev && entry.dev === true) continue;
     const name = packagePath.slice(packagePath.lastIndexOf("node_modules/") + "node_modules/".length);
     const version = entry.version || "unknown";
     const key = `${name}@${version}`;
@@ -76,6 +76,8 @@ function readLock(file) {
 }
 
 const args = process.argv.slice(2);
+const includeDev = args.includes("--include-dev");
+if (includeDev) args.splice(args.indexOf("--include-dev"), 1);
 const outputIndex = args.indexOf("--output");
 const outputPath = outputIndex >= 0 ? args[outputIndex + 1] : null;
 if (outputIndex >= 0) args.splice(outputIndex, 2);
@@ -90,7 +92,10 @@ const missing = allPackages.filter((pkg) => pkg.missing);
 const unsupported = allPackages.filter((pkg) => pkg.unsupported.length > 0);
 const report = {
   schemaVersion: 1,
-  policy: "Permissive licenses only; all declared SPDX identifiers in an expression must be allowlisted.",
+  policy: includeDev
+    ? "Build dependency inventory; all declared SPDX identifiers are classified, but dev-only entries are not shipped."
+    : "Production dependency gate; all declared SPDX identifiers in an expression must be allowlisted.",
+  includesDevelopmentDependencies: includeDev,
   projects: reports,
   totals: {
     packages: allPackages.length,
@@ -98,7 +103,7 @@ const report = {
     unsupportedLicenseExpressions: unsupported.length,
     attributionRequired: allPackages.filter((pkg) => pkg.attributionRequired).length
   },
-  blocking: missing.length > 0 || unsupported.length > 0
+  blocking: !includeDev && (missing.length > 0 || unsupported.length > 0)
 };
 const json = JSON.stringify(report, null, 2) + "\n";
 if (outputPath) fs.writeFileSync(path.resolve(outputPath), json);
