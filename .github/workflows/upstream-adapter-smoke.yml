@@ -11,10 +11,18 @@ on:
     paths:
       - ".github/workflows/upstream-adapter-smoke.yml"
       - "docs/adapter-first-realignment-2026-12-07.md"
+      - "src-tauri/src/adapter_sessions.rs"
+      - "src-tauri/src/lib.rs"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
   pull_request:
     paths:
       - ".github/workflows/upstream-adapter-smoke.yml"
       - "docs/adapter-first-realignment-2026-12-07.md"
+      - "src-tauri/src/adapter_sessions.rs"
+      - "src-tauri/src/lib.rs"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
   workflow_dispatch:
 
 permissions:
