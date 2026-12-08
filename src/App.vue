@@ -647,8 +647,8 @@ const pageDescriptions: Record<string, { title: string; description: string; sta
   },
   publishing: {
     title: "内容发布",
-    description: "接入抖音官方发布能力。每次发布前都由你检查账号、素材和文案。",
-    status: "P3 · 官方接口待接入",
+    description: "先验证上游浏览器发布适配器。每次执行前由你确认账号、素材和文案；官方开放平台权限另行核实。", 
+    status: "P1 · 上游适配器验证中", 
   },
   settings: {
     title: "设置",
@@ -854,9 +854,9 @@ onMounted(async () => {
 
             <button class="workflow-card" type="button" @click="selected = 'publishing'">
               <div class="workflow-icon publish-icon">↗</div>
-              <div class="workflow-meta"><span>04 / 内容发布</span><span class="status-pill muted">后续接入</span></div>
-              <h3>官方发布</h3>
-              <p>接入抖音开放平台，发布前由你确认每一项内容。</p>
+              <div class="workflow-meta"><span>04 / 内容发布</span><span class="status-pill muted">适配器验证中</span></div>
+              <h3>内容发布</h3>
+              <p>先验证可控的浏览器发布流程；官方开放平台权限另行核实。</p>
               <span class="card-link">查看发布流程 <b>→</b></span>
             </button>
           </div>
