@@ -385,5 +385,8 @@ mod tests {
 
         assert!(session.session_dir.is_dir());
         assert!(session.config_dir.join("conf.py").is_file());
+        let config = fs::read_to_string(session.config_dir.join("conf.py"))
+            .expect("private config remains readable after ACL hardening");
+        assert!(config.contains("BASE_DIR = Path("));
     }
 }
