@@ -486,6 +486,21 @@ impl SidecarSupervisor {
             "douyin",
             account_alias,
         )?;
+        if operation == Operation::Check {
+            let cookie_file = session
+                .cookie_dir
+                .join(format!("douyin_{}.json", session.upstream_account_id));
+            match fs::symlink_metadata(&cookie_file) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return self.record_missing_douyin_login(account_alias);
+                }
+                Err(_) => return Err("无法检查本机抖音登录态文件。".to_string()),
+                Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                    return Err("本机抖音登录态文件类型无效，已拒绝读取。".to_string());
+                }
+                Ok(_) => {}
+            }
+        }
         let environment = runtime.environment(&session)?;
         let arguments = match operation {
             Operation::Login => vec![
@@ -520,6 +535,33 @@ impl SidecarSupervisor {
                 session.cookie_dir.to_string_lossy().into_owned(),
             ],
         })
+    }
+
+    fn record_missing_douyin_login(
+        &self,
+        account_alias: &str,
+    ) -> Result<SidecarTaskSnapshot, String> {
+        let mut inner = lock(&self.inner);
+        if inner.active.is_some() {
+            return Err("已有抖音适配器任务正在运行，请先等待结束或停止当前任务。".to_string());
+        }
+        let timestamp = now_ms();
+        let sequence = TASK_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let snapshot = SidecarTaskSnapshot {
+            task_id: format!("douyin-{}-{timestamp}-{sequence}", std::process::id()),
+            account_alias: account_alias.to_string(),
+            operation: Operation::Check.label().to_string(),
+            state: SupervisorState::Ready,
+            pid: None,
+            started_at_ms: timestamp,
+            finished_at_ms: Some(timestamp),
+            exit_code: None,
+            platform_status: Some("not_authenticated".to_string()),
+            message: "本机尚未保存该账号的抖音登录态，请先登录。".to_string(),
+            output_preview: String::new(),
+        };
+        inner.last = Some(snapshot.clone());
+        Ok(snapshot)
     }
 
     fn start_process(&self, spec: LaunchSpec) -> Result<SidecarTaskSnapshot, String> {
@@ -707,8 +749,11 @@ fn monitor_process(
         Some("cancelled") => (SupervisorState::Stopped, "抖音任务已停止。".to_string()),
         Some("timed_out") => (SupervisorState::Failed, "抖音任务超过允许时限，已终止进程。".to_string()),
         Some(_) => (SupervisorState::Failed, "抖音任务进程异常，未能确认执行结果。".to_string()),
-        None if operation == Operation::Check && platform_status.as_deref() == Some("not_authenticated") => {
-            (SupervisorState::Ready, "未检测到有效登录态，请先完成登录。".to_string())
+        None if operation == Operation::Check && platform_status.as_deref() == Some("unknown") => {
+            (
+                SupervisorState::Ready,
+                "上游未能确认登录态；可能是会话失效，也可能是网络或浏览器检查异常，请重新登录后再检查。".to_string(),
+            )
         }
         None if operation == Operation::Check && platform_status.as_deref() == Some("authenticated") && process_succeeded => {
             (SupervisorState::Ready, "抖音登录状态有效。".to_string())
@@ -753,7 +798,7 @@ fn parse_check_status(output: &str) -> Option<&'static str> {
     for line in output.lines().rev() {
         match line.trim() {
             "valid" => return Some("authenticated"),
-            "invalid" => return Some("not_authenticated"),
+            "invalid" => return Some("unknown"),
             _ => {}
         }
     }
@@ -1160,7 +1205,7 @@ mod tests {
     #[test]
     fn check_status_requires_an_explicit_upstream_result() {
         assert_eq!(parse_check_status("log line\nvalid\n"), Some("authenticated"));
-        assert_eq!(parse_check_status("log line\ninvalid\n"), Some("not_authenticated"));
+        assert_eq!(parse_check_status("log line\ninvalid\n"), Some("unknown"));
         assert_eq!(parse_check_status("process exited 0\n"), None);
     }
 
