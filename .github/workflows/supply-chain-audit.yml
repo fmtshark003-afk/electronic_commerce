@@ -12,7 +12,10 @@ on:
       - "src-tauri/Cargo.toml"
       - "src-tauri/Cargo.lock"
       - "src-tauri/deny.toml"
+      - "src-tauri/about.toml"
+      - "src-tauri/about.hbs"
       - "scripts/audit-npm-lock.mjs"
+      - "third-party-notices/**"
       - "docs/supply-chain/**"
       - "upstream-locks/**"
   pull_request:
@@ -81,6 +84,13 @@ jobs:
       - name: Enforce Rust dependency license policy
         working-directory: src-tauri
         run: cargo deny check licenses
+
+      - name: Install pinned cargo-about
+        run: cargo install cargo-about --version 0.9.3 --locked
+
+      - name: Generate complete Rust third-party license bundle
+        working-directory: src-tauri
+        run: cargo about generate about.hbs > ../artifacts/rust-third-party-licenses.html
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -190,6 +200,7 @@ jobs:
             echo "douyin-downloader $(git -C .upstream/douyin-downloader rev-parse HEAD)"
             echo "syft v1.57.2"
             echo "cargo-deny 0.22.3"
+            echo "cargo-about 0.9.3"
             echo "pip-licenses 6.0.1"
           } > artifacts/tool-and-source-pins.txt
 
