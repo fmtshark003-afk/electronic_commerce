@@ -1116,7 +1116,7 @@ mod tests {
         println!("contact operator@example.invalid");
         println!("open https://example.invalid/path?account=private-value");
 
-        if mode == "tree" {
+        if mode == "tree" || mode == "timeout-tree" || mode == "drop-tree" {
             let executable = env::current_exe().expect("current test executable");
             let pid_file = env::var_os("ECW_FAKE_SIDECAR_CHILD_PID_FILE")
                 .expect("child pid file");
@@ -1155,6 +1155,52 @@ mod tests {
         assert_eq!(runtime.browser_root, root.join("browser"));
         assert_eq!(runtime.python_version, "3.12.9");
         assert_eq!(runtime.browser_version, "Chromium 131.0.6778.0");
+    }
+
+    #[test]
+    fn runtime_environment_is_allowlisted_and_uses_private_account_paths() {
+        let directory = tempdir().expect("resource directory");
+        create_runtime(directory.path());
+        let runtime = ManagedRuntime::discover(directory.path()).expect("discover runtime");
+        let app_data = tempdir().expect("app data directory");
+        let session = crate::adapter_sessions::prepare_social_auto_upload_session(
+            app_data.path(),
+            "douyin",
+            "test-account",
+        )
+        .expect("prepare isolated account session");
+        let environment = runtime.environment(&session).expect("build environment");
+        let value = |name: &str| {
+            environment
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.to_string_lossy().into_owned())
+        };
+
+        assert_eq!(value("PYTHONUTF8").as_deref(), Some("1"));
+        assert_eq!(value("PYTHONNOUSERSITE").as_deref(), Some("1"));
+        assert_eq!(
+            value("PYTHONPATH").as_deref(),
+            Some(session.config_dir.to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            value("PLAYWRIGHT_BROWSERS_PATH").as_deref(),
+            Some(directory.path().join("sidecars").join(ADAPTER_ID).join("browser").to_string_lossy().as_ref())
+        );
+        assert!(value("AWS_SECRET_ACCESS_KEY").is_none());
+        assert!(value("DOUYIN_COOKIE").is_none());
+    }
+
+    #[test]
+    fn missing_cookie_is_reported_as_not_authenticated_without_starting_a_process() {
+        let supervisor = SidecarSupervisor::default();
+        let snapshot = supervisor
+            .record_missing_douyin_login("test-account")
+            .expect("record missing login state");
+        assert_eq!(snapshot.state, SupervisorState::Ready);
+        assert_eq!(snapshot.platform_status.as_deref(), Some("not_authenticated"));
+        assert!(snapshot.pid.is_none());
+        assert!(snapshot.message.contains("尚未保存"));
     }
 
     #[test]
@@ -1229,17 +1275,64 @@ mod tests {
     }
 
     #[test]
-    fn supervisor_timeout_terminates_process_and_redacts_output() {
+    fn supervisor_timeout_terminates_process_tree_and_redacts_output() {
+        let directory = tempdir().expect("test temp directory");
+        let pid_file = directory.path().join("timeout-grandchild.pid");
         let supervisor = SidecarSupervisor::default();
         let task = supervisor
-            .start_process(fake_process_spec("timeout", Duration::from_millis(350), None))
-            .expect("start timeout task");
+            .start_process(fake_process_spec("timeout-tree", Duration::from_millis(700), Some(&pid_file)))
+            .expect("start timeout process tree");
+        let pid_deadline = Instant::now() + Duration::from_secs(5);
+        while !pid_file.is_file() {
+            assert!(Instant::now() < pid_deadline, "timeout grandchild was not started");
+            thread::sleep(Duration::from_millis(25));
+        }
+        let child_pid: u32 = fs::read_to_string(&pid_file)
+            .expect("read timeout child pid")
+            .parse()
+            .expect("parse timeout child pid");
         let finished = wait_for_terminal(&supervisor, &task.task_id);
         assert_eq!(finished.state, SupervisorState::Failed);
         assert!(finished.message.contains("超过允许时限"));
         assert!(!finished.output_preview.contains("do-not-leak-this-token"));
         assert!(!finished.output_preview.contains("operator@example.invalid"));
         assert!(finished.output_preview.contains("[敏感输出已脱敏]"));
+        let child_deadline = Instant::now() + Duration::from_secs(5);
+        while process_is_alive(child_pid) && Instant::now() < child_deadline {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!process_is_alive(child_pid), "timeout left a child process alive");
+    }
+
+    #[test]
+    fn dropping_supervisor_terminates_process_tree_on_application_shutdown() {
+        let directory = tempdir().expect("test temp directory");
+        let pid_file = directory.path().join("drop-grandchild.pid");
+        let supervisor = SidecarSupervisor::default();
+        let task = supervisor
+            .start_process(fake_process_spec("drop-tree", Duration::from_secs(30), Some(&pid_file)))
+            .expect("start shutdown process tree");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !pid_file.is_file() {
+            assert!(Instant::now() < deadline, "shutdown grandchild was not started");
+            thread::sleep(Duration::from_millis(25));
+        }
+        let child_pid: u32 = fs::read_to_string(&pid_file)
+            .expect("read shutdown child pid")
+            .parse()
+            .expect("parse shutdown child pid");
+        let parent_pid = task.pid.expect("sidecar parent pid");
+
+        drop(supervisor);
+
+        let exit_deadline = Instant::now() + Duration::from_secs(5);
+        while (process_is_alive(parent_pid) || process_is_alive(child_pid))
+            && Instant::now() < exit_deadline
+        {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!process_is_alive(parent_pid), "application shutdown left sidecar alive");
+        assert!(!process_is_alive(child_pid), "application shutdown left grandchild alive");
     }
 
     #[test]
