@@ -177,7 +177,7 @@ jobs:
               config_dir = session_root / "config"
               (session_root / "cookies").mkdir(parents=True, exist_ok=True)
               config_dir.mkdir(parents=True, exist_ok=True)
-              config = "from pathlib import Path\\nBASE_DIR = Path(" + json.dumps(str(session_root)) + ").resolve()\\n"
+              config = "from pathlib import Path\nBASE_DIR = Path(" + json.dumps(str(session_root)) + ").resolve()\n"
               (config_dir / "conf.py").write_text(config, encoding="utf-8")
               env = os.environ.copy()
               env["PYTHONPATH"] = str(config_dir)
