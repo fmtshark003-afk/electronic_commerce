@@ -259,13 +259,13 @@ fn apply_windows_acl(path: &Path, recursive: bool) -> io::Result<()> {
 
 fn write_upstream_config(config_dir: &Path, session_dir: &Path) -> io::Result<()> {
     let config_path = config_dir.join("conf.py");
-    if let Ok(metadata) = fs::symlink_metadata(&config_path) {
-        if metadata.file_type().is_symlink() || !metadata.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "upstream config must be a regular file",
-            ));
-        }
+    if let Ok(metadata) = fs::symlink_metadata(&config_path)
+        && (metadata.file_type().is_symlink() || !metadata.is_file())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "upstream config must be a regular file",
+        ));
     }
 
     let base_dir = serde_json::to_string(&session_dir.to_string_lossy())
