@@ -647,8 +647,8 @@ const pageDescriptions: Record<string, { title: string; description: string; sta
   },
   publishing: {
     title: "内容发布",
-    description: "先验证上游浏览器发布适配器。每次执行前由你确认账号、素材和文案；官方开放平台权限另行核实。", 
-    status: "P1 · 上游适配器验证中", 
+    description: "先验证上游浏览器发布适配器。每次执行前由你确认账号、素材和文案；官方开放平台权限另行核实。",
+    status: "P1 · 上游适配器验证中",
   },
   settings: {
     title: "设置",
