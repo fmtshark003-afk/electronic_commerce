@@ -266,7 +266,7 @@ jobs:
               "ffmpeg_build_configuration": buildconf_text,
               "classification": classification,
           }
-          Path("../../ffmpeg-license-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+          Path("../ffmpeg-license-report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
           print(json.dumps({key: value for key, value in report.items() if key not in {"ffmpeg_license_output", "ffmpeg_build_configuration"}}, indent=2))
           if classification not in {"PERMISSIVE"}:
               raise SystemExit("Bundled FFmpeg license is not verified as permissive; do not ship this binary in the closed-source installer.")
