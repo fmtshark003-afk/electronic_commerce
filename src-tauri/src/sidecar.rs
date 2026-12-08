@@ -1136,7 +1136,7 @@ mod tests {
             serde_json::to_vec_pretty(&manifest).expect("serialize runtime manifest"),
         )
         .expect("write runtime manifest");
-        root
+        fs::canonicalize(root).expect("canonicalize test runtime root")
     }
 
     fn fake_process_spec(mode: &str, timeout: Duration, pid_file: Option<&Path>) -> LaunchSpec {
@@ -1283,17 +1283,17 @@ mod tests {
             value("PYTHONPATH").as_deref(),
             Some(session.config_dir.to_string_lossy().as_ref())
         );
+        let expected_browser_root = fs::canonicalize(
+            directory
+                .path()
+                .join("sidecars")
+                .join(ADAPTER_ID)
+                .join("browser"),
+        )
+        .expect("canonicalize expected browser root");
         assert_eq!(
             value("PLAYWRIGHT_BROWSERS_PATH").as_deref(),
-            Some(
-                directory
-                    .path()
-                    .join("sidecars")
-                    .join(ADAPTER_ID)
-                    .join("browser")
-                    .to_string_lossy()
-                    .as_ref()
-            )
+            Some(expected_browser_root.to_string_lossy().as_ref())
         );
         assert!(value("AWS_SECRET_ACCESS_KEY").is_none());
         assert!(value("DOUYIN_COOKIE").is_none());
