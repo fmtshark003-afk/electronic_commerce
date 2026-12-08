@@ -1175,6 +1175,17 @@ mod tests {
     }
 
     #[test]
+    fn sha256_encoder_matches_the_standard_abc_vector() {
+        let directory = tempdir().expect("sha256 test directory");
+        let path = directory.path().join("abc.txt");
+        fs::write(&path, b"abc").expect("write sha256 test vector");
+        assert_eq!(
+            sha256_file(&path).expect("hash abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
     fn runtime_requires_pinned_manifest_and_hashes() {
         let directory = tempdir().expect("resource directory");
         let root = create_runtime(directory.path());
