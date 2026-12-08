@@ -1,3 +1,4 @@
+mod adapter_sessions;
 mod credential_store;
 mod cross_process_lock;
 mod file_store;
@@ -282,6 +283,37 @@ fn reset_workspace_directory(app: tauri::AppHandle) -> Result<local_data::LocalD
         },
     );
     result
+}
+
+#[tauri::command]
+fn prepare_social_auto_upload_session(
+    app: tauri::AppHandle,
+    platform: String,
+    account_alias: String,
+) -> Result<adapter_sessions::AdapterSessionStatus, String> {
+    let local = local_data::initialize(&app)?;
+    let result = adapter_sessions::prepare_social_auto_upload_session(
+        Path::new(&local.app_data_dir),
+        &platform,
+        &account_alias,
+    );
+    logging::record(
+        if result.is_ok() { "INFO" } else { "WARN" },
+        "adapter_session_prepare",
+        "social-auto-upload",
+        if result.is_ok() { "success" } else { "failed" },
+        if result.is_err() {
+            Some("adapter_session_error")
+        } else {
+            None
+        },
+    );
+    result.map(|_| adapter_sessions::AdapterSessionStatus {
+        adapter: "social-auto-upload",
+        platform,
+        account_alias,
+        ready: true,
+    })
 }
 
 #[tauri::command]
@@ -635,6 +667,7 @@ pub fn run() {
         set_workspace_directory,
         reset_workspace_directory,
         set_platform_credential,
+        prepare_social_auto_upload_session,
         platform_credential_exists,
         delete_platform_credential,
         write_workspace_text,
@@ -661,6 +694,7 @@ pub fn run() {
         set_workspace_directory,
         reset_workspace_directory,
         set_platform_credential,
+        prepare_social_auto_upload_session,
         platform_credential_exists,
         delete_platform_credential,
         write_workspace_text,
