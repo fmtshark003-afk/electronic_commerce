@@ -103,8 +103,8 @@ struct ManagedRuntime {
 
 impl ManagedRuntime {
     fn discover(resource_dir: &Path) -> Result<Self, String> {
-        let resource_root = fs::canonicalize(resource_dir)
-            .map_err(|_| "无法解析应用资源目录。".to_string())?;
+        let resource_root =
+            fs::canonicalize(resource_dir).map_err(|_| "无法解析应用资源目录。".to_string())?;
         let sidecars_dir = resource_root.join("sidecars");
         let sidecars_metadata = fs::symlink_metadata(&sidecars_dir)
             .map_err(|_| "未找到内置适配器资源目录。".to_string())?;
@@ -112,8 +112,9 @@ impl ManagedRuntime {
             return Err("内置适配器资源目录无效，已拒绝启动。".to_string());
         }
         let requested_root = sidecars_dir.join(ADAPTER_ID);
-        let root_metadata = fs::symlink_metadata(&requested_root)
-            .map_err(|_| "未找到内置抖音运行环境。请安装包含完整适配器运行时的客户端版本。".to_string())?;
+        let root_metadata = fs::symlink_metadata(&requested_root).map_err(|_| {
+            "未找到内置抖音运行环境。请安装包含完整适配器运行时的客户端版本。".to_string()
+        })?;
         if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
             return Err("内置适配器运行目录无效，已拒绝启动。".to_string());
         }
@@ -219,18 +220,9 @@ impl ManagedRuntime {
                 OsString::from("PYTHONPATH"),
                 session.config_dir.as_os_str().to_os_string(),
             ),
-            (
-                OsString::from("PYTHONUTF8"),
-                OsString::from("1"),
-            ),
-            (
-                OsString::from("PYTHONIOENCODING"),
-                OsString::from("utf-8"),
-            ),
-            (
-                OsString::from("PYTHONNOUSERSITE"),
-                OsString::from("1"),
-            ),
+            (OsString::from("PYTHONUTF8"), OsString::from("1")),
+            (OsString::from("PYTHONIOENCODING"), OsString::from("utf-8")),
+            (OsString::from("PYTHONNOUSERSITE"), OsString::from("1")),
             (
                 OsString::from("PLAYWRIGHT_BROWSERS_PATH"),
                 self.browser_root.as_os_str().to_os_string(),
@@ -247,14 +239,8 @@ impl ManagedRuntime {
                 OsString::from("LOCALAPPDATA"),
                 local_app_data.as_os_str().to_os_string(),
             ),
-            (
-                OsString::from("TMP"),
-                temporary.as_os_str().to_os_string(),
-            ),
-            (
-                OsString::from("TEMP"),
-                temporary.as_os_str().to_os_string(),
-            ),
+            (OsString::from("TMP"), temporary.as_os_str().to_os_string()),
+            (OsString::from("TEMP"), temporary.as_os_str().to_os_string()),
             (
                 OsString::from("TMPDIR"),
                 temporary.as_os_str().to_os_string(),
@@ -268,7 +254,10 @@ impl ManagedRuntime {
                 .ok_or_else(|| "Windows 系统运行目录不可用。".to_string())?;
             values.push((OsString::from("SystemRoot"), system_root.clone()));
             values.push((OsString::from("WINDIR"), system_root.clone()));
-            values.push((OsString::from("USERPROFILE"), app_data_dir.as_os_str().to_os_string()));
+            values.push((
+                OsString::from("USERPROFILE"),
+                app_data_dir.as_os_str().to_os_string(),
+            ));
         }
 
         #[cfg(not(windows))]
@@ -289,7 +278,9 @@ fn validate_relative_path(raw: &str) -> Result<PathBuf, String> {
     }
     let relative = Path::new(raw);
     if relative.is_absolute()
-        || relative.components().any(|component| !matches!(component, Component::Normal(_)))
+        || relative
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
     {
         return Err("运行时清单包含路径穿越或绝对路径。".to_string());
     }
@@ -334,15 +325,15 @@ fn resolve_without_symlinks(root: &Path, relative: &Path) -> Result<PathBuf, Str
             return Err("运行时路径包含不安全的目录项。".to_string());
         };
         current.push(part);
-        let metadata = fs::symlink_metadata(&current)
-            .map_err(|_| "内置运行时文件或目录缺失。".to_string())?;
+        let metadata =
+            fs::symlink_metadata(&current).map_err(|_| "内置运行时文件或目录缺失。".to_string())?;
         if metadata.file_type().is_symlink() {
             return Err("内置运行时不允许使用符号链接。".to_string());
         }
     }
 
-    let canonical = fs::canonicalize(&current)
-        .map_err(|_| "无法解析内置运行时路径。".to_string())?;
+    let canonical =
+        fs::canonicalize(&current).map_err(|_| "无法解析内置运行时路径。".to_string())?;
     if !canonical.starts_with(root) {
         return Err("内置运行时路径超出受信任目录。".to_string());
     }
@@ -740,11 +731,18 @@ fn monitor_process(
     let exit_code = exit_status.as_ref().and_then(|status| status.code());
     let process_succeeded = exit_status.as_ref().is_some_and(|status| status.success());
     let platform_status = match operation {
-        Operation::Login if process_succeeded => Some("login_flow_completed_check_required".to_string()),
-        Operation::Check if process_succeeded && parse_check_status(&output_preview) == Some("authenticated") => {
+        Operation::Login if process_succeeded => {
+            Some("login_flow_completed_check_required".to_string())
+        }
+        Operation::Check
+            if process_succeeded
+                && parse_check_status(&output_preview) == Some("authenticated") =>
+        {
             Some("authenticated".to_string())
         }
-        Operation::Check if parse_check_status(&output_preview) == Some("unknown") || process_succeeded => {
+        Operation::Check
+            if parse_check_status(&output_preview) == Some("unknown") || process_succeeded =>
+        {
             Some("unknown".to_string())
         }
         Operation::Check => None,
@@ -787,7 +785,11 @@ fn monitor_process(
 
     if let Some(inner) = weak_inner.upgrade() {
         let mut inner = lock(&inner);
-        if inner.active.as_ref().is_some_and(|active| active.snapshot.task_id == task_id) {
+        if inner
+            .active
+            .as_ref()
+            .is_some_and(|active| active.snapshot.task_id == task_id)
+        {
             if let Some(active) = inner.active.take() {
                 snapshot.account_alias = active.snapshot.account_alias;
                 snapshot.started_at_ms = active.snapshot.started_at_ms;
@@ -866,7 +868,10 @@ fn redact_line(line: &str, sensitive_paths: &[String]) -> String {
         "session_id",
         "token=",
     ];
-    if sensitive_markers.iter().any(|marker| lower.contains(marker)) {
+    if sensitive_markers
+        .iter()
+        .any(|marker| lower.contains(marker))
+    {
         return "[敏感输出已脱敏]".to_string();
     }
 
@@ -884,8 +889,7 @@ fn redact_token(token: &str) -> String {
     let digits = token.chars().filter(char::is_ascii_digit).count();
     if digits >= 10
         && token.chars().all(|character| {
-            character.is_ascii_digit()
-                || matches!(character, '+' | '-' | '(' | ')' | '=' | ':')
+            character.is_ascii_digit() || matches!(character, '+' | '-' | '(' | ')' | '=' | ':')
         })
     {
         return "[手机号已脱敏]".to_string();
@@ -983,7 +987,9 @@ fn terminate_process_tree(pid: u32) {
     let system_root = env::var_os("SystemRoot")
         .or_else(|| env::var_os("WINDIR"))
         .unwrap_or_else(|| OsString::from(r"C:\Windows"));
-    let taskkill = PathBuf::from(system_root).join("System32").join("taskkill.exe");
+    let taskkill = PathBuf::from(system_root)
+        .join("System32")
+        .join("taskkill.exe");
     let _ = Command::new(taskkill)
         .args(["/PID", &pid.to_string(), "/T", "/F"])
         .stdin(Stdio::null())
@@ -1005,7 +1011,9 @@ fn now_ms() -> u128 {
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 pub fn runtime_status(resource_dir: &Path) -> RuntimeStatus {
@@ -1036,11 +1044,7 @@ mod tests {
             .expect("write chromium");
 
         let mut sha256 = BTreeMap::new();
-        for relative in [
-            "python/python",
-            "venv/bin/sau",
-            "browser/chromium",
-        ] {
+        for relative in ["python/python", "venv/bin/sau", "browser/chromium"] {
             sha256.insert(relative.to_string(), file_hash(&root.join(relative)));
         }
 
@@ -1067,10 +1071,14 @@ mod tests {
 
     fn fake_process_spec(mode: &str, timeout: Duration, pid_file: Option<&Path>) -> LaunchSpec {
         let executable = env::current_exe().expect("current test executable");
-        let working_directory = executable.parent().expect("test executable directory").to_path_buf();
-        let mut environment = vec![
-            (OsString::from("ECW_FAKE_SIDECAR_MODE"), OsString::from(mode)),
-        ];
+        let working_directory = executable
+            .parent()
+            .expect("test executable directory")
+            .to_path_buf();
+        let mut environment = vec![(
+            OsString::from("ECW_FAKE_SIDECAR_MODE"),
+            OsString::from(mode),
+        )];
         if let Some(path) = pid_file {
             environment.push((
                 OsString::from("ECW_FAKE_SIDECAR_CHILD_PID_FILE"),
@@ -1098,11 +1106,17 @@ mod tests {
         loop {
             if let Some(snapshot) = supervisor.snapshot()
                 && snapshot.task_id == task_id
-                && matches!(snapshot.state, SupervisorState::Stopped | SupervisorState::Ready | SupervisorState::Failed)
+                && matches!(
+                    snapshot.state,
+                    SupervisorState::Stopped | SupervisorState::Ready | SupervisorState::Failed
+                )
             {
                 return snapshot;
             }
-            assert!(Instant::now() < deadline, "sidecar task did not reach a terminal state");
+            assert!(
+                Instant::now() < deadline,
+                "sidecar task did not reach a terminal state"
+            );
             thread::sleep(Duration::from_millis(50));
         }
     }
@@ -1118,8 +1132,7 @@ mod tests {
 
         if mode == "tree" || mode == "timeout-tree" || mode == "drop-tree" {
             let executable = env::current_exe().expect("current test executable");
-            let pid_file = env::var_os("ECW_FAKE_SIDECAR_CHILD_PID_FILE")
-                .expect("child pid file");
+            let pid_file = env::var_os("ECW_FAKE_SIDECAR_CHILD_PID_FILE").expect("child pid file");
             let child = Command::new(executable)
                 .args([
                     "--exact",
@@ -1185,7 +1198,15 @@ mod tests {
         );
         assert_eq!(
             value("PLAYWRIGHT_BROWSERS_PATH").as_deref(),
-            Some(directory.path().join("sidecars").join(ADAPTER_ID).join("browser").to_string_lossy().as_ref())
+            Some(
+                directory
+                    .path()
+                    .join("sidecars")
+                    .join(ADAPTER_ID)
+                    .join("browser")
+                    .to_string_lossy()
+                    .as_ref()
+            )
         );
         assert!(value("AWS_SECRET_ACCESS_KEY").is_none());
         assert!(value("DOUYIN_COOKIE").is_none());
@@ -1198,7 +1219,10 @@ mod tests {
             .record_missing_douyin_login("test-account")
             .expect("record missing login state");
         assert_eq!(snapshot.state, SupervisorState::Ready);
-        assert_eq!(snapshot.platform_status.as_deref(), Some("not_authenticated"));
+        assert_eq!(
+            snapshot.platform_status.as_deref(),
+            Some("not_authenticated")
+        );
         assert!(snapshot.pid.is_none());
         assert!(snapshot.message.contains("尚未保存"));
     }
@@ -1210,10 +1234,9 @@ mod tests {
         fs::write(root.join("venv/bin/sau"), b"tampered-cli").expect("tamper cli");
         assert!(ManagedRuntime::discover(directory.path()).is_err());
 
-        let mut manifest: RuntimeManifest = serde_json::from_slice(
-            &fs::read(root.join(MANIFEST_NAME)).expect("read manifest"),
-        )
-        .expect("parse manifest");
+        let mut manifest: RuntimeManifest =
+            serde_json::from_slice(&fs::read(root.join(MANIFEST_NAME)).expect("read manifest"))
+                .expect("parse manifest");
         manifest.cli_executable = "../outside/sau".to_string();
         fs::write(
             root.join(MANIFEST_NAME),
@@ -1256,7 +1279,10 @@ mod tests {
 
     #[test]
     fn check_status_requires_an_explicit_upstream_result() {
-        assert_eq!(parse_check_status("log line\nvalid\n"), Some("authenticated"));
+        assert_eq!(
+            parse_check_status("log line\nvalid\n"),
+            Some("authenticated")
+        );
         assert_eq!(parse_check_status("log line\ninvalid\n"), Some("unknown"));
         assert_eq!(parse_check_status("process exited 0\n"), None);
     }
@@ -1267,9 +1293,12 @@ mod tests {
         let first = supervisor
             .start_process(fake_process_spec("sleep", Duration::from_secs(30), None))
             .expect("start first task");
-        let second = supervisor.start_process(fake_process_spec("sleep", Duration::from_secs(30), None));
+        let second =
+            supervisor.start_process(fake_process_spec("sleep", Duration::from_secs(30), None));
         assert!(second.is_err());
-        supervisor.cancel(&first.task_id).expect("cancel first task");
+        supervisor
+            .cancel(&first.task_id)
+            .expect("cancel first task");
         let stopped = wait_for_terminal(&supervisor, &first.task_id);
         assert_eq!(stopped.state, SupervisorState::Stopped);
     }
@@ -1280,11 +1309,18 @@ mod tests {
         let pid_file = directory.path().join("timeout-grandchild.pid");
         let supervisor = SidecarSupervisor::default();
         let task = supervisor
-            .start_process(fake_process_spec("timeout-tree", Duration::from_millis(700), Some(&pid_file)))
+            .start_process(fake_process_spec(
+                "timeout-tree",
+                Duration::from_millis(700),
+                Some(&pid_file),
+            ))
             .expect("start timeout process tree");
         let pid_deadline = Instant::now() + Duration::from_secs(5);
         while !pid_file.is_file() {
-            assert!(Instant::now() < pid_deadline, "timeout grandchild was not started");
+            assert!(
+                Instant::now() < pid_deadline,
+                "timeout grandchild was not started"
+            );
             thread::sleep(Duration::from_millis(25));
         }
         let child_pid: u32 = fs::read_to_string(&pid_file)
@@ -1301,7 +1337,10 @@ mod tests {
         while process_is_alive(child_pid) && Instant::now() < child_deadline {
             thread::sleep(Duration::from_millis(50));
         }
-        assert!(!process_is_alive(child_pid), "timeout left a child process alive");
+        assert!(
+            !process_is_alive(child_pid),
+            "timeout left a child process alive"
+        );
     }
 
     #[test]
@@ -1310,11 +1349,18 @@ mod tests {
         let pid_file = directory.path().join("drop-grandchild.pid");
         let supervisor = SidecarSupervisor::default();
         let task = supervisor
-            .start_process(fake_process_spec("drop-tree", Duration::from_secs(30), Some(&pid_file)))
+            .start_process(fake_process_spec(
+                "drop-tree",
+                Duration::from_secs(30),
+                Some(&pid_file),
+            ))
             .expect("start shutdown process tree");
         let deadline = Instant::now() + Duration::from_secs(5);
         while !pid_file.is_file() {
-            assert!(Instant::now() < deadline, "shutdown grandchild was not started");
+            assert!(
+                Instant::now() < deadline,
+                "shutdown grandchild was not started"
+            );
             thread::sleep(Duration::from_millis(25));
         }
         let child_pid: u32 = fs::read_to_string(&pid_file)
@@ -1331,8 +1377,14 @@ mod tests {
         {
             thread::sleep(Duration::from_millis(50));
         }
-        assert!(!process_is_alive(parent_pid), "application shutdown left sidecar alive");
-        assert!(!process_is_alive(child_pid), "application shutdown left grandchild alive");
+        assert!(
+            !process_is_alive(parent_pid),
+            "application shutdown left sidecar alive"
+        );
+        assert!(
+            !process_is_alive(child_pid),
+            "application shutdown left grandchild alive"
+        );
     }
 
     #[test]
@@ -1341,11 +1393,18 @@ mod tests {
         let pid_file = directory.path().join("grandchild.pid");
         let supervisor = SidecarSupervisor::default();
         let task = supervisor
-            .start_process(fake_process_spec("tree", Duration::from_secs(30), Some(&pid_file)))
+            .start_process(fake_process_spec(
+                "tree",
+                Duration::from_secs(30),
+                Some(&pid_file),
+            ))
             .expect("start process tree");
         let deadline = Instant::now() + Duration::from_secs(5);
         while !pid_file.is_file() {
-            assert!(Instant::now() < deadline, "fake child process was not started");
+            assert!(
+                Instant::now() < deadline,
+                "fake child process was not started"
+            );
             thread::sleep(Duration::from_millis(25));
         }
         let child_pid: u32 = fs::read_to_string(&pid_file)
@@ -1353,7 +1412,9 @@ mod tests {
             .parse()
             .expect("parse child pid");
 
-        supervisor.cancel(&task.task_id).expect("cancel process tree");
+        supervisor
+            .cancel(&task.task_id)
+            .expect("cancel process tree");
         let finished = wait_for_terminal(&supervisor, &task.task_id);
         assert_eq!(finished.state, SupervisorState::Stopped);
         assert!(!process_is_alive(task.pid.expect("sidecar pid")));
@@ -1361,7 +1422,10 @@ mod tests {
         while process_is_alive(child_pid) && Instant::now() < child_deadline {
             thread::sleep(Duration::from_millis(50));
         }
-        assert!(!process_is_alive(child_pid), "sidecar grandchild remained alive");
+        assert!(
+            !process_is_alive(child_pid),
+            "sidecar grandchild remained alive"
+        );
     }
 }
 
