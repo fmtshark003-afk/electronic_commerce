@@ -5,6 +5,7 @@ description = "Local-first desktop commerce workbench"
 authors = ["electronic-commerce-workbench contributors"]
 edition = "2024"
 rust-version = "1.92"
+publish = false
 
 [lib]
 name = "electronic_commerce_workbench_lib"
