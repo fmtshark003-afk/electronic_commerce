@@ -1,0 +1,74 @@
+# G3 — Third-party license and SBOM inventory
+
+Date: 2026-12-08  
+Status: **IN PROGRESS — release gate blocked by bundled FFmpeg license**
+
+## Scope and pinned source revisions
+
+| Component | Pinned source | Declared project license | Lock / inventory source |
+|---|---|---|---|
+| Desktop host | Current work branch | Host project license is not inferred from dependency licenses | `package-lock.json`, `src-tauri/Cargo.lock` |
+| social-auto-upload | `dreammis/social-auto-upload@ea113097bd14956975129f0008ecccd221d02218` | MIT | Upstream `uv.lock`, nested `utils/article_renderer/package-lock.json` |
+| douyin-downloader | `jiji262/douyin-downloader@d3a7562b0eb464d32f6edc2f94055ae08bc74dae` | MIT | A lock is generated with pinned uv 0.13.13 and its SHA-256 is retained in the CI artifact |
+| imageio-ffmpeg | `0.8.1` in the pinned downloader dependency graph | Python wrapper declares BSD-2-Clause | The wheel also carries a platform-specific FFmpeg executable; audit the executable separately |
+
+The supply-chain workflow creates CycloneDX JSON SBOMs for the desktop host and each upstream component, captures Python license texts, audits npm lock metadata, and runs cargo-deny against the Rust dependency graph. It pins Syft 1.57.2, cargo-deny 0.22.3, pip-licenses 6.0.1, and uv 0.13.13.
+
+## social-auto-upload notices that must ship if its renderer is distributed
+
+The pinned upstream source is MIT-licensed. Its nested article renderer has additional notices:
+
+- `utils/article_renderer/BAOYU-LICENSE` — MIT license for the baoyu-md component.
+- `utils/article_renderer/DOOCS-LICENSE` — WTFPL license for adapted doocs/md code.
+- `utils/article_renderer/NOTICE.md` — explains the source and attribution relationship.
+
+The npm lock file does not declare a license string for `baoyu-md@0.1.1`; the inventory therefore applies a documented clarification based on the two upstream license files. Do not remove or rewrite these notices during packaging.
+
+The nested renderer lock also contains `slick@1.12.2`, whose lock metadata declares MIT with a Mootools license URL. This is recorded as MIT in the npm clarification report.
+
+## Critical finding: imageio-ffmpeg is not just a BSD Python wrapper
+
+The pinned downloader's Python project depends on `imageio-ffmpeg`. The Python package itself declares BSD-2-Clause, but its platform wheels contain an FFmpeg executable. The wrapper's own source manifest at `imageio/imageio-ffmpeg@26277bb102b64c42d939c3a550301edbe2c81921` identifies these sources:
+
+| Target | FFmpeg binary source in imageio-ffmpeg 0.8.1 | Current status |
+|---|---|---|
+| Windows x64 | GyanD/codexffmpeg 9.0.2 essentials build | **GPLv3 build — blocked for the closed-source installer** |
+| macOS Intel | evermeet.cx 9.0.2 | GPG signature is pinned, but the exact license/build flags must be captured from the installed binary |
+| macOS ARM64 | osxexperts.net FFmpeg 9.0 | Upstream manifest says no published checksum; exact license/build flags must be captured |
+| Linux x64 / ARM64 | BtbN GPL builds | GPL; not a target desktop platform |
+| Windows ARM64 | BtbN GPL build | GPL; not a target desktop platform |
+
+Evidence:
+- imageio-ffmpeg pinned binary manifest: https://github.com/imageio/imageio-ffmpeg/blob/26277bb102b64c42d939c3a550301edbe2c81921/tools/ffmpeg-sources.json
+- imageio-ffmpeg source documentation: https://github.com/imageio/imageio-ffmpeg/tree/26277bb102b64c42d939c3a550301edbe2c81921
+- Gyan's FFmpeg build page states that its static Windows builds are GPLv3: https://www.gyan.dev/ffmpeg/builds/
+- PyPI confirms that the imageio-ffmpeg platform wheels contain the FFmpeg executable: https://pypi.org/project/imageio-ffmpeg/0.8.1/
+
+The Windows x64 target therefore cannot pass a permissive-only redistribution gate with the current binary. A BSD license on the Python wrapper does not change the license of the bundled FFmpeg executable. The macOS binaries are also not approved until their actual `ffmpeg -L` output and `ffmpeg -buildconf` are recorded.
+
+### Required remediation
+
+1. Do not bundle the current imageio-ffmpeg binary in a proprietary installer.
+2. Keep transcription/audio extraction out of the default downloadable feature set until a compliant runtime is selected.
+3. Preferred path: remove imageio-ffmpeg from the downloader's default dependency set and make FFmpeg a user-provided/system executable for the optional transcription feature, or build and verify a separate LGPL-only FFmpeg runtime with corresponding source and notice materials.
+4. Re-run the platform license matrix after the change. Do not mark G3 complete based on the Python package metadata alone.
+
+## Chromium / Patchright
+
+The social-auto-upload adapter installs Chromium through Patchright for browser login. The SBOM workflow inventories the downloaded browser payload. Before shipping Chromium inside an installer, copy its `LICENSE` and `LICENSES.chromium.html` third-party notice bundle into the product's third-party notices directory and retain the browser version and download provenance.
+
+## Policy
+
+- Unknown, GPL, AGPL, LGPL, SSPL, EUPL, MPL, CDDL, or proprietary licenses are not silently accepted into the closed-source installer.
+- Build-only dependencies are inventoried separately from runtime dependencies. Their presence in a developer lock file does not mean they are shipped in the installer.
+- Dual-license expressions are reviewed as expressions; a permissive choice must be documented rather than inferred from a package name.
+- Preserve original license and NOTICE files. Do not remove upstream attribution when removing source-control branding.
+- The CI inventory is evidence, not a substitute for legal review of the final installer payload.
+
+## G3 exit criteria
+
+- [ ] Desktop, Python, Rust, npm, Chromium and FFmpeg payloads have separate, reproducible SBOM evidence.
+- [ ] No unknown or prohibited license remains in the shipped runtime payload.
+- [ ] All required LICENSE, NOTICE and corresponding-source materials are included in the distribution.
+- [ ] FFmpeg target binaries are either removed, replaced with a compliant build, or the product licensing model is explicitly changed and approved.
+- [ ] Windows x64, macOS Intel and macOS ARM64 license matrix passes.
