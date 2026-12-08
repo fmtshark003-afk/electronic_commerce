@@ -741,7 +741,13 @@ fn monitor_process(
     let process_succeeded = exit_status.as_ref().is_some_and(|status| status.success());
     let platform_status = match operation {
         Operation::Login if process_succeeded => Some("login_flow_completed_check_required".to_string()),
-        Operation::Check => parse_check_status(&output_preview).map(str::to_string),
+        Operation::Check if process_succeeded && parse_check_status(&output_preview) == Some("authenticated") => {
+            Some("authenticated".to_string())
+        }
+        Operation::Check if parse_check_status(&output_preview) == Some("unknown") || process_succeeded => {
+            Some("unknown".to_string())
+        }
+        Operation::Check => None,
         _ => None,
     };
 
