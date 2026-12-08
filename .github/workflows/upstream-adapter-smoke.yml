@@ -163,9 +163,8 @@ jobs:
       - name: Verify isolated per-account session config override
         shell: bash
         working-directory: .upstream/social-auto-upload
-        env:
-          SAU_SESSION_TEST_ROOT: \${{ runner.temp }}/sau-session-isolation
         run: |
+          export SAU_SESSION_TEST_ROOT="$RUNNER_TEMP/sau-session-isolation"
           if [ -f .venv/Scripts/python.exe ]; then PYTHON=.venv/Scripts/python.exe; else PYTHON=.venv/bin/python; fi
           "$PYTHON" - <<'PY'
           import json
