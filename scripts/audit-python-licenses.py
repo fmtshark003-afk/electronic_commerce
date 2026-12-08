@@ -21,6 +21,7 @@ FORBIDDEN = {
 }
 CLARIFICATIONS = {
     "loguru@0.7.3": ("MIT", "Upstream Delgan/loguru 0.7.3 LICENSE file"),
+    "pycryptodomex@3.24.2": ("BSD-2-Clause AND Unlicense", "Upstream PyCryptodome LICENSE.rst: public-domain PyCrypto code plus BSD 2-Clause direct contributions"),
     "opencv-python@4.13.0.92": ("MIT AND Apache-2.0", "Wheel contains MIT wrapper license and Apache-2.0 OpenCV license text"),
     "qrcode@8.2": ("BSD-3-Clause", "Upstream lincolnloop/python-qrcode v8.2 LICENSE file"),
     "segno@1.6.6": ("BSD-3-Clause", "pip-licenses bundled BSD 3-Clause license text"),
