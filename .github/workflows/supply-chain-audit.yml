@@ -90,7 +90,7 @@ jobs:
         run: cargo deny check licenses
 
       - name: Install pinned cargo-about
-        run: cargo install cargo-about --version 0.9.3 --locked
+        run: cargo install cargo-about --version 0.9.3 --locked --features cli
 
       - name: Generate complete Rust third-party license bundle
         working-directory: src-tauri
