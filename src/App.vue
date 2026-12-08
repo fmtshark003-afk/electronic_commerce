@@ -647,7 +647,7 @@ const pageDescriptions: Record<string, { title: string; description: string; sta
   },
   publishing: {
     title: "内容发布",
-    description: "先验证上游浏览器发布适配器。每次执行前由你确认账号、素材和文案；官方开放平台权限另行核实。",
+    description: "先验证抖音浏览器发布适配器；小红书签名服务尚未接入。每次执行前由你确认账号、素材和文案。",
     status: "P1 · 上游适配器验证中",
   },
   settings: {
@@ -856,7 +856,7 @@ onMounted(async () => {
               <div class="workflow-icon publish-icon">↗</div>
               <div class="workflow-meta"><span>04 / 内容发布</span><span class="status-pill muted">适配器验证中</span></div>
               <h3>内容发布</h3>
-              <p>先验证可控的浏览器发布流程；官方开放平台权限另行核实。</p>
+              <p>先验证抖音浏览器发布流程；小红书适配器暂未开放。</p>
               <span class="card-link">查看发布流程 <b>→</b></span>
             </button>
           </div>
