@@ -7,7 +7,7 @@ concurrency:
 on:
   push:
     branches:
-      - work/adapter-first-realignment
+      - main
     paths:
       - ".github/workflows/upstream-adapter-smoke.yml"
       - "docs/adapter-first-realignment-2026-12-07.md"
