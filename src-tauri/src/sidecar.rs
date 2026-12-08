@@ -353,7 +353,15 @@ fn sha256_file(path: &Path) -> Result<String, String> {
         }
         hasher.update(&buffer[..count]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    let digest = hasher.finalize();
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(digest.len() * 2);
+    for byte in digest.iter() {
+        let value = *byte;
+        encoded.push(HEX[(value >> 4) as usize] as char);
+        encoded.push(HEX[(value & 0x0f) as usize] as char);
+    }
+    Ok(encoded)
 }
 
 fn ensure_private_subdirectory(parent: &Path, name: &str) -> Result<PathBuf, String> {
