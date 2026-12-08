@@ -153,7 +153,7 @@ jobs:
         run: |
           uv pip install --python .venv/bin/python "pip-licenses==6.0.1"
           .venv/bin/pip-licenses --from=all --format=json --with-license-file --with-notice-file --with-urls --output-file ../../artifacts/social-auto-upload-python-licenses.json
-          .venv/bin/pip-licenses --from=all --partial-match --fail-on="GPL;AGPL;LGPL;SSPL;EUPL;CDDL;UNKNOWN;UNLICENSED;Proprietary" --format=plain
+          python ../../scripts/audit-python-licenses.py ../../artifacts/social-auto-upload-python-licenses.json --output ../../artifacts/social-auto-upload-python-license-audit.json
 
       - name: Fetch pinned Douyin downloader source
         shell: bash
@@ -186,7 +186,7 @@ jobs:
         run: |
           uv pip install --python .venv/bin/python "pip-licenses==6.0.1"
           .venv/bin/pip-licenses --from=all --format=json --with-license-file --with-notice-file --with-urls --output-file ../../artifacts/douyin-downloader-python-licenses.json
-          .venv/bin/pip-licenses --from=all --partial-match --fail-on="GPL;AGPL;LGPL;SSPL;EUPL;CDDL;UNKNOWN;UNLICENSED;Proprietary" --format=plain
+          python ../../scripts/audit-python-licenses.py ../../artifacts/douyin-downloader-python-licenses.json --output ../../artifacts/douyin-downloader-python-license-audit.json
 
       - name: Audit production npm dependency licenses
         run: |
