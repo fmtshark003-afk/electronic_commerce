@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { parseTaobaoItem, type TaobaoItem } from "./domain/taobao-item.mjs";
@@ -60,6 +60,27 @@ type CollectionTask = {
   requiresRightsConfirmation: boolean;
 };
 type CollectionTaskPage = { tasks: CollectionTask[]; total: number; limit: number; offset: number };
+type SidecarRuntimeStatus = {
+  available: boolean;
+  adapter: string;
+  upstreamCommit: string;
+  pythonVersion: string | null;
+  browserVersion: string | null;
+  reason: string | null;
+};
+type SidecarTaskSnapshot = {
+  taskId: string;
+  accountAlias: string;
+  operation: string;
+  state: "stopped" | "starting" | "ready" | "running" | "stopping" | "failed";
+  pid: number | null;
+  startedAtMs: number;
+  finishedAtMs: number | null;
+  exitCode: number | null;
+  platformStatus: string | null;
+  message: string;
+  outputPreview: string;
+};
 
 
 type NavItem = {
@@ -136,6 +157,16 @@ const collectionTaskPageNumber = computed(
 const collectionTaskPageCount = computed(
   () => Math.max(1, Math.ceil(collectionTaskTotal.value / collectionTaskPageSize)),
 );
+const douyinAccountAlias = ref("creator");
+const douyinRuntime = ref<SidecarRuntimeStatus | null>(null);
+const douyinSidecarTask = ref<SidecarTaskSnapshot | null>(null);
+const douyinSidecarBusy = ref(false);
+const douyinSidecarMessage = ref("");
+const douyinSidecarError = ref("");
+const douyinSidecarTaskActive = computed(
+  () => !!douyinSidecarTask.value && ["starting", "running", "stopping"].includes(douyinSidecarTask.value.state),
+);
+let douyinPollTimer: number | null = null;
 
 
 function requestTaobaoMediaDownload(media: TaobaoReviewMedia) {
@@ -211,9 +242,150 @@ async function loadTaobaoArchivedAssets() {
   }
 }
 
+function stopDouyinTaskPolling() {
+  if (douyinPollTimer !== null) {
+    window.clearInterval(douyinPollTimer);
+    douyinPollTimer = null;
+  }
+}
+
+function startDouyinTaskPolling() {
+  if (douyinPollTimer !== null) return;
+  douyinPollTimer = window.setInterval(() => {
+    void refreshDouyinSidecarTask();
+  }, 1000);
+}
+
+async function refreshDouyinRuntime() {
+  if (!isDesktop.value) return;
+  try {
+    douyinRuntime.value = await invoke<SidecarRuntimeStatus>("get_douyin_runtime_status");
+  } catch {
+    douyinRuntime.value = {
+      available: false,
+      adapter: "social-auto-upload",
+      upstreamCommit: "",
+      pythonVersion: null,
+      browserVersion: null,
+      reason: "无法读取内置抖音运行环境状态。",
+    };
+  }
+}
+
+async function refreshDouyinSidecarTask() {
+  if (!isDesktop.value) return;
+  try {
+    douyinSidecarTask.value = await invoke<SidecarTaskSnapshot | null>("get_douyin_sidecar_task_status");
+    if (douyinSidecarTaskActive.value) startDouyinTaskPolling();
+    else stopDouyinTaskPolling();
+  } catch {
+    douyinSidecarError.value = "无法读取抖音任务状态。";
+    stopDouyinTaskPolling();
+  }
+}
+
+function douyinTaskStateLabel(state: SidecarTaskSnapshot["state"]) {
+  const labels: Record<SidecarTaskSnapshot["state"], string> = {
+    stopped: "已停止",
+    starting: "正在启动",
+    ready: "任务结束",
+    running: "运行中",
+    stopping: "正在停止",
+    failed: "执行失败",
+  };
+  return labels[state];
+}
+
+function douyinPlatformStatusLabel(status: string | null) {
+  const labels: Record<string, string> = {
+    authenticated: "登录有效",
+    not_authenticated: "未登录或登录已失效",
+    login_flow_completed_check_required: "登录流程已结束，待检查",
+  };
+  return status ? labels[status] ?? "结果待确认" : "尚无平台状态结论";
+}
+
+function sidecarErrorMessage(error: unknown) {
+  return error instanceof Error
+    ? error.message
+    : typeof error === "string"
+      ? error
+      : "抖音任务未能启动，请检查运行环境后重试。";
+}
+
+async function startDouyinLogin() {
+  if (
+    !isDesktop.value ||
+    !douyinRuntime.value?.available ||
+    !douyinAccountAlias.value.trim() ||
+    douyinSidecarBusy.value ||
+    douyinSidecarTaskActive.value
+  ) return;
+
+  douyinSidecarBusy.value = true;
+  douyinSidecarError.value = "";
+  douyinSidecarMessage.value = "";
+  try {
+    douyinSidecarTask.value = await invoke<SidecarTaskSnapshot>("start_douyin_login", {
+      accountAlias: douyinAccountAlias.value.trim(),
+    });
+    douyinSidecarMessage.value = "已由你主动启动登录流程。请在弹出的浏览器中完成扫码或验证，结束后再检查登录状态。";
+    startDouyinTaskPolling();
+  } catch (error) {
+    douyinSidecarError.value = sidecarErrorMessage(error);
+  } finally {
+    douyinSidecarBusy.value = false;
+  }
+}
+
+async function checkDouyinLogin() {
+  if (
+    !isDesktop.value ||
+    !douyinRuntime.value?.available ||
+    !douyinAccountAlias.value.trim() ||
+    douyinSidecarBusy.value ||
+    douyinSidecarTaskActive.value
+  ) return;
+
+  douyinSidecarBusy.value = true;
+  douyinSidecarError.value = "";
+  douyinSidecarMessage.value = "";
+  try {
+    douyinSidecarTask.value = await invoke<SidecarTaskSnapshot>("check_douyin_login", {
+      accountAlias: douyinAccountAlias.value.trim(),
+    });
+    douyinSidecarMessage.value = "登录状态检查已启动。只有上游返回明确 valid / invalid 才会显示登录结论。";
+    startDouyinTaskPolling();
+  } catch (error) {
+    douyinSidecarError.value = sidecarErrorMessage(error);
+  } finally {
+    douyinSidecarBusy.value = false;
+  }
+}
+
+async function cancelDouyinTask() {
+  const task = douyinSidecarTask.value;
+  if (!task || !douyinSidecarTaskActive.value || douyinSidecarBusy.value) return;
+  douyinSidecarBusy.value = true;
+  douyinSidecarError.value = "";
+  try {
+    douyinSidecarTask.value = await invoke<SidecarTaskSnapshot>("cancel_douyin_sidecar_task", {
+      taskId: task.taskId,
+    });
+    startDouyinTaskPolling();
+  } catch (error) {
+    douyinSidecarError.value = sidecarErrorMessage(error);
+  } finally {
+    douyinSidecarBusy.value = false;
+  }
+}
+
 function selectPage(pageId: string) {
   selected.value = pageId;
-  if (pageId === "tasks") {
+  if (pageId === "publishing") {
+    void refreshDouyinRuntime();
+    void refreshDouyinSidecarTask();
+  } else if (pageId === "tasks") {
     void loadCollectionTasks(true);
   } else if (pageId === "assets") {
     void loadTaobaoArchivedAssets();
@@ -305,6 +477,8 @@ async function saveTaobaoCredentials() {
     taobaoAppSecret.value = "";
     taobaoCredentialMessage.value = "凭证已保存到本机系统安全凭证库。";
     await refreshTaobaoCredentials();
+    await refreshDouyinRuntime();
+    await refreshDouyinSidecarTask();
   } catch {
     taobaoCredentialMessage.value = "保存未完整完成。请重新检查三项配置状态后再试。";
     await refreshTaobaoCredentials();
@@ -722,6 +896,10 @@ onMounted(async () => {
     databaseStatus.value = "本地数据库不可用";
   }
 });
+
+onUnmounted(() => {
+  stopDouyinTaskPolling();
+});
 </script>
 
 <template>
@@ -1120,6 +1298,121 @@ onMounted(async () => {
             <span>{{ collectionTaskPageNumber }} / {{ collectionTaskPageCount }}</span>
             <button class="secondary-button" type="button" :disabled="collectionTasksBusy || collectionTaskPageNumber >= collectionTaskPageCount" @click="changeCollectionTaskPage(1)">下一页</button>
           </div>
+        </section>
+      </div>
+
+      <div v-else-if="selected === 'publishing'" class="page-content subpage-content">
+        <div class="subpage-heading">
+          <div class="eyebrow">DOUYIN ADAPTER · POC</div>
+          <h1>抖音账号</h1>
+          <p>先完成账号登录与状态检查。当前没有开放自动发布；只有平台侧结果核验能力通过后，才会开放发布操作。</p>
+        </div>
+        <section class="workspace-settings-card">
+          <div class="workspace-settings-header">
+            <div>
+              <h2>内置运行环境</h2>
+              <p>Python、social-auto-upload 和 Patchright Chromium 必须来自安装包内经过校验的运行时，不会调用电脑上任意 PATH 中的 Python。</p>
+            </div>
+            <span class="status-pill" :class="douyinRuntime?.available ? 'current' : 'muted'">
+              {{ douyinRuntime?.available ? "运行环境已验证" : "运行环境未就绪" }}
+            </span>
+          </div>
+          <div v-if="douyinRuntime?.available" class="taobao-result" role="status">
+            <strong>运行时版本</strong>
+            <span>Python {{ douyinRuntime.pythonVersion }} · {{ douyinRuntime.browserVersion }}</span>
+            <code>上游版本：{{ douyinRuntime.upstreamCommit }}</code>
+          </div>
+          <p v-else class="workspace-warning" role="status">
+            {{ douyinRuntime?.reason || "请在桌面客户端检查内置运行环境。" }}
+          </p>
+          <div class="workspace-actions">
+            <button class="secondary-button" type="button" :disabled="!isDesktop" @click="refreshDouyinRuntime">
+              重新检查运行环境
+            </button>
+          </div>
+        </section>
+
+        <section class="workspace-settings-card">
+          <div class="workspace-settings-header">
+            <div>
+              <h2>账号登录与检查</h2>
+              <p>登录由你主动发起，浏览器以可见模式打开。账号 Cookie 只保存在该账号的本机私有目录，不会回传到界面或日志。</p>
+            </div>
+            <span class="status-pill" :class="douyinSidecarTask?.platformStatus === 'authenticated' ? 'current' : 'muted'">
+              {{ douyinPlatformStatusLabel(douyinSidecarTask?.platformStatus ?? null) }}
+            </span>
+          </div>
+          <label for="douyin-account-alias">本地账号别名</label>
+          <input
+            id="douyin-account-alias"
+            v-model="douyinAccountAlias"
+            type="text"
+            maxlength="48"
+            autocomplete="off"
+            placeholder="例如 creator 或 shop-a"
+            :disabled="douyinSidecarTaskActive || douyinSidecarBusy"
+          />
+          <p class="taobao-connection-note">别名仅用于区分本机账号目录，请勿填写手机号、真实姓名或其他个人身份信息。每个别名对应独立登录态。</p>
+          <div class="workspace-actions">
+            <button
+              class="back-button"
+              type="button"
+              :disabled="!isDesktop || !douyinRuntime?.available || !douyinAccountAlias.trim() || douyinSidecarBusy || douyinSidecarTaskActive"
+              @click="startDouyinLogin"
+            >
+              {{ douyinSidecarBusy ? "正在处理..." : "登录抖音账号" }}
+            </button>
+            <button
+              class="secondary-button"
+              type="button"
+              :disabled="!isDesktop || !douyinRuntime?.available || !douyinAccountAlias.trim() || douyinSidecarBusy || douyinSidecarTaskActive"
+              @click="checkDouyinLogin"
+            >
+              检查登录状态
+            </button>
+            <button
+              class="secondary-button"
+              type="button"
+              :disabled="!isDesktop || douyinSidecarBusy"
+              @click="refreshDouyinSidecarTask"
+            >
+              刷新任务
+            </button>
+            <button
+              v-if="douyinSidecarTaskActive"
+              class="secondary-button"
+              type="button"
+              :disabled="douyinSidecarBusy"
+              @click="cancelDouyinTask"
+            >
+              停止任务
+            </button>
+          </div>
+          <p v-if="douyinSidecarMessage" class="workspace-message" role="status">{{ douyinSidecarMessage }}</p>
+          <p v-if="douyinSidecarError" class="workspace-warning" role="alert">{{ douyinSidecarError }}</p>
+        </section>
+
+        <section v-if="douyinSidecarTask" class="workspace-settings-card">
+          <div class="workspace-settings-header">
+            <div>
+              <h2>最近一次任务</h2>
+              <p>{{ douyinSidecarTask.operation }} · 账号 {{ douyinSidecarTask.accountAlias }}</p>
+            </div>
+            <span class="status-pill" :class="douyinSidecarTask.state === 'ready' ? 'current' : douyinSidecarTask.state === 'failed' ? 'muted' : 'muted'">
+              {{ douyinTaskStateLabel(douyinSidecarTask.state) }}
+            </span>
+          </div>
+          <p>{{ douyinSidecarTask.message }}</p>
+          <p v-if="douyinSidecarTask.exitCode !== null" class="taobao-connection-note">
+            进程退出码：{{ douyinSidecarTask.exitCode }} · {{ douyinPlatformStatusLabel(douyinSidecarTask.platformStatus) }}
+          </p>
+          <pre v-if="douyinSidecarTask.outputPreview" class="module-placeholder">{{ douyinSidecarTask.outputPreview }}</pre>
+        </section>
+
+        <section class="workspace-settings-card">
+          <h2>当前开放范围</h2>
+          <p>本阶段只提供抖音登录与只读状态检查。发布、自动重试和批量代发均未开放，避免在无法核验平台最终作品状态时误报成功或重复提交。</p>
+          <p class="workspace-warning">小红书继续关闭：其上游签名服务尚未完成隔离和验收。不得通过固定 localhost 端口或旧 Web 后端绕过此限制。</p>
         </section>
       </div>
 
