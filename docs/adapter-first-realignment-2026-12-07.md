@@ -249,6 +249,7 @@ At the pinned `social-auto-upload` revision:
 - `conf.example.py` defaults this endpoint to `http://127.0.0.1:11901`.
 - The pinned CLI package does not start or ship a matching signing service. The repository's `sau_backend.py` is a separate legacy Flask web backend bound to `0.0.0.0:5409`; it does not provide the required `/sign` route.
 - A `sign_local` browser-based helper exists in the upstream module, but it has not been accepted as a substitute: its session handling, lifecycle, rate, stability and platform-policy implications still require tests.
+- The Tauri session-preparation command now fails closed for `xiaohongshu` and the generated config sets `XHS_SERVER = \"\"`; it will not send account cookies to an unrelated process listening on the old fixed localhost port.
 
 Therefore, **do not advertise Xiaohongshu publishing as available**. The first real adapter POC should be Douyin login/check only; Xiaohongshu remains blocked until a supported, isolated signer is implemented and tested. Do not start the legacy web backend on `0.0.0.0` as a workaround.
 
