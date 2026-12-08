@@ -25,6 +25,8 @@ Pinned upstream: `jiji262/douyin-downloader@d3a7562b0eb464d32f6edc2f94055ae08bc7
 
 - `douyin-downloader/LICENSE`: upstream MIT license.
 - The upstream dependency graph includes `imageio-ffmpeg==0.8.1`; its Python wrapper declares BSD-2-Clause, but its bundled FFmpeg binaries were measured as GPL on Windows x64, macOS Intel and macOS ARM64.
+- The graph also includes `gmssl==3.2.2`; PyPI declares only generic BSD and the installed package provides no license text. Its exact BSD variant is not accepted without primary evidence.
+- `pycryptodomex==3.24.2` is recorded as BSD-2-Clause plus Unlicense/public-domain code; its upstream `LICENSE.rst` is preserved as `douyin-downloader/PYCRYPTODOMEX-LICENSE.rst`.
 - Do not include the downloader or its FFmpeg binary in a proprietary installer until the GPL binary is removed/replaced and the full dependency graph is re-audited.
 
 ## Release rule
