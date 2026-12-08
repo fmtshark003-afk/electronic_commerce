@@ -356,7 +356,7 @@ async function checkDouyinLogin() {
     douyinSidecarTask.value = await invoke<SidecarTaskSnapshot>("check_douyin_login", {
       accountAlias: douyinAccountAlias.value.trim(),
     });
-    douyinSidecarMessage.value = "登录状态检查已启动。只有上游返回明确 valid / invalid 才会显示登录结论。";
+    douyinSidecarMessage.value = "登录状态检查已启动。只有上游明确返回 valid 且进程正常退出才显示登录有效；invalid 或网络异常均按未知处理。";
     startDouyinTaskPolling();
   } catch (error) {
     douyinSidecarError.value = sidecarErrorMessage(error);
