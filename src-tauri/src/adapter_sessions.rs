@@ -215,19 +215,20 @@ fn apply_windows_acl(path: &Path, recursive: bool) -> io::Result<()> {
         Ok(sid.to_string())
     }
 
-    fn run_icacls(path: &Path, args: &[&str], sid: &str) -> io::Result<()> {
+    fn run_icacls(path: &Path, recursive: bool, sid: &str) -> io::Result<()> {
         let mut command = Command::new(system_tool("icacls.exe")?);
-        command.arg(path);
-        for arg in args {
-            command.arg(arg);
-        }
-        let current = format!("*{sid}:(OI)(CI)F");
-        let system = "*S-1-5-18:(OI)(CI)F";
-        let administrators = "*S-1-5-32-544:(OI)(CI)F";
         command
-            .arg(current)
-            .arg(system)
-            .arg(administrators);
+            .arg(path)
+            .arg("/inheritance:r")
+            .arg("/grant:r")
+            .arg(format!("*{sid}:(OI)(CI)F"))
+            .arg("*S-1-5-18:(OI)(CI)F")
+            .arg("*S-1-5-32-544:(OI)(CI)F");
+        if recursive {
+            command.args(["/t", "/c", "/q"]);
+        } else {
+            command.arg("/q");
+        }
         let output = command.output()?;
         if !output.status.success() {
             return Err(io::Error::other("unable to apply private Windows ACL"));
@@ -236,25 +237,19 @@ fn apply_windows_acl(path: &Path, recursive: bool) -> io::Result<()> {
     }
 
     let sid = current_user_sid()?;
-    let reset_args: Vec<&str> = if recursive {
-        vec!["/reset", "/t", "/c", "/q"]
+    let mut reset = Command::new(system_tool("icacls.exe")?);
+    reset.arg(path).arg("/reset");
+    if recursive {
+        reset.args(["/t", "/c", "/q"]);
     } else {
-        vec!["/reset", "/q"]
-    };
-    let reset = Command::new(system_tool("icacls.exe")?)
-        .arg(path)
-        .args(reset_args)
-        .output()?;
-    if !reset.status.success() {
+        reset.arg("/q");
+    }
+    let output = reset.output()?;
+    if !output.status.success() {
         return Err(io::Error::other("unable to reset Windows ACL"));
     }
 
-    let grant_args: Vec<&str> = if recursive {
-        vec!["/inheritance:r", "/grant:r", "/t", "/c", "/q"]
-    } else {
-        vec!["/inheritance:r", "/grant:r", "/q"]
-    };
-    run_icacls(path, &grant_args, &sid)
+    run_icacls(path, recursive, &sid)
 }
 
 fn write_upstream_config(config_dir: &Path, session_dir: &Path) -> io::Result<()> {
