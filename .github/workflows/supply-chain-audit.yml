@@ -3,7 +3,7 @@ name: supply-chain-audit
 on:
   push:
     branches:
-      - work/adapter-first-realignment
+      - main
     paths:
       - ".github/workflows/supply-chain-audit.yml"
       - ".github/workflows/upstream-adapter-smoke.yml"
