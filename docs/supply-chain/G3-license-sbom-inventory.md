@@ -32,9 +32,9 @@ The pinned downloader's Python project depends on `imageio-ffmpeg`. The Python p
 
 | Target | FFmpeg binary source in imageio-ffmpeg 0.8.1 | Current status |
 |---|---|---|
-| Windows x64 | GyanD/codexffmpeg 9.0.2 essentials build | **GPLv3 build — blocked for the closed-source installer** |
-| macOS Intel | evermeet.cx 9.0.2 | GPG signature is pinned, but the exact license/build flags must be captured from the installed binary |
-| macOS ARM64 | osxexperts.net FFmpeg 9.0 | Upstream manifest says no published checksum; exact license/build flags must be captured |
+| Windows x64 | GyanD/codexffmpeg 9.0.2 essentials build | **Observed GPLv3 — blocked for the closed-source installer** |
+| macOS Intel | evermeet.cx FFmpeg 9.0.2 | **Observed GPLv3 — blocked for the closed-source installer** |
+| macOS ARM64 | osxexperts.net FFmpeg 9.0 | **Observed GPLv2-or-later — blocked for the closed-source installer** |
 | Linux x64 / ARM64 | BtbN GPL builds | GPL; not a target desktop platform |
 | Windows ARM64 | BtbN GPL build | GPL; not a target desktop platform |
 
@@ -44,7 +44,7 @@ Evidence:
 - Gyan's FFmpeg build page states that its static Windows builds are GPLv3: https://www.gyan.dev/ffmpeg/builds/
 - PyPI confirms that the imageio-ffmpeg platform wheels contain the FFmpeg executable: https://pypi.org/project/imageio-ffmpeg/0.8.1/
 
-The Windows x64 target therefore cannot pass a permissive-only redistribution gate with the current binary. A BSD license on the Python wrapper does not change the license of the bundled FFmpeg executable. The macOS binaries are also not approved until their actual `ffmpeg -L` output and `ffmpeg -buildconf` are recorded.
+The Windows x64, macOS Intel and macOS ARM64 target binaries have now all been executed in CI. Their actual `ffmpeg -L` and `ffmpeg -buildconf` output confirms GPL licensing on all three platforms. A BSD license on the Python wrapper does not change the license of the bundled FFmpeg executable. The platform evidence is retained in the `g3-ffmpeg-license-*` workflow artifacts.
 
 ### Required remediation
 
