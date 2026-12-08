@@ -647,22 +647,17 @@ impl SidecarSupervisor {
         };
 
         let weak_inner = Arc::downgrade(&self.inner);
-        let timeout = spec.timeout;
-        let operation = spec.operation;
-        thread::spawn(move || {
-            monitor_process(
-                weak_inner,
-                child,
-                pid,
-                task_id,
-                operation,
-                cancel,
-                timeout,
-                output,
-                stdout_reader,
-                stderr_reader,
-            );
-        });
+        let context = MonitorContext {
+            pid,
+            task_id,
+            operation: spec.operation,
+            cancel,
+            timeout: spec.timeout,
+            output,
+            stdout_reader,
+            stderr_reader,
+        };
+        thread::spawn(move || monitor_process(weak_inner, child, context));
 
         Ok(running)
     }
@@ -685,9 +680,7 @@ impl Drop for SidecarSupervisor {
     }
 }
 
-fn monitor_process(
-    weak_inner: Weak<Mutex<SupervisorInner>>,
-    mut child: Child,
+struct MonitorContext {
     pid: u32,
     task_id: String,
     operation: Operation,
@@ -696,7 +689,23 @@ fn monitor_process(
     output: Arc<Mutex<OutputBuffer>>,
     stdout_reader: Option<JoinHandle<()>>,
     stderr_reader: Option<JoinHandle<()>>,
+}
+
+fn monitor_process(
+    weak_inner: Weak<Mutex<SupervisorInner>>,
+    mut child: Child,
+    context: MonitorContext,
 ) {
+    let MonitorContext {
+        pid,
+        task_id,
+        operation,
+        cancel,
+        timeout,
+        output,
+        stdout_reader,
+        stderr_reader,
+    } = context;
     let started = Instant::now();
     let mut terminal_reason = None;
     let exit_status = loop {
@@ -912,7 +921,7 @@ fn redact_token(token: &str) -> String {
     if let Some(index) = token.find("https://").or_else(|| token.find("http://")) {
         let prefix = &token[..index];
         let url = &token[index..];
-        if let Some(query_index) = url.find(|character| character == '?' || character == '#') {
+        if let Some(query_index) = url.find(['?', '#']) {
             return format!("{prefix}{}?[查询参数已脱敏]", &url[..query_index]);
         }
     }
@@ -1040,6 +1049,47 @@ pub fn runtime_status(resource_dir: &Path) -> RuntimeStatus {
 }
 
 #[cfg(test)]
+fn process_is_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::raw::c_int;
+        unsafe extern "C" {
+            fn kill(pid: c_int, signal: c_int) -> c_int;
+        }
+        unsafe { kill(pid as c_int, 0) == 0 }
+    }
+
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        type Handle = *mut c_void;
+        unsafe extern "system" {
+            fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> Handle;
+            fn GetExitCodeProcess(process: Handle, exit_code: *mut u32) -> i32;
+            fn CloseHandle(object: Handle) -> i32;
+        }
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        const STILL_ACTIVE: u32 = 259;
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let mut exit_code = 0;
+            let success = GetExitCodeProcess(handle, &mut exit_code) != 0;
+            let _ = CloseHandle(handle);
+            success && exit_code == STILL_ACTIVE
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
@@ -1149,7 +1199,7 @@ mod tests {
         if mode == "tree" || mode == "timeout-tree" || mode == "drop-tree" {
             let executable = env::current_exe().expect("current test executable");
             let pid_file = env::var_os("ECW_FAKE_SIDECAR_CHILD_PID_FILE").expect("child pid file");
-            let child = Command::new(executable)
+            let mut child = Command::new(executable)
                 .args([
                     "--exact",
                     "sidecar::tests::fake_sidecar_child",
@@ -1162,6 +1212,12 @@ mod tests {
                 .spawn()
                 .expect("spawn fake grandchild");
             fs::write(pid_file, child.id().to_string()).expect("write grandchild pid");
+            loop {
+                if child.try_wait().expect("poll fake grandchild").is_some() {
+                    panic!("fake grandchild exited unexpectedly");
+                }
+                thread::sleep(Duration::from_secs(1));
+            }
         }
 
         if mode == "short" {
@@ -1459,46 +1515,5 @@ mod tests {
             !process_is_alive(child_pid),
             "sidecar grandchild remained alive"
         );
-    }
-}
-
-#[cfg(test)]
-fn process_is_alive(pid: u32) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::raw::c_int;
-        unsafe extern "C" {
-            fn kill(pid: c_int, signal: c_int) -> c_int;
-        }
-        unsafe { kill(pid as c_int, 0) == 0 }
-    }
-
-    #[cfg(windows)]
-    {
-        use std::ffi::c_void;
-        type Handle = *mut c_void;
-        unsafe extern "system" {
-            fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> Handle;
-            fn GetExitCodeProcess(process: Handle, exit_code: *mut u32) -> i32;
-            fn CloseHandle(object: Handle) -> i32;
-        }
-        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-        const STILL_ACTIVE: u32 = 259;
-        unsafe {
-            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if handle.is_null() {
-                return false;
-            }
-            let mut exit_code = 0;
-            let success = GetExitCodeProcess(handle, &mut exit_code) != 0;
-            let _ = CloseHandle(handle);
-            success && exit_code == STILL_ACTIVE
-        }
-    }
-
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = pid;
-        false
     }
 }
