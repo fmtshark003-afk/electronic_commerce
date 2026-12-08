@@ -5,12 +5,14 @@ mod file_store;
 mod local_data;
 mod logging;
 mod review_store;
+mod sidecar;
 mod taobao_item;
 mod taobao_media;
 mod taobao_reviews;
 mod top_signing;
 
 use serde::Serialize;
+use tauri::Manager;
 #[cfg(feature = "wdio")]
 use std::collections::HashMap;
 use std::fs::OpenOptions;
@@ -57,6 +59,57 @@ fn get_app_status() -> AppStatus {
 #[tauri::command]
 fn get_local_data_status(app: tauri::AppHandle) -> Result<local_data::LocalDataStatus, String> {
     local_data::initialize(&app)
+}
+
+#[tauri::command]
+fn get_douyin_runtime_status(app: tauri::AppHandle) -> sidecar::RuntimeStatus {
+    match app.path().resource_dir() {
+        Ok(resource_dir) => sidecar::runtime_status(&resource_dir),
+        Err(_) => sidecar::RuntimeStatus::unavailable("无法定位应用资源目录。"),
+    }
+}
+
+#[tauri::command]
+fn start_douyin_login(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, sidecar::SidecarSupervisor>,
+    account_alias: String,
+) -> Result<sidecar::SidecarTaskSnapshot, String> {
+    let local = local_data::initialize(&app)?;
+    let resource_dir = app
+        .path()
+        .resource_dir()
+        .map_err(|_| "无法定位应用资源目录。".to_string())?;
+    state.start_douyin_login(&resource_dir, Path::new(&local.app_data_dir), &account_alias)
+}
+
+#[tauri::command]
+fn check_douyin_login(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, sidecar::SidecarSupervisor>,
+    account_alias: String,
+) -> Result<sidecar::SidecarTaskSnapshot, String> {
+    let local = local_data::initialize(&app)?;
+    let resource_dir = app
+        .path()
+        .resource_dir()
+        .map_err(|_| "无法定位应用资源目录。".to_string())?;
+    state.start_douyin_check(&resource_dir, Path::new(&local.app_data_dir), &account_alias)
+}
+
+#[tauri::command]
+fn get_douyin_sidecar_task_status(
+    state: tauri::State<'_, sidecar::SidecarSupervisor>,
+) -> Option<sidecar::SidecarTaskSnapshot> {
+    state.snapshot()
+}
+
+#[tauri::command]
+fn cancel_douyin_sidecar_task(
+    state: tauri::State<'_, sidecar::SidecarSupervisor>,
+    task_id: String,
+) -> Result<sidecar::SidecarTaskSnapshot, String> {
+    state.cancel(&task_id)
 }
 
 #[cfg(feature = "wdio")]
@@ -664,6 +717,8 @@ pub fn run() {
         .plugin(tauri_plugin_wdio::init())
         .plugin(tauri_plugin_wdio_webdriver::init());
 
+    let builder = builder.manage(sidecar::SidecarSupervisor::default());
+
     #[cfg(feature = "wdio")]
     let builder = builder.manage(WdioTestState::default());
 
@@ -715,6 +770,11 @@ pub fn run() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         get_app_status,
         get_local_data_status,
+        cancel_douyin_sidecar_task,
+        get_douyin_sidecar_task_status,
+        check_douyin_login,
+        start_douyin_login,
+        get_douyin_runtime_status,
         set_workspace_directory,
         reset_workspace_directory,
         set_platform_credential,
