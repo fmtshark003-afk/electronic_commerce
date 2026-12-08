@@ -48,7 +48,7 @@ pub struct RuntimeStatus {
 }
 
 impl RuntimeStatus {
-    fn unavailable(reason: impl Into<String>) -> Self {
+    pub(crate) fn unavailable(reason: impl Into<String>) -> Self {
         Self {
             available: false,
             adapter: ADAPTER_ID,
