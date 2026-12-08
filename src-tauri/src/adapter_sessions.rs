@@ -329,7 +329,9 @@ mod tests {
         let config = fs::read_to_string(first.config_dir.join("conf.py"))
             .expect("read generated config");
         assert!(config.contains("BASE_DIR = Path("));
-        assert!(config.contains(&first.session_dir.to_string_lossy().to_string()));
+        let expected_base_dir = serde_json::to_string(&first.session_dir.to_string_lossy())
+            .expect("serialize session path");
+        assert!(config.contains(&expected_base_dir));
         assert!(!config.contains("cookie"));
         assert!(!config.contains("secret"));
     }
@@ -412,12 +414,6 @@ mod tests {
         )
         .expect("prepare session");
 
-        let output = std::process::Command::new(
-            std::env::var_os("SystemRoot")
-                .or_else(|| std::env::var_os("WINDIR"))
-                .expect("Windows system root"),
-        );
-        let _ = output;
         assert!(session.session_dir.is_dir());
         assert!(session.config_dir.join("conf.py").is_file());
     }
