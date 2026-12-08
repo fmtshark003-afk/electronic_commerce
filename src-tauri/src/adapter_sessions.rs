@@ -220,21 +220,16 @@ fn apply_windows_acl(path: &Path, recursive: bool) -> io::Result<()> {
         Ok(sid.to_string())
     }
 
-    fn run_icacls(path: &Path, recursive: bool, sid: &str) -> io::Result<()> {
-        let mut command = Command::new(system_tool("icacls.exe")?);
-        command
+    fn run_icacls(path: &Path, sid: &str) -> io::Result<()> {
+        let output = Command::new(system_tool("icacls.exe")?)
             .arg(path)
             .arg("/inheritance:r")
             .arg("/grant:r")
             .arg(format!("*{sid}:(OI)(CI)F"))
             .arg("*S-1-5-18:(OI)(CI)F")
-            .arg("*S-1-5-32-544:(OI)(CI)F");
-        if recursive {
-            command.args(["/t", "/c", "/q"]);
-        } else {
-            command.arg("/q");
-        }
-        let output = command.output()?;
+            .arg("*S-1-5-32-544:(OI)(CI)F")
+            .arg("/q")
+            .output()?;
         if !output.status.success() {
             return Err(io::Error::other("unable to apply private Windows ACL"));
         }
@@ -254,7 +249,7 @@ fn apply_windows_acl(path: &Path, recursive: bool) -> io::Result<()> {
         return Err(io::Error::other("unable to reset Windows ACL"));
     }
 
-    run_icacls(path, recursive, &sid)
+    run_icacls(path, &sid)
 }
 
 fn write_upstream_config(config_dir: &Path, session_dir: &Path) -> io::Result<()> {
