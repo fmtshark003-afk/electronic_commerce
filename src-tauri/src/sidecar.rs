@@ -886,18 +886,26 @@ fn redact_token(token: &str) -> String {
         return "[邮箱已脱敏]".to_string();
     }
 
-    let digits = token.chars().filter(char::is_ascii_digit).count();
+    let (prefix, value) = token.split_once('=').unwrap_or(("", token));
+    let value = value.trim_matches(|character| matches!(character, ',' | ';' | '.'));
+    let digits = value.chars().filter(char::is_ascii_digit).count();
     if digits >= 10
-        && token.chars().all(|character| {
-            character.is_ascii_digit() || matches!(character, '+' | '-' | '(' | ')' | '=' | ':')
+        && value.chars().all(|character| {
+            character.is_ascii_digit() || matches!(character, '+' | '-' | '(' | ')' | ':')
         })
     {
-        return "[手机号已脱敏]".to_string();
+        return if prefix.is_empty() {
+            "[手机号已脱敏]".to_string()
+        } else {
+            format!("{prefix}=[手机号已脱敏]")
+        };
     }
 
-    if token.starts_with("http://") || token.starts_with("https://") {
-        if let Some(index) = token.find(|character| character == '?' || character == '#') {
-            return format!("{}?[查询参数已脱敏]", &token[..index]);
+    if let Some(index) = token.find("https://").or_else(|| token.find("http://")) {
+        let prefix = &token[..index];
+        let url = &token[index..];
+        if let Some(query_index) = url.find(|character| character == '?' || character == '#') {
+            return format!("{prefix}{}?[查询参数已脱敏]", &url[..query_index]);
         }
     }
     token.to_string()
