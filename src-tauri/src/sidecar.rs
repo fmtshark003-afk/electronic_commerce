@@ -3,9 +3,9 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     env,
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fs::{self, File},
-    io::{Read, Write},
+    io::Read,
     path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -103,7 +103,15 @@ struct ManagedRuntime {
 
 impl ManagedRuntime {
     fn discover(resource_dir: &Path) -> Result<Self, String> {
-        let requested_root = resource_dir.join("sidecars").join(ADAPTER_ID);
+        let resource_root = fs::canonicalize(resource_dir)
+            .map_err(|_| "无法解析应用资源目录。".to_string())?;
+        let sidecars_dir = resource_root.join("sidecars");
+        let sidecars_metadata = fs::symlink_metadata(&sidecars_dir)
+            .map_err(|_| "未找到内置适配器资源目录。".to_string())?;
+        if sidecars_metadata.file_type().is_symlink() || !sidecars_metadata.is_dir() {
+            return Err("内置适配器资源目录无效，已拒绝启动。".to_string());
+        }
+        let requested_root = sidecars_dir.join(ADAPTER_ID);
         let root_metadata = fs::symlink_metadata(&requested_root)
             .map_err(|_| "未找到内置抖音运行环境。请安装包含完整适配器运行时的客户端版本。".to_string())?;
         if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
@@ -409,8 +417,6 @@ struct LaunchSpec {
 struct ActiveTask {
     snapshot: SidecarTaskSnapshot,
     cancel: Arc<AtomicBool>,
-    started: Instant,
-    timeout: Duration,
 }
 
 #[derive(Default)]
@@ -543,8 +549,6 @@ impl SidecarSupervisor {
             inner.active = Some(ActiveTask {
                 snapshot: starting.clone(),
                 cancel: Arc::clone(&cancel),
-                started: Instant::now(),
-                timeout: spec.timeout,
             });
         }
 
@@ -732,11 +736,11 @@ fn monitor_process(
 
     if let Some(inner) = weak_inner.upgrade() {
         let mut inner = lock(&inner);
-        if let Some(active) = inner.active.take()
-            && active.snapshot.task_id == task_id
-        {
-            snapshot.account_alias = active.snapshot.account_alias;
-            snapshot.started_at_ms = active.snapshot.started_at_ms;
+        if inner.active.as_ref().is_some_and(|active| active.snapshot.task_id == task_id) {
+            if let Some(active) = inner.active.take() {
+                snapshot.account_alias = active.snapshot.account_alias;
+                snapshot.started_at_ms = active.snapshot.started_at_ms;
+            }
         } else if let Some(previous) = inner.last.as_ref() {
             snapshot.account_alias = previous.account_alias.clone();
             snapshot.started_at_ms = previous.started_at_ms;
@@ -963,12 +967,6 @@ pub fn runtime_status(resource_dir: &Path) -> RuntimeStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        fs,
-        process::Command,
-        thread,
-        time::{Duration, Instant},
-    };
     use tempfile::tempdir;
 
     fn file_hash(path: &Path) -> String {
@@ -1144,12 +1142,19 @@ mod tests {
 
     #[test]
     fn output_redaction_removes_secrets_personal_identifiers_and_url_queries() {
-        let line = "authorization header; user=operator@example.invalid; phone=+8613800138000; https://example.invalid/path?campaign=private";
-        let sanitized = redact_line(line, &[]);
-        assert!(!sanitized.contains("operator@example.invalid"));
-        assert!(!sanitized.contains("13800138000"));
-        assert!(!sanitized.contains("campaign=private"));
-        assert!(sanitized.contains("[敏感输出已脱敏]") || sanitized.contains("[邮箱已脱敏]"));
+        assert_eq!(
+            redact_line("Authorization: Bearer private-token", &[]),
+            "[敏感输出已脱敏]"
+        );
+        let email = redact_line("contact operator@example.invalid", &[]);
+        assert!(!email.contains("operator@example.invalid"));
+        assert!(email.contains("[邮箱已脱敏]"));
+        let phone = redact_line("phone=+8613800138000", &[]);
+        assert!(!phone.contains("13800138000"));
+        assert!(phone.contains("[手机号已脱敏]"));
+        let url = redact_line("open https://example.invalid/path?campaign=private", &[]);
+        assert!(!url.contains("campaign=private"));
+        assert!(url.contains("[查询参数已脱敏]"));
     }
 
     #[test]
