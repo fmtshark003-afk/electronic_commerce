@@ -38,8 +38,8 @@ pub(crate) fn prepare_social_auto_upload_session(
     validate_platform(platform)?;
     validate_account_alias(account_alias)?;
 
-    let root_metadata = fs::symlink_metadata(app_data_dir)
-        .map_err(|_| "应用数据目录不可用".to_string())?;
+    let root_metadata =
+        fs::symlink_metadata(app_data_dir).map_err(|_| "应用数据目录不可用".to_string())?;
     if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
         return Err("应用数据目录必须是实际目录".to_string());
     }
@@ -187,7 +187,9 @@ fn apply_windows_acl(path: &Path, recursive: bool) -> io::Result<()> {
     fn system_tool(name: &str) -> io::Result<PathBuf> {
         let root = std::env::var_os("SystemRoot")
             .or_else(|| std::env::var_os("WINDIR"))
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Windows system root missing"))?;
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "Windows system root missing")
+            })?;
         Ok(PathBuf::from(root).join("System32").join(name))
     }
 
@@ -201,7 +203,12 @@ fn apply_windows_acl(path: &Path, recursive: bool) -> io::Result<()> {
         let stdout = String::from_utf8_lossy(&output.stdout);
         let sid = stdout
             .split(',')
-            .map(|field| field.trim().trim_matches('"').trim_start_matches('\u{feff}'))
+            .map(|field| {
+                field
+                    .trim()
+                    .trim_matches('"')
+                    .trim_start_matches('\u{feff}')
+            })
             .find(|field| field.starts_with("S-1-"))
             .ok_or_else(|| io::Error::other("current Windows user SID missing"))?;
         if !sid
@@ -263,9 +270,7 @@ fn write_upstream_config(config_dir: &Path, session_dir: &Path) -> io::Result<()
 
     let base_dir = serde_json::to_string(&session_dir.to_string_lossy())
         .map_err(|error| io::Error::other(error.to_string()))?;
-    let contents = format!(
-        "from pathlib import Path\nBASE_DIR = Path({base_dir}).resolve()\n"
-    );
+    let contents = format!("from pathlib import Path\nBASE_DIR = Path({base_dir}).resolve()\n");
 
     let mut temporary = NamedTempFile::new_in(config_dir)?;
     temporary.write_all(contents.as_bytes())?;
@@ -285,30 +290,15 @@ mod tests {
     #[test]
     fn creates_stable_isolated_sessions_per_platform_and_alias() {
         let app_data = tempdir().expect("app data");
-        let first = prepare_social_auto_upload_session(
-            app_data.path(),
-            "douyin",
-            "shop-a",
-        )
-        .expect("prepare first account");
-        let first_again = prepare_social_auto_upload_session(
-            app_data.path(),
-            "douyin",
-            "shop-a",
-        )
-        .expect("prepare first account again");
-        let second = prepare_social_auto_upload_session(
-            app_data.path(),
-            "douyin",
-            "shop-b",
-        )
-        .expect("prepare second account");
-        let xiaohongshu = prepare_social_auto_upload_session(
-            app_data.path(),
-            "xiaohongshu",
-            "shop-a",
-        )
-        .expect("prepare xiaohongshu account");
+        let first = prepare_social_auto_upload_session(app_data.path(), "douyin", "shop-a")
+            .expect("prepare first account");
+        let first_again = prepare_social_auto_upload_session(app_data.path(), "douyin", "shop-a")
+            .expect("prepare first account again");
+        let second = prepare_social_auto_upload_session(app_data.path(), "douyin", "shop-b")
+            .expect("prepare second account");
+        let xiaohongshu =
+            prepare_social_auto_upload_session(app_data.path(), "xiaohongshu", "shop-a")
+                .expect("prepare xiaohongshu account");
 
         assert_eq!(first.session_dir, first_again.session_dir);
         assert_ne!(first.session_dir, second.session_dir);
@@ -319,8 +309,8 @@ mod tests {
         assert!(first.config_dir.join("conf.py").is_file());
         assert_eq!(first.upstream_account_id, "default");
 
-        let config = fs::read_to_string(first.config_dir.join("conf.py"))
-            .expect("read generated config");
+        let config =
+            fs::read_to_string(first.config_dir.join("conf.py")).expect("read generated config");
         assert!(config.contains("BASE_DIR = Path("));
         let expected_base_dir = serde_json::to_string(&first.session_dir.to_string_lossy())
             .expect("serialize session path");
@@ -332,8 +322,12 @@ mod tests {
     #[test]
     fn rejects_unsupported_platforms_and_unsafe_aliases() {
         let app_data = tempdir().expect("app data");
-        assert!(prepare_social_auto_upload_session(app_data.path(), "instagram", "shop-a").is_err());
-        assert!(prepare_social_auto_upload_session(app_data.path(), "douyin", "../shop-a").is_err());
+        assert!(
+            prepare_social_auto_upload_session(app_data.path(), "instagram", "shop-a").is_err()
+        );
+        assert!(
+            prepare_social_auto_upload_session(app_data.path(), "douyin", "../shop-a").is_err()
+        );
         assert!(prepare_social_auto_upload_session(app_data.path(), "douyin", "Shop-A").is_err());
         assert!(validate_account_alias("").is_err());
         assert!(validate_account_alias("..").is_err());
@@ -346,12 +340,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let app_data = tempdir().expect("app data");
-        let session = prepare_social_auto_upload_session(
-            app_data.path(),
-            "douyin",
-            "shop-a",
-        )
-        .expect("prepare session");
+        let session = prepare_social_auto_upload_session(app_data.path(), "douyin", "shop-a")
+            .expect("prepare session");
 
         for directory in [
             session.session_dir.as_path(),
@@ -387,12 +377,7 @@ mod tests {
         fs::create_dir_all(&symlink_parent).expect("create session parents");
         symlink(outside.path(), symlink_parent.join("shop-a")).expect("create symlink");
 
-        assert!(prepare_social_auto_upload_session(
-            app_data.path(),
-            "douyin",
-            "shop-a"
-        )
-        .is_err());
+        assert!(prepare_social_auto_upload_session(app_data.path(), "douyin", "shop-a").is_err());
         assert!(!outside.path().join("config").exists());
     }
 
