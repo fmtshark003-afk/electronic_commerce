@@ -1063,21 +1063,25 @@ fn process_is_alive(pid: u32) -> bool {
     {
         use std::ffi::c_void;
         type Handle = *mut c_void;
+        #[link(name = "kernel32")]
         unsafe extern "system" {
-            fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> Handle;
-            fn GetExitCodeProcess(process: Handle, exit_code: *mut u32) -> i32;
-            fn CloseHandle(object: Handle) -> i32;
+            #[link_name = "OpenProcess"]
+            fn open_process(access: u32, inherit: i32, process_id: u32) -> Handle;
+            #[link_name = "GetExitCodeProcess"]
+            fn get_exit_code_process(process: Handle, exit_code: *mut u32) -> i32;
+            #[link_name = "CloseHandle"]
+            fn close_handle(object: Handle) -> i32;
         }
         const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
         const STILL_ACTIVE: u32 = 259;
         unsafe {
-            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            let handle = open_process(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if handle.is_null() {
                 return false;
             }
             let mut exit_code = 0;
-            let success = GetExitCodeProcess(handle, &mut exit_code) != 0;
-            let _ = CloseHandle(handle);
+            let success = get_exit_code_process(handle, &mut exit_code) != 0;
+            let _ = close_handle(handle);
             success && exit_code == STILL_ACTIVE
         }
     }
