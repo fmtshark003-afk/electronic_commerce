@@ -144,9 +144,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # This job compiles its own WDIO-enabled Tauri binary and runs its own
+  # Rust checks. Keep it independent so IPC evidence is still collected when
+  # the separate installer/build job is cancelled or fails.
   desktop-ipc-e2e:
     name: Dual-instance Tauri IPC (${{ matrix.os }})
-    needs: build
     strategy:
       fail-fast: false
       matrix:
