@@ -12,7 +12,7 @@ Status: **IN PROGRESS — release gate blocked by bundled FFmpeg license**
 | douyin-downloader | `jiji262/douyin-downloader@d3a7562b0eb464d32f6edc2f94055ae08bc74dae` | MIT | A lock is generated with pinned uv 0.13.13 and its SHA-256 is retained in the CI artifact |
 | imageio-ffmpeg | `0.8.1` in the pinned downloader dependency graph | Python wrapper declares BSD-2-Clause | The wheel also carries a platform-specific FFmpeg executable; audit the executable separately |
 
-The supply-chain workflow creates CycloneDX JSON SBOMs for the desktop host and each upstream component, captures Python license texts, audits npm lock metadata, and runs cargo-deny against the Rust dependency graph. It pins Syft 1.57.2, cargo-deny 0.22.3, pip-licenses 6.0.1, and uv 0.13.13.
+The supply-chain workflow creates CycloneDX JSON SBOMs for the desktop host and each upstream component, captures Python license texts, audits npm lock metadata, and runs cargo-deny against the Rust dependency graph. The pinned social-auto-upload lock is regenerated with uv 0.13.13 and checked against SHA-256 `7932b5157a261bae691ac561748dedfd063df2d55d6f3a6bb876a927f2f0c626`; the upstream lock in its source commit is stale under that pinned resolver. It pins Syft 1.57.2, cargo-deny 0.22.3, pip-licenses 6.0.1, and uv 0.13.13.
 
 ## social-auto-upload notices that must ship if its renderer is distributed
 
@@ -63,7 +63,9 @@ The social-auto-upload adapter installs Chromium through Patchright for browser 
 - Build-only dependencies are inventoried separately from runtime dependencies. Their presence in a developer lock file does not mean they are shipped in the installer.
 - Dual-license expressions are reviewed as expressions; a permissive choice must be documented rather than inferred from a package name.
 - Preserve original license and NOTICE files. Do not remove upstream attribution when removing source-control branding.
-- The CI inventory is evidence, not a substitute for legal review of the final installer payload.
+- The Rust dependency graph contains the following MPL-2.0 crates through Tauri's DOM/CSS parsing stack: `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, and `selectors`. MPL-2.0 is approved as a weak-copyleft dependency only with its license text preserved and no local modifications to those covered files. The desktop crate is marked `publish = false`; this does not assign an open-source license to the proprietary host application.
+
+The CI inventory is evidence, not a substitute for legal review of the final installer payload.
 
 ## G3 exit criteria
 
