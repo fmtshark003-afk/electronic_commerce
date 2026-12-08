@@ -28,7 +28,7 @@ The nested renderer lock also contains `slick@1.12.2`, whose lock metadata decla
 
 ## Critical finding: imageio-ffmpeg is not just a BSD Python wrapper
 
-The pinned downloader's Python project depends on `imageio-ffmpeg`. The Python package itself declares BSD-2-Clause, but its platform wheels contain an FFmpeg executable. The wrapper's own source manifest at `imageio/imageio-ffmpeg@26277bb102b64c42d939c3a550301edbe2c81921` identifies these sources:
+The pinned downloader's Python project depends on `imageio-ffmpeg`. The Python package itself declares BSD-2-Clause, but its platform wheels contain an FFmpeg executable. The same downloader dependency graph also includes `gmssl==3.2.2`, which PyPI labels only as generic `BSD` and whose wheel/license inventory contains no license text. The project metadata points to `duanhongyi/gmssl`, but no exact BSD-2-Clause/BSD-3-Clause license text could be verified for that release; this remains a separate unresolved licensing blocker. The wrapper's own source manifest at `imageio/imageio-ffmpeg@26277bb102b64c42d939c3a550301edbe2c81921` identifies these sources:
 
 | Target | FFmpeg binary source in imageio-ffmpeg 0.8.1 | Current status |
 |---|---|---|
@@ -51,6 +51,7 @@ The Windows x64, macOS Intel and macOS ARM64 target binaries have now all been e
 1. Do not bundle the current imageio-ffmpeg binary in a proprietary installer.
 2. Keep transcription/audio extraction out of the default downloadable feature set until a compliant runtime is selected.
 3. Preferred path: remove imageio-ffmpeg from the downloader's default dependency set and make FFmpeg a user-provided/system executable for the optional transcription feature, or build and verify a separate LGPL-only FFmpeg runtime with corresponding source and notice materials.
+4. Verify the exact license for `gmssl==3.2.2` from the release's own license text. If the exact SPDX license cannot be evidenced, replace the package with a clearly licensed SM3 implementation and add known-vector regression tests before shipping.
 4. Re-run the platform license matrix after the change. Do not mark G3 complete based on the Python package metadata alone.
 
 ## Chromium / Patchright
