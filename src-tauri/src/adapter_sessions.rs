@@ -268,7 +268,7 @@ fn write_upstream_config(config_dir: &Path, session_dir: &Path) -> io::Result<()
     // Keep the generated account overlay aligned with conf.example.py at the pinned
     // social-auto-upload revision. Only BASE_DIR differs between local accounts.
     let contents = format!(
-        "from pathlib import Path\\nBASE_DIR = Path({base_dir}).resolve()\\nXHS_SERVER = \\"http://127.0.0.1:11901\\"\\nLOCAL_CHROME_PATH = \\"\\"\\nLOCAL_CHROME_HEADLESS = True\\nDEBUG_MODE = True\\nYT_PROXY = None\\nBROWSER_LAUNCH_ARGS = []\\n"
+        "from pathlib import Path\nBASE_DIR = Path({base_dir}).resolve()\nXHS_SERVER = \"http://127.0.0.1:11901\"\nLOCAL_CHROME_PATH = \"\"\nLOCAL_CHROME_HEADLESS = True\nDEBUG_MODE = True\nYT_PROXY = None\nBROWSER_LAUNCH_ARGS = []\n"
     );
 
     let mut temporary = NamedTempFile::new_in(config_dir)?;
@@ -311,8 +311,8 @@ mod tests {
         let config =
             fs::read_to_string(first.config_dir.join("conf.py")).expect("read generated config");
         assert!(config.contains("BASE_DIR = Path("));
-        assert!(config.contains("XHS_SERVER = \\"http://127.0.0.1:11901\\""));
-        assert!(config.contains("LOCAL_CHROME_PATH = \\"\\""));
+        assert!(config.contains("XHS_SERVER = \"http://127.0.0.1:11901\""));
+        assert!(config.contains("LOCAL_CHROME_PATH = \"\""));
         assert!(config.contains("LOCAL_CHROME_HEADLESS = True"));
         assert!(config.contains("DEBUG_MODE = True"));
         assert!(config.contains("YT_PROXY = None"));
