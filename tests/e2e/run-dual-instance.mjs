@@ -113,7 +113,10 @@ function isPidAlive(pid) {
 
 function forceKillTauriProcess(pid) {
   if (process.platform === "win32") {
-    const result = spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { encoding: "utf8" });
+    // Terminate only the Tauri owner process. /T also kills its WebView2
+    // descendants, which may include a browser process shared with the
+    // surviving second Tauri instance and invalidate its live WebDriver IPC.
+    const result = spawnSync("taskkill", ["/PID", String(pid), "/F"], { encoding: "utf8" });
     if (result.status !== 0 && isPidAlive(pid)) {
       throw new Error(`taskkill failed for Tauri PID ${pid}: ${result.stdout} ${result.stderr}`);
     }
@@ -178,13 +181,13 @@ try {
 
   writeParentMarker("ipc06-kill-now.json", {
     ownerPid: owner.pid,
-    method: process.platform === "win32" ? "taskkill /T /F" : "SIGKILL"
+    method: process.platform === "win32" ? "taskkill /F (owner process only)" : "SIGKILL"
   });
   forceKillTauriProcess(owner.pid);
   await waitForPidExit(owner.pid);
   forcedTermination = {
     ownerPid: owner.pid,
-    method: process.platform === "win32" ? "taskkill /T /F" : "SIGKILL",
+    method: process.platform === "win32" ? "taskkill /F (owner process only)" : "SIGKILL",
     processExited: true,
     busyConflictObservedBeforeKill: Boolean(busy.message)
   };
