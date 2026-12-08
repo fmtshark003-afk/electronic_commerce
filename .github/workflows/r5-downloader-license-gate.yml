@@ -59,6 +59,21 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
+      - name: Enforce R5 candidate Python license gate
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report_path = Path("r5-python-license-audit.json")
+          if not report_path.is_file():
+              raise SystemExit("R5 Python license report is missing; candidate remains blocked.")
+          report = json.loads(report_path.read_text(encoding="utf-8"))
+          print(json.dumps(report.get("totals", {}), indent=2))
+          if report.get("blocking") is not False:
+              raise SystemExit("R5 Python dependency license gate is blocked.")
+          PY
+
   imageio-ffmpeg-binary-license:
     name: Inspect R5 imageio FFmpeg binary (\${{ matrix.platform }})
     strategy:
