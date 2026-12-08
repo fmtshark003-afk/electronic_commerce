@@ -1173,7 +1173,7 @@ mod tests {
         let value = |name: &str| {
             environment
                 .iter()
-                .find(|(key, _)| key == name)
+                .find(|(key, _)| key.to_string_lossy() == name)
                 .map(|(_, value)| value.to_string_lossy().into_owned())
         };
 
