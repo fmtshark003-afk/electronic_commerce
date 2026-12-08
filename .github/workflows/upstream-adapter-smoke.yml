@@ -16,6 +16,7 @@ on:
       - "src-tauri/Cargo.toml"
       - "src-tauri/Cargo.lock"
       - "upstream-locks/**"
+      - "scripts/patch_douyin_downloader_windows_tests.py"
   pull_request:
     paths:
       - ".github/workflows/upstream-adapter-smoke.yml"
@@ -24,6 +25,7 @@ on:
       - "src-tauri/src/lib.rs"
       - "src-tauri/Cargo.toml"
       - "src-tauri/Cargo.lock"
+      - "scripts/patch_douyin_downloader_windows_tests.py"
   workflow_dispatch:
 
 permissions:
@@ -326,6 +328,8 @@ jobs:
           assert data["capabilities"]["verbs"]["login"]["ready"] is True, data
           print("login capability ready; ffmpeg and Playwright available")
           PY
+          # Apply reviewed Windows-only test expectation fixes; runtime code is untouched.
+          python ../../scripts/patch_douyin_downloader_windows_tests.py
           uv run --extra dev --extra server --extra browser python -m pytest -q
 
       - name: Record upstream pin and runtime
