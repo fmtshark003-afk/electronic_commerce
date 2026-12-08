@@ -163,9 +163,10 @@ const douyinSidecarTask = ref<SidecarTaskSnapshot | null>(null);
 const douyinSidecarBusy = ref(false);
 const douyinSidecarMessage = ref("");
 const douyinSidecarError = ref("");
-const douyinSidecarTaskActive = computed(
-  () => !!douyinSidecarTask.value && ["starting", "running", "stopping"].includes(douyinSidecarTask.value.state),
-);
+const douyinSidecarTaskActive = computed(() => {
+  const task = douyinSidecarTask.value;
+  return task !== null && ["starting", "running", "stopping"].includes(task.state);
+});
 let douyinPollTimer: number | null = null;
 
 
@@ -1398,7 +1399,7 @@ onUnmounted(() => {
               <h2>最近一次任务</h2>
               <p>{{ douyinSidecarTask.operation }} · 账号 {{ douyinSidecarTask.accountAlias }}</p>
             </div>
-            <span class="status-pill" :class="douyinSidecarTask.state === 'ready' ? 'current' : douyinSidecarTask.state === 'failed' ? 'muted' : 'muted'">
+            <span class="status-pill" :class="douyinSidecarTask.state === 'ready' ? 'current' : 'muted'">
               {{ douyinTaskStateLabel(douyinSidecarTask.state) }}
             </span>
           </div>
