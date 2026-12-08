@@ -86,7 +86,8 @@ pub(crate) fn prepare_social_auto_upload_session(
 
 fn validate_platform(platform: &str) -> Result<(), String> {
     match platform {
-        "douyin" | "xiaohongshu" => Ok(()),
+        "douyin" => Ok(()),
+        "xiaohongshu" => Err("小红书签名服务尚未完成隔离接入，当前暂不支持".to_string()),
         _ => Err("当前发布适配器不支持该平台".to_string()),
     }
 }
@@ -268,7 +269,7 @@ fn write_upstream_config(config_dir: &Path, session_dir: &Path) -> io::Result<()
     // Keep the generated account overlay aligned with conf.example.py at the pinned
     // social-auto-upload revision. Only BASE_DIR differs between local accounts.
     let contents = format!(
-        "from pathlib import Path\nBASE_DIR = Path({base_dir}).resolve()\nXHS_SERVER = \"http://127.0.0.1:11901\"\nLOCAL_CHROME_PATH = \"\"\nLOCAL_CHROME_HEADLESS = True\nDEBUG_MODE = False\nYT_PROXY = None\nBROWSER_LAUNCH_ARGS = []\n"
+        "from pathlib import Path\nBASE_DIR = Path({base_dir}).resolve()\nXHS_SERVER = \"\"\nLOCAL_CHROME_PATH = \"\"\nLOCAL_CHROME_HEADLESS = True\nDEBUG_MODE = False\nYT_PROXY = None\nBROWSER_LAUNCH_ARGS = []\n"
     );
 
     let mut temporary = NamedTempFile::new_in(config_dir)?;
@@ -295,13 +296,8 @@ mod tests {
             .expect("prepare first account again");
         let second = prepare_social_auto_upload_session(app_data.path(), "douyin", "shop-b")
             .expect("prepare second account");
-        let xiaohongshu =
-            prepare_social_auto_upload_session(app_data.path(), "xiaohongshu", "shop-a")
-                .expect("prepare xiaohongshu account");
-
         assert_eq!(first.session_dir, first_again.session_dir);
         assert_ne!(first.session_dir, second.session_dir);
-        assert_ne!(first.session_dir, xiaohongshu.session_dir);
         assert_ne!(first.cookie_dir, second.cookie_dir);
         assert!(first.cookie_dir.is_dir());
         assert!(second.cookie_dir.is_dir());
@@ -311,7 +307,7 @@ mod tests {
         let config =
             fs::read_to_string(first.config_dir.join("conf.py")).expect("read generated config");
         assert!(config.contains("BASE_DIR = Path("));
-        assert!(config.contains("XHS_SERVER = \"http://127.0.0.1:11901\""));
+        assert!(config.contains("XHS_SERVER = \"\""));
         assert!(config.contains("LOCAL_CHROME_PATH = \"\""));
         assert!(config.contains("LOCAL_CHROME_HEADLESS = True"));
         assert!(config.contains("DEBUG_MODE = False"));
@@ -329,6 +325,9 @@ mod tests {
         let app_data = tempdir().expect("app data");
         assert!(
             prepare_social_auto_upload_session(app_data.path(), "instagram", "shop-a").is_err()
+        );
+        assert!(
+            prepare_social_auto_upload_session(app_data.path(), "xiaohongshu", "shop-a").is_err()
         );
         assert!(
             prepare_social_auto_upload_session(app_data.path(), "douyin", "../shop-a").is_err()
