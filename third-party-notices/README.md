@@ -15,7 +15,7 @@ All four files must be copied unchanged into the installer or its bundled third-
 
 ## Rust dependencies
 
-The current Tauri dependency graph includes five MPL-2.0 crates: `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, and `selectors`. The full MPL-2.0 license text is preserved as `MPL-2.0.txt`. The build pipeline also generates `rust-third-party-licenses.html` from the locked Cargo graph, including all accepted Rust dependency license texts and the packages using them.
+The current Tauri dependency graph includes five MPL-2.0 crates: `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, and `selectors`. The full MPL-2.0 license text is preserved as `MPL-2.0.txt`. Python runtime dependencies also use PSF-2.0; its text is preserved as `PSF-2.0.txt`. The build pipeline also generates `rust-third-party-licenses.html` from the locked Cargo graph, including all accepted Rust dependency license texts and the packages using them.
 
 The proprietary host crate is not assigned an open-source license. It is marked `publish = false` and excluded from third-party license acceptance checks as a private workspace package.
 
