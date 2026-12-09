@@ -54,7 +54,7 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 def fetch_chromium_license(browser_version: str) -> bytes:
-    match = re.search(r"\\b(\\d+\\.\\d+\\.\\d+\\.\\d+)\\b", browser_version)
+    match = re.search(r"\b(\d+\.\d+\.\d+\.\d+)\b", browser_version)
     if not match:
         raise SystemExit(f"Cannot identify the bundled Chromium source tag: {browser_version}")
     version = match.group(1)
@@ -94,7 +94,7 @@ def write_chromium_notices(
     (notice_directory / "LICENSE").write_bytes(fetch_chromium_license(browser_version))
 
     credits_path = notice_directory / "LICENSES.chromium.html"
-    credits_script = r"""
+    credits_script = r'''
 import sys
 from pathlib import Path
 from patchright.sync_api import sync_playwright
@@ -131,7 +131,7 @@ with sync_playwright() as playwright:
         )
     finally:
         browser.close()
-"""
+'''
     run(
         [runtime_python, "-c", credits_script, credits_path],
         cwd=adapter_directory,
