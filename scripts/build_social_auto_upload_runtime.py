@@ -241,10 +241,15 @@ def main() -> None:
         else:
             browser_candidates = sorted(
                 path
-                for path in browser_root.rglob("Chromium")
+                for path in browser_root.rglob("*")
                 if path.is_file()
                 and path.parent.name == "MacOS"
-                and "Chromium.app" in path.parts
+                and path.parent.parent.name == "Contents"
+                and path.parent.parent.parent.suffix == ".app"
+                and (
+                    "Chromium.app" == path.parent.parent.parent.name
+                    or "Chrome for Testing.app" == path.parent.parent.parent.name
+                )
             )
         if not browser_candidates:
             raise SystemExit("Patchright installed Chromium but its headed executable was not found.")

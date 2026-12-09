@@ -111,7 +111,7 @@ No publish command is exposed in this implementation slice. A future publish ope
 
 ## Acceptance still required
 
-- Confirm the three CI installers actually contain the runtime payload and record final installer sizes/hashes.
+- The installer smoke scripts must locate the resource payload from the installed Windows executable directory and macOS `.app/Contents/Resources`, then run the bundled Python CLI and Chromium verifier without relying on system Python/Node/Java.
 - Run the packaged app on a clean Windows x64 machine and both macOS architectures, with no system Python, Node or Java installed.
 - Complete visible user-initiated Douyin login and explicit read-only account check on real accounts; do not use CI mock accounts for this gate.
 - Verify cancellation, timeout, app shutdown and secret redaction on real Windows.

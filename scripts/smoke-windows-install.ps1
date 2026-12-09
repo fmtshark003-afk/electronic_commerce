@@ -64,6 +64,9 @@ function Assert-FirstLaunchData {
 function Start-And-CheckWorkbench {
     param([string]$Executable, [string]$Label)
     Write-Host "Launching $Label from $Executable"
+    $runtimeRoot = Join-Path (Split-Path -Parent $Executable) "sidecars/social-auto-upload"
+    & python (Join-Path $PSScriptRoot "verify_bundled_social_auto_upload_runtime.py") --runtime-root $runtimeRoot
+    if ($LASTEXITCODE -ne 0) { throw "$Label bundled adapter runtime verification failed" }
     $baseline = Get-StartupCount
     $ready = $false
     $diagnosticPath = Join-Path $env:RUNNER_TEMP ("workbench-startup-" + [guid]::NewGuid().ToString("N") + ".jsonl")

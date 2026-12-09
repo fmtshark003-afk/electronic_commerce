@@ -44,6 +44,8 @@ executable="$app_install_path/Contents/MacOS/$executable_name"
 if [[ ! -x "$executable" ]]; then echo "App executable missing: $executable" >&2; exit 1; fi
 architectures="$(lipo -archs "$executable")"
 if [[ " $architectures " != *" $expected_arch "* ]]; then echo "Architecture mismatch: runner=$expected_arch app=$architectures" >&2; exit 1; fi
+runtime_root="$app_install_path/Contents/Resources/sidecars/social-auto-upload"
+python "$repo_root/scripts/verify_bundled_social_auto_upload_runtime.py" --runtime-root "$runtime_root"
 
 app_data_dir="$HOME/Library/Application Support/com.electroniccommerce.workbench"
 database_path="$app_data_dir/database/workbench.sqlite"
