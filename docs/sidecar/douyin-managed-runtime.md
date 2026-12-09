@@ -15,7 +15,7 @@ Expected contents:
 - The pinned social-auto-upload source modules
 - A target-specific site-packages directory populated from the pinned upstream uv.lock
 - The matching Patchright Chromium browser payload (without Patchright's separate FFmpeg download, which is not approved for the closed-source installer)
-- Chromium `LICENSE` and `LICENSES.chromium.html` copied to `third-party-notices/chromium/`
+- Chromium `LICENSE` for the exact browser version and a complete `LICENSES.chromium.html` rendered from the bundled browser's own `chrome://credits` page, stored under `third-party-notices/chromium/`
 
 The application does not search the user's PATH for Python, sau, Chromium, Chrome, or Patchright. Missing or invalid files cause an unavailable state; there is no global-executable fallback.
 
@@ -33,7 +33,7 @@ The builder:
 3. Copies the exact Python 3.12.10 distribution into the Windows payload from the pinned CI interpreter; macOS uses uv 0.13.13 to install the relocatable python-build-standalone distribution.
 4. Exports the locked non-development dependencies and installs them into the target-specific site-packages directory.
 5. Copies the upstream CLI modules without its Git metadata, tests, docs or developer environment.
-6. Installs the matching Patchright Chromium payload, removes its separate LGPL FFmpeg download, and copies Chromium's `LICENSE` and `LICENSES.chromium.html` into the runtime's third-party notices directory.
+6. Installs the target-specific Patchright Chromium payload and removes its separate LGPL FFmpeg download. It fetches the root `LICENSE` from the exact Chromium source tag corresponding to the bundled browser version, then opens that same bundled browser's `chrome://credits` page and saves the full generated credits HTML. The builder validates both notices; it does not silently omit or substitute them.
 7. Runs the actual bundled Python module, CLI help and a headless Chromium page smoke test; verifies no FFmpeg executable remains.
 8. Generates runtime-manifest.json only after the payload is complete, including SHA-256 values for the Python and Chromium executables.
 
@@ -69,9 +69,10 @@ The supervisor validates:
 1. The runtime root and every referenced path are real directories/files, not symlinks.
 2. Relative paths contain no absolute path, parent traversal, drive prefix, or backslash path ambiguity.
 3. Canonical paths remain under the app-managed runtime root.
-4. The upstream commit and manifest schema match the pinned revision.
-5. Python and Chromium executable hashes match the manifest.
-6. The browser executable is inside the declared browser root.
+4. The upstream commit and manifest schema v2 match the pinned revision.
+5. Python and bundled Chromium executable hashes match the manifest.
+6. The browser executable is inside the declared browser root and its probed version exactly matches the manifest.
+7. The process environment points Patchright/Playwright at the bundled browser root; no system Chrome/Edge fallback is used.
 
 The manifest hashes detect accidental or partial payload changes; they are not a cryptographic signature. Installer signing/notarization and the complete payload SBOM remain separate release gates.
 
