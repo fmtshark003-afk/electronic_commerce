@@ -247,6 +247,31 @@ def main() -> None:
 
         run([runtime_python, "-m", "patchright", "install", "chromium"], env=runtime_env)
 
+        # Patchright installs a separate FFmpeg build alongside Chromium.
+        # The current closed-source product policy does not approve shipping
+        # LGPL FFmpeg, and login/check does not need media transcoding.
+        for ffmpeg_directory in browser_root.glob("ffmpeg-*"):
+            if ffmpeg_directory.is_dir() and not ffmpeg_directory.is_symlink():
+                shutil.rmtree(ffmpeg_directory)
+            elif ffmpeg_directory.is_file():
+                ffmpeg_directory.unlink()
+        if any(
+            path.is_file() and path.name.lower() in {"ffmpeg", "ffmpeg.exe", "ffprobe", "ffprobe.exe"}
+            for path in browser_root.rglob("*")
+        ):
+            raise SystemExit("An FFmpeg executable remains in the bundled browser payload.")
+
+        chromium_notice = next(browser_root.rglob("LICENSES.chromium.html"), None)
+        if chromium_notice is None:
+            raise SystemExit("Patchright Chromium LICENSES.chromium.html notice is missing.")
+        chromium_license = chromium_notice.parent / "LICENSE"
+        if not chromium_license.is_file():
+            raise SystemExit("Patchright Chromium LICENSE file is missing beside its notices.")
+        notice_directory = OUTPUT_ROOT / "third-party-notices" / "chromium"
+        notice_directory.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(chromium_license, notice_directory / "LICENSE")
+        shutil.copy2(chromium_notice, notice_directory / "LICENSES.chromium.html")
+
         temporary_config = adapter_directory / "conf.py"
         shutil.copy2(adapter_directory / "conf.example.py", temporary_config)
         try:

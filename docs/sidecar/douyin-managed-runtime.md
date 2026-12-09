@@ -14,7 +14,8 @@ Expected contents:
 - A private, relocatable Python 3.12.10 distribution
 - The pinned social-auto-upload source modules
 - A target-specific site-packages directory populated from the pinned upstream uv.lock
-- The matching Patchright Chromium browser payload
+- The matching Patchright Chromium browser payload (without Patchright's separate FFmpeg download, which is not approved for the closed-source installer)
+- Chromium `LICENSE` and `LICENSES.chromium.html` copied to `third-party-notices/chromium/`
 
 The application does not search the user's PATH for Python, sau, Chromium, Chrome, or Patchright. Missing or invalid files cause an unavailable state; there is no global-executable fallback.
 
@@ -32,8 +33,8 @@ The builder:
 3. Copies the exact Python 3.12.10 distribution into the Windows payload from the pinned CI interpreter; macOS uses uv 0.13.13 to install the relocatable python-build-standalone distribution.
 4. Exports the locked non-development dependencies and installs them into the target-specific site-packages directory.
 5. Copies the upstream CLI modules without its Git metadata, tests, docs or developer environment.
-6. Installs the matching Patchright Chromium payload under the bundled browser directory.
-7. Runs the actual bundled Python module, CLI help and a headless Chromium page smoke test.
+6. Installs the matching Patchright Chromium payload, removes its separate LGPL FFmpeg download, and copies Chromium's `LICENSE` and `LICENSES.chromium.html` into the runtime's third-party notices directory.
+7. Runs the actual bundled Python module, CLI help and a headless Chromium page smoke test; verifies no FFmpeg executable remains.
 8. Generates runtime-manifest.json only after the payload is complete, including SHA-256 values for the Python and Chromium executables.
 
 The Tauri bundle maps `src-tauri/resources/sidecars/social-auto-upload/` to `resource_dir/sidecars/social-auto-upload/`. Windows x64, macOS ARM64 and macOS Intel each build their own native payload; runtimes are not cross-copied between architectures.

@@ -105,6 +105,19 @@ def main() -> None:
     )
     if not browser_executable.is_relative_to(browser_root):
         raise SystemExit("Bundled Chromium executable is outside the declared browser directory.")
+    if any(browser_root.glob("ffmpeg-*")) or any(
+        path.is_file() and path.name.lower() in {"ffmpeg", "ffmpeg.exe", "ffprobe", "ffprobe.exe"}
+        for path in browser_root.rglob("*")
+    ):
+        raise SystemExit("The unapproved LGPL FFmpeg payload must not be present in the product runtime.")
+    safe_relative_path(
+        runtime_root, "third-party-notices/chromium/LICENSE", directory=False
+    )
+    safe_relative_path(
+        runtime_root,
+        "third-party-notices/chromium/LICENSES.chromium.html",
+        directory=False,
+    )
 
     hashes = manifest.get("sha256")
     if not isinstance(hashes, dict):
