@@ -124,7 +124,7 @@ def write_chromium_notices(browser_executable: Path, browser_version: str) -> Pa
                 f"{result.stderr[-4000:]}"
             )
         page_html = result.stdout.strip()
-        license_sections = len(re.findall(r'class=["\\']license["\\']', page_html))
+        license_sections = page_html.count('class="license"')
         if (
             len(page_html) < 100000
             or "Credits" not in page_html
