@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -75,6 +76,14 @@ def copy_upstream_source(source: Path, destination: Path) -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--resolved-lock",
+        type=Path,
+        help="pre-resolved uv.lock generated once by the CI lock job; omit for local resolution",
+    )
+    args = parser.parse_args()
+
     if os.name not in {"nt", "posix"}:
         raise SystemExit(f"Unsupported operating system: {os.name}")
     if sys.platform not in {"win32", "darwin"}:
@@ -111,11 +120,15 @@ def main() -> None:
         if actual_commit != UPSTREAM_COMMIT:
             raise SystemExit(f"Upstream commit mismatch: {actual_commit}")
 
-        # The upstream's committed lock is stale for the pinned uv release.
-        # Re-resolve it exactly as the adapter smoke workflow does, then enforce
-        # the reviewed digest before exporting or installing any dependency.
-        run(["uv", "lock"], cwd=upstream, env=env)
-        run(["uv", "lock", "--check"], cwd=upstream, env=env)
+        # The upstream's committed lock is stale for pinned uv. CI resolves it
+        # once on Linux and shares that exact artifact across all target builds.
+        # Local builds may resolve it here when no pre-resolved lock is supplied.
+        if args.resolved_lock is not None:
+            resolved_lock = args.resolved_lock.resolve(strict=True)
+            shutil.copy2(resolved_lock, upstream / "uv.lock")
+        else:
+            run(["uv", "lock"], cwd=upstream, env=env)
+            run(["uv", "lock", "--check"], cwd=upstream, env=env)
         expected_digest = LOCK_DIGEST_FILE.read_text(encoding="utf-8").split()[0].lower()
         actual_digest = sha256_file(upstream / "uv.lock")
         if actual_digest != expected_digest:

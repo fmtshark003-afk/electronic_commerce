@@ -18,7 +18,44 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  resolve-social-auto-upload-lock:
+    name: Resolve one pinned social-auto-upload lock for all targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install pinned uv
+        run: python -m pip install --disable-pip-version-check "uv==0.13.13"
+
+      - name: Resolve and verify the reviewed upstream lock
+        shell: bash
+        run: |
+          mkdir -p .upstream
+          git clone --filter=blob:none https://github.com/dreammis/social-auto-upload.git .upstream/social-auto-upload
+          git -C .upstream/social-auto-upload checkout ea113097bd14956975129f0008ecccd221d02218
+          test "$(git -C .upstream/social-auto-upload rev-parse HEAD)" = "ea113097bd14956975129f0008ecccd221d02218"
+          cd .upstream/social-auto-upload
+          uv lock
+          uv lock --check
+          sha256sum -c ../../upstream-locks/social-auto-upload.uv.lock.sha256
+
+      - name: Upload the single resolved lock for all target runtimes
+        uses: actions/upload-artifact@v4
+        with:
+          name: social-auto-upload-resolved-uv-lock
+          path: .upstream/social-auto-upload/uv.lock
+          if-no-files-found: error
+          retention-days: 90
+
   build:
+    needs: resolve-social-auto-upload-lock
     name: Build check (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -45,11 +82,17 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Download the single resolved social-auto-upload lock
+        uses: actions/download-artifact@v4
+        with:
+          name: social-auto-upload-resolved-uv-lock
+          path: .build/social-auto-upload
+
       - name: Install pinned uv for the managed adapter runtime
         run: python -m pip install --disable-pip-version-check "uv==0.13.13"
 
       - name: Build and smoke-test the bundled social-auto-upload runtime
-        run: python scripts/build_social_auto_upload_runtime.py
+        run: python scripts/build_social_auto_upload_runtime.py --resolved-lock .build/social-auto-upload/uv.lock
 
       - name: Test installer startup event detection
         run: python scripts/smoke_startup_events.py --self-test
