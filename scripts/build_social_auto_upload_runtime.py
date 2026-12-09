@@ -247,8 +247,8 @@ def main() -> None:
                 and path.parent.parent.name == "Contents"
                 and path.parent.parent.parent.suffix == ".app"
                 and (
-                    "Chromium.app" == path.parent.parent.parent.name
-                    or "Chrome for Testing" in path.parent.parent.parent.name
+                    path.parent.parent.parent.name
+                    in {"Chromium.app", "Google Chrome for Testing.app"}
                 )
             )
         if not browser_candidates:
