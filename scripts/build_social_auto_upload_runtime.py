@@ -175,6 +175,22 @@ def main() -> None:
             raise SystemExit("Copied managed Python executable is missing.")
         if os.name != "nt" and not os.access(runtime_python, os.X_OK):
             runtime_python.chmod(runtime_python.stat().st_mode | 0o111)
+        copied_probe = json.loads(
+            run(
+                [
+                    runtime_python,
+                    "-c",
+                    "import json,sys; print(json.dumps({'executable':sys.executable,'prefix':sys.prefix,'version':sys.version.split()[0]}))",
+                ],
+                capture=True,
+            ).splitlines()[-1]
+        )
+        copied_prefix = Path(copied_probe["prefix"]).resolve(strict=True)
+        copied_executable = Path(copied_probe["executable"]).resolve(strict=True)
+        if not copied_prefix.is_relative_to(python_root.resolve(strict=True)):
+            raise SystemExit("Copied Python still resolves its prefix outside the bundled runtime.")
+        if not copied_executable.is_relative_to(python_root.resolve(strict=True)):
+            raise SystemExit("Copied Python executable still resolves outside the bundled runtime.")
 
         run(
             [

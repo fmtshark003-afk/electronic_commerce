@@ -172,6 +172,21 @@ def main() -> None:
             raise SystemExit(
                 f"Python version mismatch: manifest={manifest.get('pythonVersion')}, runtime={actual_python_version}"
             )
+        python_probe = json.loads(
+            run(
+                [
+                    python_executable,
+                    "-c",
+                    "import json,sys; print(json.dumps({'executable':sys.executable,'prefix':sys.prefix}))",
+                ],
+                cwd=adapter_directory,
+                env=env,
+            ).splitlines()[-1]
+        )
+        if not Path(python_probe["executable"]).resolve(strict=True).is_relative_to(runtime_root):
+            raise SystemExit("Installed Python executable resolves outside the app runtime directory.")
+        if not Path(python_probe["prefix"]).resolve(strict=True).is_relative_to(runtime_root):
+            raise SystemExit("Installed Python prefix resolves outside the app runtime directory.")
 
         browser_version = run([browser_executable, "--version"], cwd=adapter_directory, env=env)
         if browser_version != manifest.get("browserVersion"):
