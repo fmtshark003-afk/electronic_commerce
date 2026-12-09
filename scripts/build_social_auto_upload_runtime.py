@@ -42,7 +42,7 @@ def run(command: list[str | Path], *, cwd: Path | None = None, env: dict[str, st
     if capture:
         if result.stderr:
             print(result.stderr.rstrip(), file=sys.stderr)
-        return result.stdout.strip()
+        return (result.stdout or result.stderr).strip()
     return ""
 
 
@@ -69,7 +69,7 @@ def fetch_chromium_license(browser_version: str) -> bytes:
     try:
         with urllib.request.urlopen(request, timeout=45) as response:
             encoded_license = response.read()
-        license_text = base64.b64decode(encoded_license, validate=True)
+        license_text = base64.b64decode(b"".join(encoded_license.split()), validate=True)
     except Exception as error:
         raise SystemExit(
             f"Could not retrieve the Chromium LICENSE for exact browser tag {version}: {error}"
