@@ -83,12 +83,9 @@ struct RuntimeManifest {
     adapter: String,
     upstream_commit: String,
     python_version: String,
-    browser_version: String,
     python_executable: String,
     site_packages: String,
     adapter_working_directory: String,
-    browser_root: String,
-    browser_executable: String,
     sha256: BTreeMap<String, String>,
 }
 
@@ -96,13 +93,23 @@ struct ManagedRuntime {
     python_executable: PathBuf,
     site_packages: PathBuf,
     adapter_working_directory: PathBuf,
-    browser_root: PathBuf,
+    browser_executable: PathBuf,
     python_version: String,
     browser_version: String,
 }
 
 impl ManagedRuntime {
     fn discover(resource_dir: &Path) -> Result<Self, String> {
+        let browser_executable = detect_system_browser_executable()?;
+        let browser_version = probe_browser_version(&browser_executable)?;
+        Self::discover_with_browser(resource_dir, browser_executable, browser_version)
+    }
+
+    fn discover_with_browser(
+        resource_dir: &Path,
+        browser_executable: PathBuf,
+        browser_version: String,
+    ) -> Result<Self, String> {
         let resource_root =
             fs::canonicalize(resource_dir).map_err(|_| "无法解析应用资源目录。".to_string())?;
         let sidecars_dir = resource_root.join("sidecars");
@@ -132,11 +139,10 @@ impl ManagedRuntime {
         let manifest: RuntimeManifest = serde_json::from_slice(&manifest_bytes)
             .map_err(|_| "内置适配器运行时清单格式无效。".to_string())?;
 
-        if manifest.schema_version != 2
+        if manifest.schema_version != 3
             || manifest.adapter != ADAPTER_ID
             || manifest.upstream_commit != PINNED_UPSTREAM_COMMIT
             || manifest.python_version.trim().is_empty()
-            || manifest.browser_version.trim().is_empty()
         {
             return Err("内置适配器版本或运行时清单不匹配。".to_string());
         }
@@ -146,21 +152,21 @@ impl ManagedRuntime {
         let site_packages = resolve_verified_directory(&root, &manifest.site_packages)?;
         let adapter_working_directory =
             resolve_verified_directory(&root, &manifest.adapter_working_directory)?;
-        let browser_root = resolve_verified_directory(&root, &manifest.browser_root)?;
-        let browser_executable =
-            resolve_verified_file(&root, &manifest.browser_executable, &manifest.sha256)?;
-
-        if !browser_executable.starts_with(&browser_root) {
-            return Err("内置 Chromium 可执行文件不在受验证的浏览器目录内。".to_string());
+        let browser_metadata = fs::metadata(&browser_executable)
+            .map_err(|_| "未检测到可用的 Chrome 或 Edge 浏览器。请安装其中一个浏览器后重试。".to_string())?;
+        if !browser_metadata.is_file() {
+            return Err("检测到的 Chrome/Edge 路径不是可执行文件。".to_string());
         }
+        let browser_executable = fs::canonicalize(&browser_executable)
+            .unwrap_or(browser_executable);
 
         Ok(Self {
             python_executable,
             site_packages,
             adapter_working_directory,
-            browser_root,
+            browser_executable,
             python_version: manifest.python_version,
-            browser_version: manifest.browser_version,
+            browser_version,
         })
     }
 
@@ -190,6 +196,9 @@ impl ManagedRuntime {
             if let Some(runtime_root) = parent.parent() {
                 path_entries.push(runtime_root.to_path_buf());
             }
+        }
+        if let Some(parent) = self.browser_executable.parent() {
+            path_entries.push(parent.to_path_buf());
         }
         let python_path = env::join_paths([
             session.config_dir.as_path(),
@@ -226,12 +235,8 @@ impl ManagedRuntime {
             (OsString::from("PYTHONIOENCODING"), OsString::from("utf-8")),
             (OsString::from("PYTHONNOUSERSITE"), OsString::from("1")),
             (
-                OsString::from("PLAYWRIGHT_BROWSERS_PATH"),
-                self.browser_root.as_os_str().to_os_string(),
-            ),
-            (
-                OsString::from("PATCHRIGHT_BROWSERS_PATH"),
-                self.browser_root.as_os_str().to_os_string(),
+                OsString::from("ECW_CHROMIUM_EXECUTABLE"),
+                self.browser_executable.as_os_str().to_os_string(),
             ),
             (
                 OsString::from("APPDATA"),
@@ -272,6 +277,69 @@ impl ManagedRuntime {
 
         Ok(values)
     }
+}
+
+fn detect_system_browser_executable() -> Result<PathBuf, String> {
+    let mut candidates = Vec::new();
+    if let Some(explicit) = env::var_os("ECW_CHROMIUM_EXECUTABLE") {
+        candidates.push(PathBuf::from(explicit));
+    }
+
+    #[cfg(windows)]
+    {
+        for variable in ["PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"] {
+            if let Some(root) = env::var_os(variable) {
+                let root = PathBuf::from(root);
+                candidates.push(root.join("Microsoft/Edge/Application/msedge.exe"));
+                candidates.push(root.join("Google/Chrome/Application/chrome.exe"));
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        candidates.extend([
+            PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            PathBuf::from("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+            PathBuf::from("/Applications/Chromium.app/Contents/MacOS/Chromium"),
+        ]);
+        if let Some(home) = env::var_os("HOME") {
+            let applications = PathBuf::from(home).join("Applications");
+            candidates.extend([
+                applications.join("Google Chrome.app/Contents/MacOS/Google Chrome"),
+                applications.join("Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+                applications.join("Chromium.app/Contents/MacOS/Chromium"),
+            ]);
+        }
+    }
+
+    for candidate in candidates {
+        if candidate.is_file() {
+            return Ok(fs::canonicalize(&candidate).unwrap_or(candidate));
+        }
+    }
+
+    Err("未检测到 Google Chrome 或 Microsoft Edge。请安装其中一个浏览器后重试。".to_string())
+}
+
+fn probe_browser_version(browser_executable: &Path) -> Result<String, String> {
+    let output = Command::new(browser_executable)
+        .arg("--version")
+        .output()
+        .map_err(|_| "无法启动系统 Chrome/Edge，请检查浏览器安装。".to_string())?;
+    if !output.status.success() {
+        return Err("系统 Chrome/Edge 版本检查失败，请更新浏览器后重试。".to_string());
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let version = if stdout.trim().is_empty() { stderr.trim() } else { stdout.trim() };
+    let version = version.lines().last().unwrap_or_default().trim();
+    if version.is_empty()
+        || !(version.contains("Chrome") || version.contains("Chromium") || version.contains("Edge"))
+    {
+        return Err("检测到的浏览器不是受支持的 Chromium 系浏览器。".to_string());
+    }
+    Ok(version.to_string())
 }
 
 fn validate_relative_path(raw: &str) -> Result<PathBuf, String> {

@@ -269,7 +269,7 @@ fn write_upstream_config(config_dir: &Path, session_dir: &Path) -> io::Result<()
     // Keep the generated account overlay aligned with conf.example.py at the pinned
     // social-auto-upload revision. Only BASE_DIR differs between local accounts.
     let contents = format!(
-        "from pathlib import Path\nBASE_DIR = Path({base_dir}).resolve()\nXHS_SERVER = \"\"\nLOCAL_CHROME_PATH = \"\"\nLOCAL_CHROME_HEADLESS = True\nDEBUG_MODE = False\nYT_PROXY = None\nBROWSER_LAUNCH_ARGS = []\n"
+        "import os\nfrom pathlib import Path\nBASE_DIR = Path({base_dir}).resolve()\nXHS_SERVER = \"\"\nLOCAL_CHROME_PATH = os.environ.get(\"ECW_CHROMIUM_EXECUTABLE\", \"\")\nLOCAL_CHROME_HEADLESS = True\nDEBUG_MODE = False\nYT_PROXY = None\nBROWSER_LAUNCH_ARGS = []\n"
     );
 
     let mut temporary = NamedTempFile::new_in(config_dir)?;
