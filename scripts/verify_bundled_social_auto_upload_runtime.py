@@ -110,14 +110,24 @@ def main() -> None:
         for path in browser_root.rglob("*")
     ):
         raise SystemExit("The unapproved LGPL FFmpeg payload must not be present in the product runtime.")
-    safe_relative_path(
+    chromium_license = safe_relative_path(
         runtime_root, "third-party-notices/chromium/LICENSE", directory=False
     )
-    safe_relative_path(
+    chromium_credits = safe_relative_path(
         runtime_root,
         "third-party-notices/chromium/LICENSES.chromium.html",
         directory=False,
     )
+    license_text = chromium_license.read_text(encoding="utf-8", errors="replace")
+    if (
+        chromium_license.stat().st_size < 500
+        or "Chromium Authors" not in license_text
+        or "Redistribution" not in license_text
+    ):
+        raise SystemExit("The exact-version Chromium LICENSE is missing or incomplete.")
+    credits_html = chromium_credits.read_text(encoding="utf-8", errors="replace")
+    if chromium_credits.stat().st_size < 100000 or "Credits" not in credits_html:
+        raise SystemExit("The bundled Chromium third-party credits page is missing or incomplete.")
 
     hashes = manifest.get("sha256")
     if not isinstance(hashes, dict):
