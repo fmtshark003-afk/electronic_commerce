@@ -1304,7 +1304,7 @@ mod tests {
         assert_eq!(runtime.python_executable, root.join("python/python"));
         assert_eq!(runtime.site_packages, root.join("site-packages"));
         assert_eq!(runtime.browser_root, root.join("browser"));
-        assert_eq!(runtime.python_version, "3.12.9");
+        assert_eq!(runtime.python_version, "3.12.10");
         assert_eq!(runtime.browser_version, "Chromium 131.0.6778.0");
     }
 
