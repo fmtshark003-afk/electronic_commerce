@@ -147,6 +147,7 @@ try:
             page_html = ""
             body_text = ""
             license_sections = 0
+            cdp = None
             while time.monotonic() < deadline:
                 pages = [
                     page
@@ -159,8 +160,9 @@ try:
                 )
                 if page is not None:
                     try:
-                        cdp = page.context.new_cdp_session(page)
-                        cdp.send("Runtime.enable")
+                        if cdp is None:
+                            cdp = page.context.new_cdp_session(page)
+                            cdp.send("Runtime.enable")
                         result = cdp.send(
                             "Runtime.evaluate",
                             {
