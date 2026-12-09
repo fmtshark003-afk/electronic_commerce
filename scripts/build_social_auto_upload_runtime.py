@@ -89,57 +89,131 @@ def write_chromium_notices(browser_executable: Path, browser_version: str) -> Pa
     (notice_directory / "LICENSE").write_bytes(fetch_chromium_license(browser_version))
 
     credits_path = notice_directory / "LICENSES.chromium.html"
+    credits_script = r"""
+import sys
+import time
+from pathlib import Path
+from patchright.sync_api import sync_playwright
+
+output = Path(sys.argv[1])
+with sync_playwright() as playwright:
+    browser = playwright.chromium.launch(
+        headless=True,
+        args=["--allow-chrome-scheme-url", "--disable-gpu"],
+    )
+    try:
+        page = browser.new_page()
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Page.enable")
+        cdp.send("Runtime.enable")
+        navigation = cdp.send("Page.navigate", {"url": "chrome://credits/"})
+        if navigation.get("errorText"):
+            raise RuntimeError("Could not navigate to chrome://credits: " + navigation["errorText"])
+
+        deadline = time.monotonic() + 45
+        page_html = ""
+        body_text = ""
+        license_sections = 0
+        while time.monotonic() < deadline:
+            result = cdp.send(
+                "Runtime.evaluate",
+                {
+                    "expression": """(() => {
+                        document.querySelectorAll("input[type=checkbox]").forEach((item) => {
+                            item.checked = true;
+                        });
+                        document.querySelectorAll(".license").forEach((item) => {
+                            item.style.display = "block";
+                            item.style.visibility = "visible";
+                        });
+                        return {
+                            html: document.documentElement ? document.documentElement.outerHTML : "",
+                            text: document.body ? document.body.innerText : ""
+                        };
+                    })()""",
+                    "returnByValue": True,
+                },
+            )
+            value = result.get("result", {}).get("value", {})
+            page_html = value.get("html", "")
+            body_text = value.get("text", "")
+            license_sections = page_html.count('class="license"')
+            if (
+                len(body_text) >= 50000
+                and len(page_html) >= 100000
+                and "Credits" in page_html
+                and "Chromium" in body_text
+                and license_sections >= 10
+            ):
+                break
+            time.sleep(0.25)
+
+        if (
+            len(body_text) < 50000
+            or len(page_html) < 100000
+            or "Credits" not in page_html
+            or "Chromium" not in body_text
+            or license_sections < 10
+        ):
+            raise RuntimeError(
+                "The bundled Chromium chrome://credits page did not expose a complete "
+                f"notice document: {len(body_text)} text characters, "
+                f"{len(page_html)} HTML characters, {license_sections} license sections."
+            )
+        output.write_text(page_html, encoding="utf-8")
+        print(
+            "Generated exact-version Chromium credits from the bundled chrome://credits page: "
+            f"{len(page_html)} HTML characters, {license_sections} license sections"
+        )
+    finally:
+        browser.close()
+"""
     with tempfile.TemporaryDirectory(prefix="ecw-chromium-credits-") as temporary:
         user_data_dir = Path(temporary) / "profile"
         user_data_dir.mkdir()
-        command = [
-            str(browser_executable),
-            "--headless",
-            "--disable-gpu",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--allow-chrome-scheme-url",
-            f"--user-data-dir={user_data_dir}",
-            "--timeout=30000",
-            "--dump-dom",
-            "chrome://credits/",
-        ]
-        print("+ " + " ".join(command), flush=True)
-        result = subprocess.run(
-            command,
-            cwd=browser_executable.parent,
+        credits_result = subprocess.run(
+            [
+                str(runtime_python),
+                "-c",
+                credits_script,
+                str(credits_path),
+            ],
+            cwd=adapter_directory,
+            env={
+                **os.environ,
+                "PLAYWRIGHT_BROWSERS_PATH": str(browser_executable.parents[2]),
+                "PATCHRIGHT_BROWSERS_PATH": str(browser_executable.parents[2]),
+                "PYTHONPATH": os.pathsep.join(
+                    [
+                        str(OUTPUT_ROOT / "site-packages"),
+                        str(adapter_directory),
+                    ]
+                ),
+                "PYTHONUTF8": "1",
+                "PYTHONIOENCODING": "utf-8",
+                "PYTHONNOUSERSITE": "1",
+                "HOME": temporary,
+                "TMPDIR": temporary,
+                "TMP": temporary,
+                "TEMP": temporary,
+            },
             check=False,
             text=True,
             encoding="utf-8",
             errors="replace",
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            timeout=120,
+            timeout=90,
         )
-        if result.stderr.strip():
-            print(result.stderr.rstrip(), file=sys.stderr)
-        if result.returncode != 0:
+        if credits_result.stdout.strip():
+            print(credits_result.stdout.rstrip())
+        if credits_result.stderr.strip():
+            print(credits_result.stderr.rstrip(), file=sys.stderr)
+        if credits_result.returncode != 0:
             raise SystemExit(
-                "Could not render the bundled Chromium chrome://credits page: "
-                f"{result.stderr[-4000:]}"
+                "Could not extract the bundled Chromium credits via CDP: "
+                f"{credits_result.stderr[-4000:]}"
             )
-        page_html = result.stdout.strip()
-        license_sections = page_html.count('class="license"')
-        if (
-            len(page_html) < 100000
-            or "Credits" not in page_html
-            or "Chromium" not in page_html
-            or license_sections < 10
-        ):
-            raise SystemExit(
-                "The bundled Chromium chrome://credits DOM is incomplete: "
-                f"{len(page_html)} HTML characters, {license_sections} license sections."
-            )
-        credits_path.write_text(page_html, encoding="utf-8")
-        print(
-            "Generated exact-version Chromium credits from the bundled chrome://credits page: "
-            f"{len(page_html)} HTML characters, {license_sections} license sections"
-        )
 
     if not credits_path.is_file() or credits_path.stat().st_size < 100000:
         raise SystemExit("The generated Chromium third-party notice is missing or incomplete.")
