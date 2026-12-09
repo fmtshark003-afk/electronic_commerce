@@ -1348,6 +1348,14 @@ mod tests {
             value("PLAYWRIGHT_BROWSERS_PATH").as_deref(),
             Some(expected_browser_root.to_string_lossy().as_ref())
         );
+        assert_eq!(
+            value("PATCHRIGHT_BROWSERS_PATH").as_deref(),
+            Some(expected_browser_root.to_string_lossy().as_ref())
+        );
+        assert_eq!(
+            value("ECW_CHROMIUM_EXECUTABLE").as_deref(),
+            Some(root.join("browser/chromium").to_string_lossy().as_ref())
+        );
         assert!(value("AWS_SECRET_ACCESS_KEY").is_none());
         assert!(value("DOUYIN_COOKIE").is_none());
     }
