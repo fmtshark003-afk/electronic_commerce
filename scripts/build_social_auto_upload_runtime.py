@@ -111,6 +111,11 @@ def main() -> None:
         if actual_commit != UPSTREAM_COMMIT:
             raise SystemExit(f"Upstream commit mismatch: {actual_commit}")
 
+        # The upstream's committed lock is stale for the pinned uv release.
+        # Re-resolve it exactly as the adapter smoke workflow does, then enforce
+        # the reviewed digest before exporting or installing any dependency.
+        run(["uv", "lock"], cwd=upstream, env=env)
+        run(["uv", "lock", "--check"], cwd=upstream, env=env)
         expected_digest = LOCK_DIGEST_FILE.read_text(encoding="utf-8").split()[0].lower()
         actual_digest = sha256_file(upstream / "uv.lock")
         if actual_digest != expected_digest:

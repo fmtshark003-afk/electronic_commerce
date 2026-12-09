@@ -27,7 +27,7 @@ The release CI build runs:
 The builder:
 
 1. Fetches exactly `dreammis/social-auto-upload@ea113097bd14956975129f0008ecccd221d02218`.
-2. Verifies the upstream uv.lock SHA-256 against `upstream-locks/social-auto-upload.uv.lock.sha256`.
+2. Re-resolves the stale upstream lock with pinned uv 0.13.13, verifies it is current, then checks its SHA-256 against `upstream-locks/social-auto-upload.uv.lock.sha256`.
 3. Installs the managed Python 3.12.10 distribution with pinned uv 0.13.13.
 4. Exports the locked non-development dependencies and installs them into the target-specific site-packages directory.
 5. Copies the upstream CLI modules without its Git metadata, tests, docs or developer environment.
