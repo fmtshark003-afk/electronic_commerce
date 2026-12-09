@@ -161,90 +161,90 @@ with stderr_path.open("wb") as stderr_log:
             time.sleep(0.25)
 
         with sync_playwright() as playwright:
-        browser = playwright.chromium.connect_over_cdp(endpoint)
-        try:
-            deadline = time.monotonic() + 45
-            page_html = ""
-            body_text = ""
-            license_sections = 0
-            cdp = None
-            while time.monotonic() < deadline:
-                pages = [
-                    page
-                    for context in browser.contexts
-                    for page in context.pages
-                ]
-                page = next(
-                    (item for item in pages if item.url.startswith("chrome://credits")),
-                    None,
-                )
-                if page is not None:
-                    try:
-                        if cdp is None:
-                            cdp = page.context.new_cdp_session(page)
-                            cdp.send("Runtime.enable")
-                        result = cdp.send(
-                            "Runtime.evaluate",
-                            {
-                                "expression": """(() => {
-                                    document.querySelectorAll("input[type=checkbox]").forEach((item) => {
-                                        item.checked = true;
-                                    });
-                                    document.querySelectorAll(".license").forEach((item) => {
-                                        item.style.display = "block";
-                                        item.style.visibility = "visible";
-                                    });
-                                    return {
-                                        html: document.documentElement ? document.documentElement.outerHTML : "",
-                                        text: document.body ? document.body.innerText : ""
-                                    };
-                                })()""",
-                                "returnByValue": True,
-                            },
-                        )
-                        value = result.get("result", {}).get("value", {})
-                        page_html = value.get("html", "")
-                        body_text = value.get("text", "")
-                        license_sections = page_html.count('class="license"')
-                        if (
-                            len(body_text) >= 50000
-                            and len(page_html) >= 100000
-                            and "Credits" in page_html
-                            and "Chromium" in body_text
-                            and license_sections >= 10
-                        ):
-                            break
-                    except Exception:
-                        pass
-                time.sleep(0.25)
+            browser = playwright.chromium.connect_over_cdp(endpoint)
+            try:
+                deadline = time.monotonic() + 45
+                page_html = ""
+                body_text = ""
+                license_sections = 0
+                cdp = None
+                while time.monotonic() < deadline:
+                    pages = [
+                        page
+                        for context in browser.contexts
+                        for page in context.pages
+                    ]
+                    page = next(
+                        (item for item in pages if item.url.startswith("chrome://credits")),
+                        None,
+                    )
+                    if page is not None:
+                        try:
+                            if cdp is None:
+                                cdp = page.context.new_cdp_session(page)
+                                cdp.send("Runtime.enable")
+                            result = cdp.send(
+                                "Runtime.evaluate",
+                                {
+                                    "expression": """(() => {
+                                        document.querySelectorAll("input[type=checkbox]").forEach((item) => {
+                                            item.checked = true;
+                                        });
+                                        document.querySelectorAll(".license").forEach((item) => {
+                                            item.style.display = "block";
+                                            item.style.visibility = "visible";
+                                        });
+                                        return {
+                                            html: document.documentElement ? document.documentElement.outerHTML : "",
+                                            text: document.body ? document.body.innerText : ""
+                                        };
+                                    })()""",
+                                    "returnByValue": True,
+                                },
+                            )
+                            value = result.get("result", {}).get("value", {})
+                            page_html = value.get("html", "")
+                            body_text = value.get("text", "")
+                            license_sections = page_html.count('class="license"')
+                            if (
+                                len(body_text) >= 50000
+                                and len(page_html) >= 100000
+                                and "Credits" in page_html
+                                and "Chromium" in body_text
+                                and license_sections >= 10
+                            ):
+                                break
+                        except Exception:
+                            pass
+                    time.sleep(0.25)
 
-            if (
-                len(body_text) < 50000
-                or len(page_html) < 100000
-                or "Credits" not in page_html
-                or "Chromium" not in body_text
-                or license_sections < 10
-            ):
-                raise RuntimeError(
-                    "The bundled Chromium chrome://credits page did not expose a complete "
-                    f"notice document: {len(body_text)} text characters, "
-                    f"{len(page_html)} HTML characters, {license_sections} license sections."
+                if (
+                    len(body_text) < 50000
+                    or len(page_html) < 100000
+                    or "Credits" not in page_html
+                    or "Chromium" not in body_text
+                    or license_sections < 10
+                ):
+                    raise RuntimeError(
+                        "The bundled Chromium chrome://credits page did not expose a complete "
+                        f"notice document: {len(body_text)} text characters, "
+                        f"{len(page_html)} HTML characters, {license_sections} license sections."
+                    )
+                output.write_text(page_html, encoding="utf-8")
+                print(
+                    "Generated exact-version Chromium credits from the bundled browser: "
+                    f"{len(page_html)} HTML characters, {license_sections} license sections"
                 )
-            output.write_text(page_html, encoding="utf-8")
-            print(
-                "Generated exact-version Chromium credits from the bundled browser: "
-                f"{len(page_html)} HTML characters, {license_sections} license sections"
-            )
-        finally:
-            browser.close()
-finally:
-    if process.poll() is None:
-        process.terminate()
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=10)
+            finally:
+                browser.close()
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=10)
 '''
     with tempfile.TemporaryDirectory(prefix="ecw-chromium-credits-") as temporary:
         profile = Path(temporary) / "profile"
