@@ -136,13 +136,20 @@ def main() -> None:
                 f"Upstream uv.lock digest mismatch: expected {expected_digest}, got {actual_digest}"
             )
 
-        run(["uv", "python", "install", PYTHON_VERSION], env=env)
-        found_python = run(
-            ["uv", "python", "find", PYTHON_VERSION, "--managed-python"],
-            env=env,
-            capture=True,
-        ).splitlines()[-1]
-        source_python = Path(found_python).resolve(strict=True)
+        if sys.platform == "win32":
+            # actions/setup-python provides the exact official Windows Python
+            # distribution. Copy it directly instead of downloading a second
+            # managed interpreter on Windows; macOS continues using uv's
+            # relocatable python-build-standalone distribution.
+            source_python = Path(sys.executable).resolve(strict=True)
+        else:
+            run(["uv", "python", "install", PYTHON_VERSION], env=env)
+            found_python = run(
+                ["uv", "python", "find", PYTHON_VERSION, "--managed-python"],
+                env=env,
+                capture=True,
+            ).splitlines()[-1]
+            source_python = Path(found_python).resolve(strict=True)
         probe = json.loads(
             run(
                 [

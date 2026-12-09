@@ -80,13 +80,17 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.12.10'
 
       - name: Download the single resolved social-auto-upload lock
         uses: actions/download-artifact@v4
         with:
           name: social-auto-upload-resolved-uv-lock
           path: .build/social-auto-upload
+
+      - name: Pin the relocatable runtime Python version
+        if: runner.os == 'Windows'
+        run: echo "Python 3.12.10 is supplied by actions/setup-python and copied into the app runtime."
 
       - name: Install pinned uv for the managed adapter runtime
         run: python -m pip install --disable-pip-version-check "uv==0.13.13"
