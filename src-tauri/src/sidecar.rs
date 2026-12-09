@@ -221,10 +221,7 @@ impl ManagedRuntime {
                 OsString::from("HOME"),
                 app_data_dir.as_os_str().to_os_string(),
             ),
-            (
-                OsString::from("PYTHONPATH"),
-                python_path,
-            ),
+            (OsString::from("PYTHONPATH"), python_path),
             (OsString::from("PYTHONUTF8"), OsString::from("1")),
             (OsString::from("PYTHONIOENCODING"), OsString::from("utf-8")),
             (OsString::from("PYTHONNOUSERSITE"), OsString::from("1")),
