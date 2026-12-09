@@ -1,0 +1,300 @@
+#!/usr/bin/env python3
+"""Build a relocatable, target-specific social-auto-upload runtime for Tauri."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+OUTPUT_ROOT = REPOSITORY_ROOT / "src-tauri" / "resources" / "sidecars" / "social-auto-upload"
+UPSTREAM_URL = "https://github.com/dreammis/social-auto-upload.git"
+UPSTREAM_COMMIT = "ea113097bd14956975129f0008ecccd221d02218"
+PYTHON_VERSION = "3.12.10"
+UV_VERSION = "0.13.13"
+LOCK_DIGEST_FILE = REPOSITORY_ROOT / "upstream-locks" / "social-auto-upload.uv.lock.sha256"
+
+
+def run(command: list[str | Path], *, cwd: Path | None = None, env: dict[str, str] | None = None, capture: bool = False) -> str:
+    rendered = [str(part) for part in command]
+    print("+ " + " ".join(rendered), flush=True)
+    result = subprocess.run(
+        rendered,
+        cwd=cwd,
+        env=env,
+        check=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.PIPE if capture else None,
+    )
+    if capture:
+        if result.stderr:
+            print(result.stderr.rstrip(), file=sys.stderr)
+        return result.stdout.strip()
+    return ""
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def copy_upstream_source(source: Path, destination: Path) -> None:
+    excluded = {
+        ".git",
+        ".venv",
+        ".github",
+        "__pycache__",
+        "tests",
+        "docs",
+        "skills",
+        "media",
+        "dist",
+        "build",
+    }
+
+    def ignore(_directory: str, names: list[str]) -> set[str]:
+        return {
+            name
+            for name in names
+            if name in excluded or name.endswith((".pyc", ".pyo"))
+        }
+
+    shutil.copytree(source, destination, ignore=ignore, symlinks=True)
+
+
+def main() -> None:
+    if os.name not in {"nt", "posix"}:
+        raise SystemExit(f"Unsupported operating system: {os.name}")
+    if sys.platform not in {"win32", "darwin"}:
+        raise SystemExit("The first bundled runtime supports Windows and macOS only.")
+    if not LOCK_DIGEST_FILE.is_file():
+        raise SystemExit(f"Missing pinned lock digest: {LOCK_DIGEST_FILE}")
+
+    OUTPUT_ROOT.parent.mkdir(parents=True, exist_ok=True)
+    if OUTPUT_ROOT.exists():
+        if OUTPUT_ROOT.is_symlink():
+            raise SystemExit("Refusing to replace a symlinked runtime output directory.")
+        shutil.rmtree(OUTPUT_ROOT)
+    OUTPUT_ROOT.mkdir(parents=True)
+
+    with tempfile.TemporaryDirectory(prefix="ecw-social-auto-upload-") as temporary:
+        temp_root = Path(temporary)
+        upstream = temp_root / "upstream"
+        python_install_dir = temp_root / "uv-python"
+        uv_cache_dir = temp_root / "uv-cache"
+        requirements_file = temp_root / "requirements.txt"
+        python_install_dir.mkdir()
+        uv_cache_dir.mkdir()
+
+        env = os.environ.copy()
+        env["UV_PYTHON_INSTALL_DIR"] = str(python_install_dir)
+        env["UV_CACHE_DIR"] = str(uv_cache_dir)
+        env["UV_PYTHON_DOWNLOADS"] = "automatic"
+
+        run(["git", "init", str(upstream)])
+        run(["git", "-C", upstream, "remote", "add", "origin", UPSTREAM_URL])
+        run(["git", "-C", upstream, "fetch", "--depth=1", "origin", UPSTREAM_COMMIT])
+        run(["git", "-C", upstream, "checkout", "--detach", "FETCH_HEAD"])
+        actual_commit = run(["git", "-C", upstream, "rev-parse", "HEAD"], capture=True)
+        if actual_commit != UPSTREAM_COMMIT:
+            raise SystemExit(f"Upstream commit mismatch: {actual_commit}")
+
+        expected_digest = LOCK_DIGEST_FILE.read_text(encoding="utf-8").split()[0].lower()
+        actual_digest = sha256_file(upstream / "uv.lock")
+        if actual_digest != expected_digest:
+            raise SystemExit(
+                f"Upstream uv.lock digest mismatch: expected {expected_digest}, got {actual_digest}"
+            )
+
+        run(["uv", "python", "install", PYTHON_VERSION], env=env)
+        found_python = run(
+            ["uv", "python", "find", PYTHON_VERSION, "--managed-python"],
+            env=env,
+            capture=True,
+        ).splitlines()[-1]
+        source_python = Path(found_python).resolve(strict=True)
+        probe = json.loads(
+            run(
+                [
+                    source_python,
+                    "-c",
+                    "import json,sys; print(json.dumps({'executable':sys.executable,'prefix':sys.prefix,'version':sys.version.split()[0]}))",
+                ],
+                capture=True,
+            ).splitlines()[-1]
+        )
+        python_prefix = Path(probe["prefix"]).resolve(strict=True)
+        source_python = Path(probe["executable"]).resolve(strict=True)
+        if not source_python.is_relative_to(python_prefix):
+            raise SystemExit("Managed Python executable is outside its standalone distribution.")
+        if probe["version"] != PYTHON_VERSION:
+            raise SystemExit(f"Unexpected managed Python version: {probe['version']}")
+
+        python_root = OUTPUT_ROOT / "python"
+        shutil.copytree(python_prefix, python_root, symlinks=True)
+        python_relative = source_python.relative_to(python_prefix)
+        runtime_python = python_root / python_relative
+        if not runtime_python.is_file():
+            raise SystemExit("Copied managed Python executable is missing.")
+        if os.name != "nt" and not os.access(runtime_python, os.X_OK):
+            runtime_python.chmod(runtime_python.stat().st_mode | 0o111)
+
+        run(
+            [
+                "uv",
+                "export",
+                "--locked",
+                "--no-dev",
+                "--no-emit-project",
+                "--format",
+                "requirements.txt",
+                "--output-file",
+                requirements_file,
+            ],
+            cwd=upstream,
+            env=env,
+        )
+
+        site_packages = OUTPUT_ROOT / "site-packages"
+        site_packages.mkdir()
+        run(
+            [
+                "uv",
+                "pip",
+                "install",
+                "--python",
+                runtime_python,
+                "--target",
+                site_packages,
+                "-r",
+                requirements_file,
+            ],
+            cwd=upstream,
+            env=env,
+        )
+
+        adapter_directory = OUTPUT_ROOT / "adapter"
+        copy_upstream_source(upstream, adapter_directory)
+        if not (adapter_directory / "sau_cli.py").is_file():
+            raise SystemExit("Pinned upstream source is missing sau_cli.py.")
+        if not (adapter_directory / "conf.example.py").is_file():
+            raise SystemExit("Pinned upstream source is missing conf.example.py.")
+
+        browser_root = OUTPUT_ROOT / "browser"
+        browser_root.mkdir()
+        runtime_env = env.copy()
+        runtime_env["PYTHONPATH"] = os.pathsep.join(
+            [str(adapter_directory), str(site_packages)]
+        )
+        runtime_env["PYTHONUTF8"] = "1"
+        runtime_env["PYTHONIOENCODING"] = "utf-8"
+        runtime_env["PYTHONNOUSERSITE"] = "1"
+        runtime_env["PLAYWRIGHT_BROWSERS_PATH"] = str(browser_root)
+        runtime_env["PATCHRIGHT_BROWSERS_PATH"] = str(browser_root)
+
+        run([runtime_python, "-m", "patchright", "install", "chromium"], env=runtime_env)
+
+        temporary_config = adapter_directory / "conf.py"
+        shutil.copy2(adapter_directory / "conf.example.py", temporary_config)
+        try:
+            for arguments in (
+                ["-m", "sau_cli", "--help"],
+                ["-m", "sau_cli", "douyin", "--help"],
+                ["-m", "sau_cli", "douyin", "login", "--help"],
+                ["-m", "sau_cli", "douyin", "check", "--help"],
+            ):
+                run([runtime_python, *arguments], cwd=adapter_directory, env=runtime_env)
+        finally:
+            temporary_config.unlink(missing_ok=True)
+
+        browser_smoke = (
+            "from patchright.sync_api import sync_playwright\n"
+            "with sync_playwright() as p:\n"
+            "    browser = p.chromium.launch(headless=True)\n"
+            "    page = browser.new_page()\n"
+            "    page.goto('data:text/html,<title>ecw-runtime-smoke</title>')\n"
+            "    assert page.title() == 'ecw-runtime-smoke'\n"
+            "    browser.close()\n"
+            "print('bundled Patchright Chromium smoke passed')\n"
+        )
+        run([runtime_python, "-c", browser_smoke], cwd=adapter_directory, env=runtime_env)
+
+        if sys.platform == "win32":
+            browser_candidates = sorted(browser_root.rglob("chrome.exe"))
+        else:
+            browser_candidates = sorted(
+                path
+                for path in browser_root.rglob("Chromium")
+                if path.is_file()
+                and path.parent.name == "MacOS"
+                and "Chromium.app" in path.parts
+            )
+        if not browser_candidates:
+            raise SystemExit("Patchright installed Chromium but its headed executable was not found.")
+
+        browser_executable = browser_candidates[0].resolve(strict=True)
+        browser_root_resolved = browser_root.resolve(strict=True)
+        if not browser_executable.is_relative_to(browser_root_resolved):
+            raise SystemExit("Resolved Chromium executable escaped the bundled browser directory.")
+        if os.name != "nt" and not os.access(browser_executable, os.X_OK):
+            browser_executable.chmod(browser_executable.stat().st_mode | 0o111)
+
+        browser_version = run([browser_executable, "--version"], capture=True).splitlines()[-1]
+        python_version = run([runtime_python, "--version"], capture=True).splitlines()[-1]
+        python_relative = runtime_python.relative_to(OUTPUT_ROOT).as_posix()
+        browser_relative = browser_executable.relative_to(OUTPUT_ROOT).as_posix()
+
+        manifest = {
+            "schemaVersion": 2,
+            "adapter": "social-auto-upload",
+            "upstreamCommit": UPSTREAM_COMMIT,
+            "pythonVersion": python_version.removeprefix("Python ").strip(),
+            "browserVersion": browser_version,
+            "pythonExecutable": python_relative,
+            "sitePackages": "site-packages",
+            "adapterWorkingDirectory": "adapter",
+            "browserRoot": "browser",
+            "browserExecutable": browser_relative,
+            "sha256": {
+                python_relative: sha256_file(runtime_python),
+                browser_relative: sha256_file(browser_executable),
+            },
+        }
+        manifest_path = OUTPUT_ROOT / "runtime-manifest.json"
+        manifest_path.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+        total_bytes = sum(
+            path.stat().st_size
+            for path in OUTPUT_ROOT.rglob("*")
+            if path.is_file() and not path.is_symlink()
+        )
+        file_count = sum(
+            1
+            for path in OUTPUT_ROOT.rglob("*")
+            if path.is_file() and not path.is_symlink()
+        )
+        print(
+            "Managed runtime built successfully: "
+            f"{file_count} files, {total_bytes / (1024 * 1024):.1f} MiB, "
+            f"Python {manifest['pythonVersion']}, {browser_version}"
+        )
+        print(f"Manifest: {manifest_path}")
+
+
+if __name__ == "__main__":
+    main()

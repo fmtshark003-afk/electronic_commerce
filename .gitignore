@@ -47,3 +47,10 @@ Thumbs.db
 .vscode/
 *.swp
 *.swo
+
+# Generated target-specific Python, dependencies and Chromium payload (rebuilt in CI)
+src-tauri/resources/sidecars/social-auto-upload/python/
+src-tauri/resources/sidecars/social-auto-upload/site-packages/
+src-tauri/resources/sidecars/social-auto-upload/adapter/
+src-tauri/resources/sidecars/social-auto-upload/browser/
+src-tauri/resources/sidecars/social-auto-upload/runtime-manifest.json

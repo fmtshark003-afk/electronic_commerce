@@ -1,6 +1,6 @@
 # Douyin managed Sidecar runtime contract
 
-Status: implementation slice committed on work/g5-g6-douyin-sidecar-supervisor. The supervisor and Tauri login/check commands are implemented, but the runtime payload is **not yet bundled**. The UI must continue to show the runtime as unavailable until a complete, release-matched payload is installed.
+Status: the Rust supervisor and account login/check UI are implemented. The release build now creates a target-specific, relocatable runtime payload before Tauri packaging. Publishing is deliberately disabled.
 
 ## Runtime layout
 
@@ -11,60 +11,84 @@ The Tauri host resolves the runtime only beneath:
 Expected contents:
 
 - runtime-manifest.json
-- A private, pinned Python runtime (3.12.x)
-- The pinned social-auto-upload checkout/install environment
-- The installed sau CLI entry point
+- A private, relocatable Python 3.12.10 distribution
+- The pinned social-auto-upload source modules
+- A target-specific site-packages directory populated from the pinned upstream uv.lock
 - The matching Patchright Chromium browser payload
 
 The application does not search the user's PATH for Python, sau, Chromium, Chrome, or Patchright. Missing or invalid files cause an unavailable state; there is no global-executable fallback.
 
-## Manifest schema v1
+## Build and package
+
+The release CI build runs:
+
+    python scripts/build_social_auto_upload_runtime.py
+
+The builder:
+
+1. Fetches exactly `dreammis/social-auto-upload@ea113097bd14956975129f0008ecccd221d02218`.
+2. Verifies the upstream uv.lock SHA-256 against `upstream-locks/social-auto-upload.uv.lock.sha256`.
+3. Installs the managed Python 3.12.10 distribution with pinned uv 0.13.13.
+4. Exports the locked non-development dependencies and installs them into the target-specific site-packages directory.
+5. Copies the upstream CLI modules without its Git metadata, tests, docs or developer environment.
+6. Installs the matching Patchright Chromium payload under the bundled browser directory.
+7. Runs the actual bundled Python module, CLI help and a headless Chromium page smoke test.
+8. Generates runtime-manifest.json only after the payload is complete, including SHA-256 values for the Python and Chromium executables.
+
+The Tauri bundle maps `src-tauri/resources/sidecars/social-auto-upload/` to `resource_dir/sidecars/social-auto-upload/`. Windows x64, macOS ARM64 and macOS Intel each build their own native payload; runtimes are not cross-copied between architectures.
+
+## Manifest schema v2
 
 The manifest uses camelCase JSON fields:
 
-\`\`\`json
+```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "adapter": "social-auto-upload",
   "upstreamCommit": "ea113097bd14956975129f0008ecccd221d02218",
-  "pythonVersion": "3.12.x",
-  "browserVersion": "Patchright Chromium <release>",
+  "pythonVersion": "3.12.10",
+  "browserVersion": "Chromium <target build>",
   "pythonExecutable": "python/python.exe",
-  "cliExecutable": "venv/Scripts/sau.exe",
+  "sitePackages": "site-packages",
   "adapterWorkingDirectory": "adapter",
   "browserRoot": "browser",
   "browserExecutable": "browser/chromium/chrome.exe",
   "sha256": {
     "python/python.exe": "<64 lowercase hex characters>",
-    "venv/Scripts/sau.exe": "<64 lowercase hex characters>",
     "browser/chromium/chrome.exe": "<64 lowercase hex characters>"
   }
 }
-\`\`\`
+```
 
-This is a schema example, not a distributable manifest. Each target architecture must provide its own exact relative paths and real SHA-256 values. macOS must point to the actual executable inside the bundled Chromium app payload. The runtime builder must generate the manifest only after the payload is finalized.
+Paths vary by operating system. macOS uses the actual Python executable under the copied Python distribution and the Chromium executable inside the bundled Chromium.app. The builder records exact relative paths and hashes; the example above is illustrative, not a distributable manifest.
 
 The supervisor validates:
 
 1. The runtime root and every referenced path are real directories/files, not symlinks.
 2. Relative paths contain no absolute path, parent traversal, drive prefix, or backslash path ambiguity.
 3. Canonical paths remain under the app-managed runtime root.
-4. The upstream commit matches the pinned revision.
-5. Python, CLI and browser executable hashes match the manifest.
+4. The upstream commit and manifest schema match the pinned revision.
+5. Python and Chromium executable hashes match the manifest.
 6. The browser executable is inside the declared browser root.
 
-The manifest's hashes provide integrity checking against accidental or partial payload changes; they are not a cryptographic signature. The final installer signature, notarization, payload SBOM, dependency lock hashes and third-party notices remain separate release gates.
+The manifest hashes detect accidental or partial payload changes; they are not a cryptographic signature. Installer signing/notarization and the complete payload SBOM remain separate release gates.
 
 ## Process contract
 
-Only two operations are currently exposed:
+The supervisor starts the bundled interpreter directly, not the generated `sau` console-script stub:
 
-- Login: sau douyin login --account default --headed
-- Read-only check: sau douyin check --account default
+- Login: `python -m sau_cli douyin login --account default --headed`
+- Read-only check: `python -m sau_cli douyin check --account default`
+
+This avoids a virtualenv console-script shebang or Windows launcher embedding a build-machine path. The process receives an allowlisted environment. `PYTHONPATH` is assembled in this order:
+
+1. The selected account's private config overlay.
+2. The bundled site-packages directory.
+3. The bundled upstream adapter working directory.
 
 The account alias is a local directory label. The upstream account name remains the constant default because the generated conf.py redirects BASE_DIR to that account's isolated session root.
 
-The child process receives an empty inherited environment plus a strict allowlist: private HOME/USERPROFILE/APPDATA/TEMP directories, the session config overlay, UTF-8 Python settings, the pinned browser path, the runtime's own executable directories and required OS system directories. No cookie, password, token, or browser profile content is returned to the frontend.
+The child process receives private HOME/USERPROFILE/APPDATA/TEMP directories, the session config overlay, UTF-8 Python settings, the pinned browser path, the runtime's own executable directories and required OS system directories. No cookie, password, token, or browser profile content is returned to the frontend.
 
 Login is always user-initiated and uses a visible browser. A successful CLI exit only means the login flow ended; the UI must then run the read-only check. The upstream check prints valid or invalid, but the pinned upstream implementation catches browser/network exceptions and returns False for them too. Therefore:
 
@@ -83,14 +107,14 @@ No publish command is exposed in this implementation slice. A future publish ope
 - Cookie/authorization/token/password lines, private session paths, email/phone-like identifiers and URL query strings are redacted before output reaches the UI.
 - Login and check have independent hard timeouts.
 - Cancellation, timeout and application-state drop terminate the spawned process tree.
-- A cancelled or timed-out publish must never be automatically retried. Publishing is not yet implemented.
+- Windows process-tree termination still needs a real Job Object implementation/acceptance; the current fallback is not the final release gate.
 
 ## Acceptance still required
 
-- Build and include exact managed Python, adapter venv and Patchright Chromium payload for Windows x64, macOS ARM64 and macOS Intel.
-- Add the resource mapping to Tauri packaging and generate release-matched manifests.
-- Pass Rust fmt, Clippy and unit tests on all three CI targets.
-- Add/verify Windows process-tree termination using a job object or equivalent robust mechanism; Unix process-group handling is covered by the current implementation.
-- Verify the login UI, user-visible browser flow, QR/manual interaction, cancellation, timeout, app shutdown and secret-redaction on real Windows.
-- Verify a real account's read-only status check without exposing session data.
-- Keep XHS fail-closed and keep all publishing controls disabled until separate confirmation and platform-side verification gates are accepted.
+- Confirm the three CI installers actually contain the runtime payload and record final installer sizes/hashes.
+- Run the packaged app on a clean Windows x64 machine and both macOS architectures, with no system Python, Node or Java installed.
+- Complete visible user-initiated Douyin login and explicit read-only account check on real accounts; do not use CI mock accounts for this gate.
+- Verify cancellation, timeout, app shutdown and secret redaction on real Windows.
+- Keep Xiaohongshu fail-closed until its separate signing-service boundary is reviewed and accepted.
+- Keep publishing controls disabled until platform-side final-result verification and duplicate-submission protection are implemented and accepted.
+- Complete payload SBOM, license review, installer signing and macOS notarization before public sale.

@@ -85,7 +85,7 @@ struct RuntimeManifest {
     python_version: String,
     browser_version: String,
     python_executable: String,
-    cli_executable: String,
+    site_packages: String,
     adapter_working_directory: String,
     browser_root: String,
     browser_executable: String,
@@ -94,7 +94,7 @@ struct RuntimeManifest {
 
 struct ManagedRuntime {
     python_executable: PathBuf,
-    cli_executable: PathBuf,
+    site_packages: PathBuf,
     adapter_working_directory: PathBuf,
     browser_root: PathBuf,
     python_version: String,
@@ -132,7 +132,7 @@ impl ManagedRuntime {
         let manifest: RuntimeManifest = serde_json::from_slice(&manifest_bytes)
             .map_err(|_| "内置适配器运行时清单格式无效。".to_string())?;
 
-        if manifest.schema_version != 1
+        if manifest.schema_version != 2
             || manifest.adapter != ADAPTER_ID
             || manifest.upstream_commit != PINNED_UPSTREAM_COMMIT
             || manifest.python_version.trim().is_empty()
@@ -143,8 +143,7 @@ impl ManagedRuntime {
 
         let python_executable =
             resolve_verified_file(&root, &manifest.python_executable, &manifest.sha256)?;
-        let cli_executable =
-            resolve_verified_file(&root, &manifest.cli_executable, &manifest.sha256)?;
+        let site_packages = resolve_verified_directory(&root, &manifest.site_packages)?;
         let adapter_working_directory =
             resolve_verified_directory(&root, &manifest.adapter_working_directory)?;
         let browser_root = resolve_verified_directory(&root, &manifest.browser_root)?;
@@ -157,7 +156,7 @@ impl ManagedRuntime {
 
         Ok(Self {
             python_executable,
-            cli_executable,
+            site_packages,
             adapter_working_directory,
             browser_root,
             python_version: manifest.python_version,
@@ -186,12 +185,18 @@ impl ManagedRuntime {
         let temporary = ensure_private_subdirectory(app_data_dir, "tmp")?;
 
         let mut path_entries = Vec::new();
-        if let Some(parent) = self.cli_executable.parent() {
-            path_entries.push(parent.to_path_buf());
-        }
         if let Some(parent) = self.python_executable.parent() {
             path_entries.push(parent.to_path_buf());
+            if let Some(runtime_root) = parent.parent() {
+                path_entries.push(runtime_root.to_path_buf());
+            }
         }
+        let python_path = env::join_paths([
+            session.config_dir.as_path(),
+            self.site_packages.as_path(),
+            self.adapter_working_directory.as_path(),
+        ])
+        .map_err(|_| "无法构建受限的 Python 模块路径。".to_string())?;
 
         #[cfg(windows)]
         {
@@ -218,7 +223,7 @@ impl ManagedRuntime {
             ),
             (
                 OsString::from("PYTHONPATH"),
-                session.config_dir.as_os_str().to_os_string(),
+                python_path,
             ),
             (OsString::from("PYTHONUTF8"), OsString::from("1")),
             (OsString::from("PYTHONIOENCODING"), OsString::from("utf-8")),
@@ -501,26 +506,27 @@ impl SidecarSupervisor {
             }
         }
         let environment = runtime.environment(&session)?;
-        let arguments = match operation {
-            Operation::Login => vec![
+        let mut arguments = vec![OsString::from("-m"), OsString::from("sau_cli")];
+        match operation {
+            Operation::Login => arguments.extend([
                 OsString::from("douyin"),
                 OsString::from("login"),
                 OsString::from("--account"),
                 OsString::from(session.upstream_account_id),
                 OsString::from("--headed"),
-            ],
-            Operation::Check => vec![
+            ]),
+            Operation::Check => arguments.extend([
                 OsString::from("douyin"),
                 OsString::from("check"),
                 OsString::from("--account"),
                 OsString::from(session.upstream_account_id),
-            ],
-        };
+            ]),
+        }
 
         self.start_process(LaunchSpec {
             account_alias: account_alias.to_string(),
             operation,
-            executable: runtime.cli_executable,
+            executable: runtime.python_executable,
             arguments,
             working_directory: runtime.adapter_working_directory,
             environment,
@@ -1105,27 +1111,26 @@ mod tests {
     fn create_runtime(resource_dir: &Path) -> PathBuf {
         let root = resource_dir.join("sidecars").join(ADAPTER_ID);
         fs::create_dir_all(root.join("python")).expect("create python dir");
-        fs::create_dir_all(root.join("venv").join("bin")).expect("create venv dir");
+        fs::create_dir_all(root.join("site-packages")).expect("create site-packages dir");
         fs::create_dir_all(root.join("adapter")).expect("create adapter dir");
         fs::create_dir_all(root.join("browser")).expect("create browser dir");
         fs::write(root.join("python").join("python"), b"python-runtime").expect("write python");
-        fs::write(root.join("venv").join("bin").join("sau"), b"sau-cli").expect("write cli");
         fs::write(root.join("browser").join("chromium"), b"chromium-runtime")
             .expect("write chromium");
 
         let mut sha256 = BTreeMap::new();
-        for relative in ["python/python", "venv/bin/sau", "browser/chromium"] {
+        for relative in ["python/python", "browser/chromium"] {
             sha256.insert(relative.to_string(), file_hash(&root.join(relative)));
         }
 
         let manifest = RuntimeManifest {
-            schema_version: 1,
+            schema_version: 2,
             adapter: ADAPTER_ID.to_string(),
             upstream_commit: PINNED_UPSTREAM_COMMIT.to_string(),
-            python_version: "3.12.9".to_string(),
+            python_version: "3.12.10".to_string(),
             browser_version: "Chromium 131.0.6778.0".to_string(),
             python_executable: "python/python".to_string(),
-            cli_executable: "venv/bin/sau".to_string(),
+            site_packages: "site-packages".to_string(),
             adapter_working_directory: "adapter".to_string(),
             browser_root: "browser".to_string(),
             browser_executable: "browser/chromium".to_string(),
@@ -1250,8 +1255,8 @@ mod tests {
         let directory = tempdir().expect("resource directory");
         let root = create_runtime(directory.path());
         let runtime = ManagedRuntime::discover(directory.path()).expect("discover runtime");
-        assert_eq!(runtime.cli_executable, root.join("venv/bin/sau"));
         assert_eq!(runtime.python_executable, root.join("python/python"));
+        assert_eq!(runtime.site_packages, root.join("site-packages"));
         assert_eq!(runtime.browser_root, root.join("browser"));
         assert_eq!(runtime.python_version, "3.12.9");
         assert_eq!(runtime.browser_version, "Chromium 131.0.6778.0");
@@ -1260,7 +1265,7 @@ mod tests {
     #[test]
     fn runtime_environment_is_allowlisted_and_uses_private_account_paths() {
         let directory = tempdir().expect("resource directory");
-        create_runtime(directory.path());
+        let root = create_runtime(directory.path());
         let runtime = ManagedRuntime::discover(directory.path()).expect("discover runtime");
         let app_data = tempdir().expect("app data directory");
         let session = crate::adapter_sessions::prepare_social_auto_upload_session(
@@ -1279,9 +1284,15 @@ mod tests {
 
         assert_eq!(value("PYTHONUTF8").as_deref(), Some("1"));
         assert_eq!(value("PYTHONNOUSERSITE").as_deref(), Some("1"));
+        let expected_python_path = env::join_paths([
+            session.config_dir.as_path(),
+            root.join("site-packages").as_path(),
+            root.join("adapter").as_path(),
+        ])
+        .expect("join expected Python module paths");
         assert_eq!(
             value("PYTHONPATH").as_deref(),
-            Some(session.config_dir.to_string_lossy().as_ref())
+            Some(expected_python_path.to_string_lossy().as_ref())
         );
         let expected_browser_root = fs::canonicalize(
             directory
@@ -1318,13 +1329,13 @@ mod tests {
     fn runtime_rejects_hash_mismatch_and_path_traversal() {
         let directory = tempdir().expect("resource directory");
         let root = create_runtime(directory.path());
-        fs::write(root.join("venv/bin/sau"), b"tampered-cli").expect("tamper cli");
+        fs::write(root.join("browser/chromium"), b"tampered-browser").expect("tamper browser");
         assert!(ManagedRuntime::discover(directory.path()).is_err());
 
         let mut manifest: RuntimeManifest =
             serde_json::from_slice(&fs::read(root.join(MANIFEST_NAME)).expect("read manifest"))
                 .expect("parse manifest");
-        manifest.cli_executable = "../outside/sau".to_string();
+        manifest.browser_executable = "../outside/chromium".to_string();
         fs::write(
             root.join(MANIFEST_NAME),
             serde_json::to_vec(&manifest).expect("serialize manifest"),
