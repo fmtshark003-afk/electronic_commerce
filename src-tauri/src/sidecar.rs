@@ -303,7 +303,11 @@ fn probe_browser_version(browser_executable: &Path) -> Result<String, String> {
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let version = if stdout.trim().is_empty() { stderr.trim() } else { stdout.trim() };
+    let version = if stdout.trim().is_empty() {
+        stderr.trim()
+    } else {
+        stdout.trim()
+    };
     let version = version.lines().last().unwrap_or_default().trim();
     if version.is_empty()
         || !(version.contains("Chrome") || version.contains("Chromium") || version.contains("Edge"))
