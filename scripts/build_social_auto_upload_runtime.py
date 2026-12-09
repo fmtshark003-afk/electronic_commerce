@@ -97,9 +97,11 @@ def write_chromium_notices(
     credits_path = notice_directory / "LICENSES.chromium.html"
     credits_script = r'''
 import os
+import socket
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 from patchright.sync_api import sync_playwright
 
@@ -107,6 +109,9 @@ output = Path(sys.argv[1])
 browser_executable = Path(sys.argv[2])
 profile = Path(sys.argv[3])
 profile.mkdir(parents=True, exist_ok=True)
+with socket.socket() as listener:
+    listener.bind(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
 command = [
     str(browser_executable),
     "--headless",
@@ -115,33 +120,48 @@ command = [
     "--no-default-browser-check",
     "--disable-background-networking",
     "--allow-chrome-scheme-url",
-    "--remote-debugging-port=0",
+    f"--remote-debugging-port={port}",
+    "--remote-debugging-address=127.0.0.1",
     "--remote-allow-origins=*",
     f"--user-data-dir={profile}",
     "chrome://credits/",
 ]
-process = subprocess.Popen(
-    command,
-    cwd=browser_executable.parent,
-    env=os.environ.copy(),
-    stdout=subprocess.DEVNULL,
-    stderr=subprocess.DEVNULL,
-)
-try:
-    active_port_file = profile / "DevToolsActivePort"
-    startup_deadline = time.monotonic() + 30
-    while not active_port_file.is_file():
-        if process.poll() is not None:
-            raise RuntimeError(
-                f"Bundled Chromium exited before opening DevTools (exit={process.returncode})."
-            )
-        if time.monotonic() >= startup_deadline:
-            raise RuntimeError("Bundled Chromium did not expose its DevTools endpoint.")
-        time.sleep(0.25)
+stderr_path = profile / "chrome-stderr.log"
+with stderr_path.open("wb") as stderr_log:
+    process = subprocess.Popen(
+        command,
+        cwd=browser_executable.parent,
+        env=os.environ.copy(),
+        stdout=subprocess.DEVNULL,
+        stderr=stderr_log,
+    )
+    try:
+        endpoint = f"http://127.0.0.1:{port}"
+        startup_deadline = time.monotonic() + 30
+        while True:
+            if process.poll() is not None:
+                stderr_log.flush()
+                raise RuntimeError(
+                    "Bundled Chromium exited before exposing DevTools "
+                    f"(exit={process.returncode}): "
+                    f"{stderr_path.read_text(encoding='utf-8', errors='replace')[-3000:]}"
+                )
+            try:
+                with urllib.request.urlopen(endpoint + "/json/version", timeout=2) as response:
+                    if response.status == 200:
+                        break
+            except Exception:
+                pass
+            if time.monotonic() >= startup_deadline:
+                stderr_log.flush()
+                raise RuntimeError(
+                    "Bundled Chromium did not expose its DevTools endpoint: "
+                    f"{stderr_path.read_text(encoding='utf-8', errors='replace')[-3000:]}"
+                )
+            time.sleep(0.25)
 
-    port = active_port_file.read_text(encoding="utf-8").splitlines()[0].strip()
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+        with sync_playwright() as playwright:
+        browser = playwright.chromium.connect_over_cdp(endpoint)
         try:
             deadline = time.monotonic() + 45
             page_html = ""
