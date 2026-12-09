@@ -95,7 +95,7 @@ def write_chromium_notices(
     (notice_directory / "LICENSE").write_bytes(fetch_chromium_license(browser_version))
 
     credits_path = notice_directory / "LICENSES.chromium.html"
-    credits_script = r"""
+    credits_script = r'''
 import sys
 import time
 from pathlib import Path
@@ -173,7 +173,7 @@ with sync_playwright() as playwright:
         )
     finally:
         browser.close()
-"""
+'''
     with tempfile.TemporaryDirectory(prefix="ecw-chromium-credits-") as temporary:
         credits_env = runtime_env.copy()
         credits_env.update(
