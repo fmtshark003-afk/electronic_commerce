@@ -83,7 +83,13 @@ def fetch_chromium_license(browser_version: str) -> bytes:
     return license_text
 
 
-def write_chromium_notices(browser_executable: Path, browser_version: str) -> Path:
+def write_chromium_notices(
+    runtime_python: Path,
+    runtime_env: dict[str, str],
+    adapter_directory: Path,
+    browser_executable: Path,
+    browser_version: str,
+) -> Path:
     notice_directory = OUTPUT_ROOT / "third-party-notices" / "chromium"
     notice_directory.mkdir(parents=True, exist_ok=True)
     (notice_directory / "LICENSE").write_bytes(fetch_chromium_license(browser_version))
@@ -169,8 +175,18 @@ with sync_playwright() as playwright:
         browser.close()
 """
     with tempfile.TemporaryDirectory(prefix="ecw-chromium-credits-") as temporary:
-        user_data_dir = Path(temporary) / "profile"
-        user_data_dir.mkdir()
+        credits_env = runtime_env.copy()
+        credits_env.update(
+            {
+                "HOME": temporary,
+                "TMPDIR": temporary,
+                "TMP": temporary,
+                "TEMP": temporary,
+                "APPDATA": temporary,
+                "LOCALAPPDATA": temporary,
+                "USERPROFILE": temporary,
+            }
+        )
         credits_result = subprocess.run(
             [
                 str(runtime_python),
@@ -179,24 +195,7 @@ with sync_playwright() as playwright:
                 str(credits_path),
             ],
             cwd=adapter_directory,
-            env={
-                **os.environ,
-                "PLAYWRIGHT_BROWSERS_PATH": str(browser_executable.parents[2]),
-                "PATCHRIGHT_BROWSERS_PATH": str(browser_executable.parents[2]),
-                "PYTHONPATH": os.pathsep.join(
-                    [
-                        str(OUTPUT_ROOT / "site-packages"),
-                        str(adapter_directory),
-                    ]
-                ),
-                "PYTHONUTF8": "1",
-                "PYTHONIOENCODING": "utf-8",
-                "PYTHONNOUSERSITE": "1",
-                "HOME": temporary,
-                "TMPDIR": temporary,
-                "TMP": temporary,
-                "TEMP": temporary,
-            },
+            env=credits_env,
             check=False,
             text=True,
             encoding="utf-8",
@@ -485,7 +484,7 @@ def main() -> None:
             browser_executable.chmod(browser_executable.stat().st_mode | 0o111)
 
         browser_version = run([browser_executable, "--version"], capture=True).splitlines()[-1]
-        write_chromium_notices(browser_executable, browser_version)
+        write_chromium_notices(runtime_python, runtime_env, adapter_directory, browser_executable, browser_version)
         python_version = run([runtime_python, "--version"], capture=True).splitlines()[-1]
         python_relative = runtime_python.relative_to(OUTPUT_ROOT).as_posix()
         browser_relative = browser_executable.relative_to(OUTPUT_ROOT).as_posix()
