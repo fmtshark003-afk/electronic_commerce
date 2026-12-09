@@ -4,13 +4,16 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from pathlib import Path
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +52,96 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+def fetch_chromium_license(browser_version: str) -> bytes:
+    match = re.search(r"\\b(\\d+\\.\\d+\\.\\d+\\.\\d+)\\b", browser_version)
+    if not match:
+        raise SystemExit(f"Cannot identify the bundled Chromium source tag: {browser_version}")
+    version = match.group(1)
+    url = (
+        "https://chromium.googlesource.com/chromium/src/+/refs/tags/"
+        f"{version}/LICENSE?format=TEXT"
+    )
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": "electronic-commerce-workbench-runtime-builder/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=45) as response:
+            encoded_license = response.read()
+        license_text = base64.b64decode(encoded_license, validate=True)
+    except Exception as error:
+        raise SystemExit(
+            f"Could not retrieve the Chromium LICENSE for exact browser tag {version}: {error}"
+        ) from error
+    if (
+        b"Chromium Authors" not in license_text
+        or b"Redistribution" not in license_text
+        or b"AS IS" not in license_text
+    ):
+        raise SystemExit(f"Chromium LICENSE content did not validate for tag {version}.")
+    return license_text
+
+
+def write_chromium_notices(
+    runtime_python: Path,
+    runtime_env: dict[str, str],
+    adapter_directory: Path,
+    browser_version: str,
+) -> Path:
+    notice_directory = OUTPUT_ROOT / "third-party-notices" / "chromium"
+    notice_directory.mkdir(parents=True, exist_ok=True)
+    (notice_directory / "LICENSE").write_bytes(fetch_chromium_license(browser_version))
+
+    credits_path = notice_directory / "LICENSES.chromium.html"
+    credits_script = r"""
+import sys
+from pathlib import Path
+from patchright.sync_api import sync_playwright
+
+output = Path(sys.argv[1])
+with sync_playwright() as playwright:
+    browser = playwright.chromium.launch(headless=True)
+    try:
+        page = browser.new_page()
+        page.goto("chrome://credits/", wait_until="domcontentloaded", timeout=60000)
+        page.wait_for_selector("body", timeout=30000)
+        page.evaluate("""() => {
+            document.querySelectorAll("input[type=checkbox]").forEach((item) => {
+                item.checked = true;
+            });
+            document.querySelectorAll(".license").forEach((item) => {
+                item.style.display = "block";
+                item.style.visibility = "visible";
+            });
+        }""")
+        body_text = page.locator("body").inner_text()
+        if len(body_text) < 50000 or "Chromium" not in body_text:
+            raise RuntimeError(
+                "chrome://credits did not expose the full bundled Chromium notices "
+                f"(only {len(body_text)} text characters were returned)"
+            )
+        page_html = page.content()
+        if len(page_html) < 100000 or "Credits" not in page_html:
+            raise RuntimeError("The bundled Chromium credits page is incomplete.")
+        output.write_text(page_html, encoding="utf-8")
+        print(
+            "Generated exact-version Chromium credits from chrome://credits: "
+            f"{len(body_text)} text characters, {len(page_html)} HTML characters"
+        )
+    finally:
+        browser.close()
+"""
+    run(
+        [runtime_python, "-c", credits_script, credits_path],
+        cwd=adapter_directory,
+        env=runtime_env,
+    )
+    if not credits_path.is_file() or credits_path.stat().st_size < 100000:
+        raise SystemExit("The generated Chromium third-party notice is missing or incomplete.")
+    return notice_directory
+
+
 
 
 def copy_upstream_source(source: Path, destination: Path) -> None:
@@ -261,19 +354,9 @@ def main() -> None:
         ):
             raise SystemExit("An FFmpeg executable remains in the bundled browser payload.")
 
-        chromium_notice_candidates = [
-            path
-            for path in browser_root.rglob("LICENSES.chromium.html")
-            if (path.parent / "LICENSE").is_file()
-        ]
-        if not chromium_notice_candidates:
-            raise SystemExit("Patchright Chromium LICENSE and LICENSES.chromium.html notices are missing.")
-        chromium_notice = chromium_notice_candidates[0]
-        chromium_license = chromium_notice.parent / "LICENSE"
-        notice_directory = OUTPUT_ROOT / "third-party-notices" / "chromium"
-        notice_directory.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(chromium_license, notice_directory / "LICENSE")
-        shutil.copy2(chromium_notice, notice_directory / "LICENSES.chromium.html")
+        # The browser archive does not ship the generated credits page as a file.
+        # Retrieve the exact Chromium source LICENSE and render chrome://credits
+        # from the bundled browser itself so the notice matches this browser build.
 
         temporary_config = adapter_directory / "conf.py"
         shutil.copy2(adapter_directory / "conf.example.py", temporary_config)
@@ -326,6 +409,7 @@ def main() -> None:
             browser_executable.chmod(browser_executable.stat().st_mode | 0o111)
 
         browser_version = run([browser_executable, "--version"], capture=True).splitlines()[-1]
+        write_chromium_notices(runtime_python, runtime_env, adapter_directory, browser_version)
         python_version = run([runtime_python, "--version"], capture=True).splitlines()[-1]
         python_relative = runtime_python.relative_to(OUTPUT_ROOT).as_posix()
         browser_relative = browser_executable.relative_to(OUTPUT_ROOT).as_posix()
