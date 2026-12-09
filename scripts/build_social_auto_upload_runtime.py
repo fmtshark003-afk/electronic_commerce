@@ -261,12 +261,15 @@ def main() -> None:
         ):
             raise SystemExit("An FFmpeg executable remains in the bundled browser payload.")
 
-        chromium_notice = next(browser_root.rglob("LICENSES.chromium.html"), None)
-        if chromium_notice is None:
-            raise SystemExit("Patchright Chromium LICENSES.chromium.html notice is missing.")
+        chromium_notice_candidates = [
+            path
+            for path in browser_root.rglob("LICENSES.chromium.html")
+            if (path.parent / "LICENSE").is_file()
+        ]
+        if not chromium_notice_candidates:
+            raise SystemExit("Patchright Chromium LICENSE and LICENSES.chromium.html notices are missing.")
+        chromium_notice = chromium_notice_candidates[0]
         chromium_license = chromium_notice.parent / "LICENSE"
-        if not chromium_license.is_file():
-            raise SystemExit("Patchright Chromium LICENSE file is missing beside its notices.")
         notice_directory = OUTPUT_ROOT / "third-party-notices" / "chromium"
         notice_directory.mkdir(parents=True, exist_ok=True)
         shutil.copy2(chromium_license, notice_directory / "LICENSE")
