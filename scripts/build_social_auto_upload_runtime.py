@@ -81,12 +81,24 @@ def run(
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+        # Do not call communicate() again here: a Chromium descendant can
+        # inherit redirected pipe handles and keep communicate() blocked even
+        # after the root process exits. Close our read ends and bound the wait.
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
         try:
             process.kill()
         except OSError:
             pass
-        stdout, stderr = process.communicate()
-        detail = (stderr or stdout or "").strip()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        detail = ""
         message = f"Command exceeded its {timeout:g}s timeout: {' '.join(rendered)}"
         if detail:
             message += f"\nLast output: {detail[-2000:]}"
