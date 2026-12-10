@@ -293,6 +293,7 @@ impl ManagedRuntime {
     }
 }
 
+#[cfg(not(windows))]
 fn probe_browser_version(browser_executable: &Path) -> Result<String, String> {
     let output = Command::new(browser_executable)
         .arg("--version")
@@ -315,6 +316,85 @@ fn probe_browser_version(browser_executable: &Path) -> Result<String, String> {
         return Err("内置浏览器不是受支持的 Chromium 系浏览器。".to_string());
     }
     Ok(version.to_string())
+}
+
+#[cfg(windows)]
+fn probe_browser_version(browser_executable: &Path) -> Result<String, String> {
+    use std::{ffi::c_void, os::windows::ffi::OsStrExt};
+
+    #[link(name = "version")]
+    unsafe extern "system" {
+        #[link_name = "GetFileVersionInfoSizeW"]
+        fn get_file_version_info_size_w(file_name: *const u16, handle: *mut u32) -> u32;
+        #[link_name = "GetFileVersionInfoW"]
+        fn get_file_version_info_w(
+            file_name: *const u16,
+            handle: u32,
+            length: u32,
+            data: *mut c_void,
+        ) -> i32;
+        #[link_name = "VerQueryValueW"]
+        fn ver_query_value_w(
+            block: *const c_void,
+            sub_block: *const u16,
+            value: *mut *mut c_void,
+            length: *mut u32,
+        ) -> i32;
+    }
+
+    let file_name = browser_executable
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect::<Vec<_>>();
+    let mut ignored_handle = 0u32;
+    let size = unsafe { get_file_version_info_size_w(file_name.as_ptr(), &mut ignored_handle) };
+    if size == 0 {
+        return Err("无法读取内置 Chromium 的 Windows 文件版本资源。".to_string());
+    }
+
+    let mut version_data = vec![0u8; size as usize];
+    let loaded = unsafe {
+        get_file_version_info_w(
+            file_name.as_ptr(),
+            0,
+            size,
+            version_data.as_mut_ptr().cast::<c_void>(),
+        )
+    };
+    if loaded == 0 {
+        return Err("无法加载内置 Chromium 的 Windows 文件版本资源。".to_string());
+    }
+
+    let sub_block = [b'\\' as u16, 0];
+    let mut value = std::ptr::null_mut::<c_void>();
+    let mut value_length = 0u32;
+    let queried = unsafe {
+        ver_query_value_w(
+            version_data.as_ptr().cast::<c_void>(),
+            sub_block.as_ptr(),
+            &mut value,
+            &mut value_length,
+        )
+    };
+    if queried == 0 || value.is_null() || value_length < std::mem::size_of::<[u32; 13]>() as u32 {
+        return Err("内置 Chromium 的 Windows 文件版本资源格式无效。".to_string());
+    }
+
+    let fixed_info = unsafe { &*value.cast::<[u32; 13]>() };
+    if fixed_info[0] != 0xFEEF04BD {
+        return Err("内置 Chromium 的 Windows 文件版本签名无效。".to_string());
+    }
+
+    let file_version_ms = fixed_info[2];
+    let file_version_ls = fixed_info[3];
+    Ok(format!(
+        "{}.{}.{}.{}",
+        (file_version_ms >> 16) & 0xFFFF,
+        file_version_ms & 0xFFFF,
+        (file_version_ls >> 16) & 0xFFFF,
+        file_version_ls & 0xFFFF,
+    ))
 }
 
 fn validate_relative_path(raw: &str) -> Result<PathBuf, String> {
@@ -1294,6 +1374,19 @@ mod tests {
             sha256_file(&path).expect("hash abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_browser_version_probe_reads_pe_metadata_without_launching_the_binary() {
+        let system_root = env::var_os("SystemRoot").expect("Windows system root");
+        let kernel32 = PathBuf::from(system_root)
+            .join("System32")
+            .join("kernel32.dll");
+        let version = probe_browser_version(&kernel32).expect("read Windows PE version resource");
+        let parts = version.split('.').collect::<Vec<_>>();
+        assert_eq!(parts.len(), 4);
+        assert!(parts.iter().all(|part| part.parse::<u32>().is_ok()));
     }
 
     #[test]

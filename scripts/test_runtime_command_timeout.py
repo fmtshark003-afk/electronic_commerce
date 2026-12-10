@@ -10,9 +10,17 @@ import unittest
 from pathlib import Path
 
 from build_social_auto_upload_runtime import run
+from windows_file_version import read_windows_file_version
 
 
 class RuntimeCommandTimeoutTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Windows PE metadata is only available on Windows")
+    def test_windows_pe_version_reader_returns_a_four_part_version(self) -> None:
+        version = read_windows_file_version(Path(sys.executable))
+        parts = version.split(".")
+        self.assertEqual(len(parts), 4)
+        self.assertTrue(all(part.isdigit() for part in parts))
+
     def test_timeout_terminates_the_entire_process_tree(self) -> None:
         with tempfile.TemporaryDirectory(prefix="ecw-runtime-timeout-test-") as temporary:
             marker = Path(temporary) / "child-survived.txt"

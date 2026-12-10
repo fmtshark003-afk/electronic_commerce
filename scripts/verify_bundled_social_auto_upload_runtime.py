@@ -13,6 +13,8 @@ import sys
 import tempfile
 from pathlib import Path, PurePosixPath
 
+from windows_file_version import read_windows_file_version
+
 PINNED_UPSTREAM_COMMIT = "ea113097bd14956975129f0008ecccd221d02218"
 
 
@@ -211,7 +213,14 @@ def main() -> None:
         if not Path(python_probe["prefix"]).resolve(strict=True).is_relative_to(runtime_root):
             raise SystemExit("Installed Python prefix resolves outside the app runtime directory.")
 
-        browser_version = run([browser_executable, "--version"], cwd=adapter_directory, env=env)
+        if sys.platform == "win32":
+            browser_version = read_windows_file_version(browser_executable)
+        else:
+            browser_version = run(
+                [browser_executable, "--version"],
+                cwd=adapter_directory,
+                env=env,
+            )
         if browser_version != manifest.get("browserVersion"):
             raise SystemExit(
                 f"Chromium version mismatch: manifest={manifest.get('browserVersion')}, runtime={browser_version}"

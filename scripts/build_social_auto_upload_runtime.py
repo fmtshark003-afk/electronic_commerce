@@ -17,6 +17,8 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+from windows_file_version import read_windows_file_version
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_ROOT = REPOSITORY_ROOT / "src-tauri" / "resources" / "sidecars" / "social-auto-upload"
 UPSTREAM_URL = "https://github.com/dreammis/social-auto-upload.git"
@@ -615,7 +617,14 @@ def main() -> None:
         if os.name != "nt" and not os.access(browser_executable, os.X_OK):
             browser_executable.chmod(browser_executable.stat().st_mode | 0o111)
 
-        browser_version = run([browser_executable, "--version"], capture=True, timeout=45).splitlines()[-1]
+        if sys.platform == "win32":
+            browser_version = read_windows_file_version(browser_executable)
+        else:
+            browser_version = run(
+                [browser_executable, "--version"],
+                capture=True,
+                timeout=45,
+            ).splitlines()[-1]
         write_chromium_notices(runtime_python, runtime_env, adapter_directory, browser_executable, browser_version)
         python_version = run([runtime_python, "--version"], capture=True).splitlines()[-1]
         python_relative = runtime_python.relative_to(OUTPUT_ROOT).as_posix()
