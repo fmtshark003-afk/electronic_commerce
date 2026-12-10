@@ -96,158 +96,136 @@ def write_chromium_notices(
 
     credits_path = notice_directory / "LICENSES.chromium.html"
     credits_script = r'''
-import os
-import socket
-import subprocess
 import sys
 import time
-import urllib.request
 from pathlib import Path
 from patchright.sync_api import sync_playwright
 
 output = Path(sys.argv[1])
-browser_executable = Path(sys.argv[2])
-profile = Path(sys.argv[3])
-profile.mkdir(parents=True, exist_ok=True)
-with socket.socket() as listener:
-    listener.bind(("127.0.0.1", 0))
-    port = listener.getsockname()[1]
-command = [
-    str(browser_executable),
-    "--headless",
-    "--disable-gpu",
-    "--no-first-run",
-    "--no-default-browser-check",
-    "--disable-background-networking",
-    "--allow-chrome-scheme-url",
-    f"--remote-debugging-port={port}",
-    "--remote-debugging-address=127.0.0.1",
-    "--remote-allow-origins=*",
-    f"--user-data-dir={profile}",
-    "chrome://credits/",
-]
-stderr_path = profile / "chrome-stderr.log"
-with stderr_path.open("wb") as stderr_log:
-    process = subprocess.Popen(
-        command,
-        cwd=browser_executable.parent,
-        env=os.environ.copy(),
-        stdout=subprocess.DEVNULL,
-        stderr=stderr_log,
+with sync_playwright() as playwright:
+    browser = playwright.chromium.launch(
+        headless=True,
+        args=["--allow-chrome-scheme-url", "--disable-gpu"],
     )
     try:
-        endpoint = f"http://127.0.0.1:{port}"
-        startup_deadline = time.monotonic() + 30
-        while True:
-            if process.poll() is not None:
-                stderr_log.flush()
-                raise RuntimeError(
-                    "Bundled Chromium exited before exposing DevTools "
-                    f"(exit={process.returncode}): "
-                    f"{stderr_path.read_text(encoding='utf-8', errors='replace')[-3000:]}"
+        seed_page = browser.new_page()
+        browser_cdp = browser.new_browser_cdp_session()
+        targets = browser_cdp.send("Target.getTargets").get("targetInfos", [])
+        seed_target = next(
+            (
+                target
+                for target in targets
+                if target.get("type") == "page"
+                and target.get("url") == "about:blank"
+                and target.get("browserContextId")
+            ),
+            None,
+        )
+        if seed_target is None:
+            raise RuntimeError("Could not identify the bundled browser's isolated context.")
+
+        created = browser_cdp.send(
+            "Target.createTarget",
+            {
+                "url": "chrome://credits/",
+                "browserContextId": seed_target["browserContextId"],
+            },
+        )
+        target_id = created.get("targetId")
+        if not target_id:
+            raise RuntimeError("Chromium did not create the chrome://credits target.")
+
+        deadline = time.monotonic() + 45
+        page = None
+        while time.monotonic() < deadline:
+            for context in browser.contexts:
+                page = next(
+                    (
+                        candidate
+                        for candidate in context.pages
+                        if candidate.url.startswith("chrome://credits")
+                    ),
+                    None,
                 )
-            try:
-                with urllib.request.urlopen(endpoint + "/json/version", timeout=2) as response:
-                    if response.status == 200:
-                        break
-            except Exception:
-                pass
-            if time.monotonic() >= startup_deadline:
-                stderr_log.flush()
-                raise RuntimeError(
-                    "Bundled Chromium did not expose its DevTools endpoint: "
-                    f"{stderr_path.read_text(encoding='utf-8', errors='replace')[-3000:]}"
-                )
+                if page is not None:
+                    break
+            if page is not None:
+                break
             time.sleep(0.25)
 
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.connect_over_cdp(endpoint)
-            try:
-                deadline = time.monotonic() + 45
-                page_html = ""
-                body_text = ""
-                license_sections = 0
-                cdp = None
-                while time.monotonic() < deadline:
-                    pages = [
-                        page
-                        for context in browser.contexts
-                        for page in context.pages
-                    ]
-                    page = next(
-                        (item for item in pages if item.url.startswith("chrome://credits")),
-                        None,
-                    )
-                    if page is not None:
-                        try:
-                            if cdp is None:
-                                cdp = page.context.new_cdp_session(page)
-                                cdp.send("Runtime.enable")
-                            result = cdp.send(
-                                "Runtime.evaluate",
-                                {
-                                    "expression": """(() => {
-                                        document.querySelectorAll("input[type=checkbox]").forEach((item) => {
-                                            item.checked = true;
-                                        });
-                                        document.querySelectorAll(".license").forEach((item) => {
-                                            item.style.display = "block";
-                                            item.style.visibility = "visible";
-                                        });
-                                        return {
-                                            html: document.documentElement ? document.documentElement.outerHTML : "",
-                                            text: document.body ? document.body.innerText : ""
-                                        };
-                                    })()""",
-                                    "returnByValue": True,
-                                },
-                            )
-                            value = result.get("result", {}).get("value", {})
-                            page_html = value.get("html", "")
-                            body_text = value.get("text", "")
-                            license_sections = page_html.count('class="license"')
-                            if (
-                                len(body_text) >= 50000
-                                and len(page_html) >= 100000
-                                and "Credits" in page_html
-                                and "Chromium" in body_text
-                                and license_sections >= 10
-                            ):
-                                break
-                        except Exception:
-                            pass
-                    time.sleep(0.25)
+        if page is None:
+            targets = browser_cdp.send("Target.getTargets").get("targetInfos", [])
+            target = next(
+                (item for item in targets if item.get("targetId") == target_id),
+                None,
+            )
+            raise RuntimeError(
+                "The browser created the credits target but Playwright could not attach "
+                f"to it (target={target!r})."
+            )
 
-                if (
-                    len(body_text) < 50000
-                    or len(page_html) < 100000
-                    or "Credits" not in page_html
-                    or "Chromium" not in body_text
-                    or license_sections < 10
-                ):
-                    raise RuntimeError(
-                        "The bundled Chromium chrome://credits page did not expose a complete "
-                        f"notice document: {len(body_text)} text characters, "
-                        f"{len(page_html)} HTML characters, {license_sections} license sections."
-                    )
-                output.write_text(page_html, encoding="utf-8")
-                print(
-                    "Generated exact-version Chromium credits from the bundled browser: "
-                    f"{len(page_html)} HTML characters, {license_sections} license sections"
-                )
-            finally:
-                browser.close()
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("Runtime.enable")
+        deadline = time.monotonic() + 45
+        page_html = ""
+        body_text = ""
+        license_sections = 0
+        while time.monotonic() < deadline:
+            result = cdp.send(
+                "Runtime.evaluate",
+                {
+                    "expression": """(() => {
+                        document.querySelectorAll("input[type=checkbox]").forEach((item) => {
+                            item.checked = true;
+                        });
+                        document.querySelectorAll(".license").forEach((item) => {
+                            item.style.display = "block";
+                            item.style.visibility = "visible";
+                        });
+                        return {
+                            html: document.documentElement ? document.documentElement.outerHTML : "",
+                            text: document.body ? document.body.innerText : "",
+                            licenseSections: document.querySelectorAll(".license").length
+                        };
+                    })()""",
+                    "returnByValue": True,
+                },
+            )
+            value = result.get("result", {}).get("value", {})
+            page_html = value.get("html", "")
+            body_text = value.get("text", "")
+            license_sections = value.get("licenseSections", 0)
+            if (
+                len(body_text) >= 50000
+                and len(page_html) >= 100000
+                and "Credits" in page_html
+                and "Chromium" in body_text
+                and license_sections >= 10
+            ):
+                break
+            time.sleep(0.25)
+
+        if (
+            len(body_text) < 50000
+            or len(page_html) < 100000
+            or "Credits" not in page_html
+            or "Chromium" not in body_text
+            or license_sections < 10
+        ):
+            raise RuntimeError(
+                "The bundled Chromium chrome://credits page did not expose a complete "
+                f"notice document: {len(body_text)} text characters, "
+                f"{len(page_html)} HTML characters, {license_sections} license sections."
+            )
+        output.write_text(page_html, encoding="utf-8")
+        print(
+            "Generated exact-version Chromium credits from the bundled browser: "
+            f"{len(page_html)} HTML characters, {license_sections} license sections"
+        )
     finally:
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=10)
+        browser.close()
 '''
     with tempfile.TemporaryDirectory(prefix="ecw-chromium-credits-") as temporary:
-        profile = Path(temporary) / "profile"
         credits_env = runtime_env.copy()
         credits_env.update(
             {
@@ -266,8 +244,6 @@ with stderr_path.open("wb") as stderr_log:
                 "-c",
                 credits_script,
                 str(credits_path),
-                str(browser_executable),
-                str(profile),
             ],
             cwd=adapter_directory,
             env=credits_env,
@@ -285,7 +261,7 @@ with stderr_path.open("wb") as stderr_log:
             print(credits_result.stderr.rstrip(), file=sys.stderr)
         if credits_result.returncode != 0:
             raise SystemExit(
-                "Could not extract the bundled Chromium credits via its startup WebUI: "
+                "Could not extract the bundled Chromium credits through its browser CDP session: "
                 f"{credits_result.stderr[-4000:]}"
             )
 
