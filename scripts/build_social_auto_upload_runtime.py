@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -75,7 +76,7 @@ def run(
                 pass
         else:
             try:
-                os.killpg(process.pid, __import__("signal").SIGKILL)
+                os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
         try:
@@ -86,7 +87,7 @@ def run(
         detail = (stderr or stdout or "").strip()
         message = f"Command exceeded its {timeout:g}s timeout: {' '.join(rendered)}"
         if detail:
-            message += f"\\nLast output: {detail[-2000:]}"
+            message += f"\nLast output: {detail[-2000:]}"
         raise SystemExit(message) from error
 
     if process.returncode != 0:
@@ -614,7 +615,7 @@ def main() -> None:
         if os.name != "nt" and not os.access(browser_executable, os.X_OK):
             browser_executable.chmod(browser_executable.stat().st_mode | 0o111)
 
-        browser_version = run(\n            [browser_executable, "--version"],\n            capture=True,\n            timeout=45,\n        ).splitlines()[-1]
+        browser_version = run([browser_executable, "--version"], capture=True, timeout=45).splitlines()[-1]
         write_chromium_notices(runtime_python, runtime_env, adapter_directory, browser_executable, browser_version)
         python_version = run([runtime_python, "--version"], capture=True).splitlines()[-1]
         python_relative = runtime_python.relative_to(OUTPUT_ROOT).as_posix()
