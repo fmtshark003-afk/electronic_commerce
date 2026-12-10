@@ -15,6 +15,20 @@ from pathlib import Path, PurePosixPath
 
 from windows_file_version import read_windows_file_version
 
+def console_safe_text(value: str, encoding: str | None = None) -> str:
+    """Escape characters that cannot be represented by the current Windows console code page."""
+    selected_encoding = encoding or getattr(sys.stdout, "encoding", None) or "utf-8"
+    return value.encode(selected_encoding, errors="backslashreplace").decode(
+        selected_encoding,
+        errors="replace",
+    )
+
+
+def safe_print(value: str, *, file=sys.stdout) -> None:
+    encoding = getattr(file, "encoding", None) or "utf-8"
+    print(console_safe_text(value, encoding), file=file, flush=True)
+
+
 PINNED_UPSTREAM_COMMIT = "ea113097bd14956975129f0008ecccd221d02218"
 
 
@@ -50,7 +64,7 @@ def safe_relative_path(root: Path, value: str, *, directory: bool) -> Path:
 
 def run(command: list[str | Path], *, cwd: Path, env: dict[str, str], timeout: int = 120) -> str:
     rendered = [str(part) for part in command]
-    print("+ " + " ".join(rendered), flush=True)
+    safe_print("+ " + " ".join(rendered))
     result = subprocess.run(
         rendered,
         cwd=cwd,
@@ -64,9 +78,9 @@ def run(command: list[str | Path], *, cwd: Path, env: dict[str, str], timeout: i
         timeout=timeout,
     )
     if result.stdout.strip():
-        print(result.stdout.rstrip())
+        safe_print(result.stdout.rstrip())
     if result.stderr.strip():
-        print(result.stderr.rstrip(), file=sys.stderr)
+        safe_print(result.stderr.rstrip(), file=sys.stderr)
     if result.returncode != 0:
         raise RuntimeError(f"Bundled runtime command failed with exit code {result.returncode}")
     return result.stdout.strip()
@@ -245,7 +259,7 @@ def main() -> None:
         )
         run([python_executable, "-c", browser_smoke], cwd=adapter_directory, env=env)
 
-    print(
+    safe_print(
         "PASS: installed runtime manifest, Python/Chromium hashes, versions, "
         "CLI entrypoints and bundled browser launch."
     )

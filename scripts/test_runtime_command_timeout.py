@@ -11,9 +11,16 @@ from pathlib import Path
 
 from build_social_auto_upload_runtime import run
 from windows_file_version import read_windows_file_version
+from verify_bundled_social_auto_upload_runtime import console_safe_text
 
 
 class RuntimeCommandTimeoutTests(unittest.TestCase):
+    def test_console_output_escapes_unicode_for_legacy_windows_code_pages(self) -> None:
+        rendered = console_safe_text(r"C:\Program Files\电商工作台", "cp1252")
+        rendered.encode("cp1252")
+        self.assertIn(r"\u7535", rendered)
+        self.assertIn(r"\u5546", rendered)
+
     @unittest.skipUnless(sys.platform == "win32", "Windows PE metadata is only available on Windows")
     def test_windows_pe_version_reader_returns_a_four_part_version(self) -> None:
         version = read_windows_file_version(Path(sys.executable))
