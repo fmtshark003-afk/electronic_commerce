@@ -104,8 +104,13 @@ from patchright.sync_api import sync_playwright
 output = sys.argv[1]
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(
-        headless=True,
-        args=["--allow-chrome-scheme-url", "--disable-gpu"],
+        headless=False,
+        args=[
+            "--allow-chrome-scheme-url",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+        ],
     )
     try:
         seed_page = browser.new_page()
@@ -154,7 +159,6 @@ with sync_playwright() as playwright:
         next_id = 1
 
         def target_command(method, params=None):
-            nonlocal_placeholder = None
             global next_id
             command_id = next_id
             next_id += 1
