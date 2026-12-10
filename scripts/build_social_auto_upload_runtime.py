@@ -25,24 +25,81 @@ UV_VERSION = "0.13.13"
 LOCK_DIGEST_FILE = REPOSITORY_ROOT / "upstream-locks" / "social-auto-upload.uv.lock.sha256"
 
 
-def run(command: list[str | Path], *, cwd: Path | None = None, env: dict[str, str] | None = None, capture: bool = False) -> str:
+def run(
+    command: list[str | Path],
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+    capture: bool = False,
+    timeout: float = 20 * 60,
+) -> str:
     rendered = [str(part) for part in command]
     print("+ " + " ".join(rendered), flush=True)
-    result = subprocess.run(
+    process_options: dict[str, object] = {}
+    if os.name == "nt":
+        process_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        process_options["start_new_session"] = True
+
+    process = subprocess.Popen(
         rendered,
         cwd=cwd,
         env=env,
-        check=True,
         text=True,
         encoding="utf-8",
         errors="replace",
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.PIPE if capture else None,
+        **process_options,
     )
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        print(
+            f"Command timed out after {timeout:g}s; terminating its process tree: "
+            + " ".join(rendered),
+            file=sys.stderr,
+            flush=True,
+        )
+        if os.name == "nt":
+            try:
+                subprocess.run(
+                    ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                    timeout=15,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        else:
+            try:
+                os.killpg(process.pid, __import__("signal").SIGKILL)
+            except ProcessLookupError:
+                pass
+        try:
+            process.kill()
+        except OSError:
+            pass
+        stdout, stderr = process.communicate()
+        detail = (stderr or stdout or "").strip()
+        message = f"Command exceeded its {timeout:g}s timeout: {' '.join(rendered)}"
+        if detail:
+            message += f"\\nLast output: {detail[-2000:]}"
+        raise SystemExit(message) from error
+
+    if process.returncode != 0:
+        raise subprocess.CalledProcessError(
+            process.returncode,
+            rendered,
+            output=stdout,
+            stderr=stderr,
+        )
     if capture:
-        if result.stderr:
-            print(result.stderr.rstrip(), file=sys.stderr)
-        return (result.stdout or result.stderr).strip()
+        if stderr:
+            print(stderr.rstrip(), file=sys.stderr)
+        return (stdout or stderr or "").strip()
     return ""
 
 
@@ -557,7 +614,7 @@ def main() -> None:
         if os.name != "nt" and not os.access(browser_executable, os.X_OK):
             browser_executable.chmod(browser_executable.stat().st_mode | 0o111)
 
-        browser_version = run([browser_executable, "--version"], capture=True).splitlines()[-1]
+        browser_version = run(\n            [browser_executable, "--version"],\n            capture=True,\n            timeout=45,\n        ).splitlines()[-1]
         write_chromium_notices(runtime_python, runtime_env, adapter_directory, browser_executable, browser_version)
         python_version = run([runtime_python, "--version"], capture=True).splitlines()[-1]
         python_relative = runtime_python.relative_to(OUTPUT_ROOT).as_posix()
