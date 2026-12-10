@@ -65,6 +65,7 @@ jobs:
           - macos-latest
           - macos-15-intel
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -95,7 +96,11 @@ jobs:
       - name: Install pinned uv for the managed adapter runtime
         run: python -m pip install --disable-pip-version-check "uv==0.13.13"
 
+      - name: Test runtime command timeout and process-tree cleanup
+        run: python scripts/test_runtime_command_timeout.py
+
       - name: Build and smoke-test the bundled social-auto-upload runtime
+        timeout-minutes: 45
         run: python scripts/build_social_auto_upload_runtime.py --resolved-lock .build/social-auto-upload/uv.lock
 
       - name: Test installer startup event detection
