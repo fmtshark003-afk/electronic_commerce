@@ -308,7 +308,10 @@ mod tests {
             fs::read_to_string(first.config_dir.join("conf.py")).expect("read generated config");
         assert!(config.contains("BASE_DIR = Path("));
         assert!(config.contains("XHS_SERVER = \"\""));
-        assert!(config.contains("LOCAL_CHROME_PATH = os.environ.get(\"ECW_CHROMIUM_EXECUTABLE\", \"\")"));
+        assert!(
+            config
+                .contains("LOCAL_CHROME_PATH = os.environ.get(\"ECW_CHROMIUM_EXECUTABLE\", \"\")")
+        );
         assert!(config.contains("LOCAL_CHROME_HEADLESS = True"));
         assert!(config.contains("DEBUG_MODE = False"));
         assert!(config.contains("YT_PROXY = None"));
