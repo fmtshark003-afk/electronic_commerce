@@ -96,12 +96,12 @@ def write_chromium_notices(
 
     credits_path = notice_directory / "LICENSES.chromium.html"
     credits_script = r'''
+import json
 import sys
 import time
-from pathlib import Path
 from patchright.sync_api import sync_playwright
 
-output = Path(sys.argv[1])
+output = sys.argv[1]
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(
         headless=True,
@@ -135,61 +135,79 @@ with sync_playwright() as playwright:
         if not target_id:
             raise RuntimeError("Chromium did not create the chrome://credits target.")
 
-        deadline = time.monotonic() + 45
-        page = None
-        while time.monotonic() < deadline:
-            for context in browser.contexts:
-                page = next(
-                    (
-                        candidate
-                        for candidate in context.pages
-                        if candidate.url.startswith("chrome://credits")
+        attached = browser_cdp.send(
+            "Target.attachToTarget",
+            {"targetId": target_id, "flatten": False},
+        )
+        session_id = attached["sessionId"]
+        received = []
+
+        def on_target_message(event):
+            if event.get("sessionId") != session_id:
+                return
+            try:
+                received.append(json.loads(event.get("message", "{}")))
+            except json.JSONDecodeError:
+                return
+
+        browser_cdp.on("Target.receivedMessageFromTarget", on_target_message)
+        next_id = 1
+
+        def target_command(method, params=None):
+            nonlocal_placeholder = None
+            global next_id
+            command_id = next_id
+            next_id += 1
+            browser_cdp.send(
+                "Target.sendMessageToTarget",
+                {
+                    "sessionId": session_id,
+                    "message": json.dumps(
+                        {
+                            "id": command_id,
+                            "method": method,
+                            "params": params or {},
+                        }
                     ),
-                    None,
-                )
-                if page is not None:
-                    break
-            if page is not None:
-                break
-            time.sleep(0.25)
-
-        if page is None:
-            targets = browser_cdp.send("Target.getTargets").get("targetInfos", [])
-            target = next(
-                (item for item in targets if item.get("targetId") == target_id),
-                None,
+                },
             )
-            raise RuntimeError(
-                "The browser created the credits target but Playwright could not attach "
-                f"to it (target={target!r})."
-            )
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                for index, message in enumerate(received):
+                    if message.get("id") == command_id:
+                        received.pop(index)
+                        if "error" in message:
+                            raise RuntimeError(
+                                f"Chromium CDP {method} failed: {message['error']}"
+                            )
+                        return message.get("result", {})
+                seed_page.wait_for_timeout(50)
+            raise RuntimeError(f"Timed out waiting for Chromium CDP {method}.")
 
-        cdp = page.context.new_cdp_session(page)
-        cdp.send("Runtime.enable")
+        target_command("Runtime.enable")
+        expression = """(() => {
+            document.querySelectorAll("input[type=checkbox]").forEach((item) => {
+                item.checked = true;
+            });
+            document.querySelectorAll(".license").forEach((item) => {
+                item.style.display = "block";
+                item.style.visibility = "visible";
+            });
+            return {
+                html: document.documentElement ? document.documentElement.outerHTML : "",
+                text: document.body ? document.body.innerText : "",
+                licenseSections: document.querySelectorAll(".license").length
+            };
+        })()"""
+
         deadline = time.monotonic() + 45
         page_html = ""
         body_text = ""
         license_sections = 0
         while time.monotonic() < deadline:
-            result = cdp.send(
+            result = target_command(
                 "Runtime.evaluate",
-                {
-                    "expression": """(() => {
-                        document.querySelectorAll("input[type=checkbox]").forEach((item) => {
-                            item.checked = true;
-                        });
-                        document.querySelectorAll(".license").forEach((item) => {
-                            item.style.display = "block";
-                            item.style.visibility = "visible";
-                        });
-                        return {
-                            html: document.documentElement ? document.documentElement.outerHTML : "",
-                            text: document.body ? document.body.innerText : "",
-                            licenseSections: document.querySelectorAll(".license").length
-                        };
-                    })()""",
-                    "returnByValue": True,
-                },
+                {"expression": expression, "returnByValue": True},
             )
             value = result.get("result", {}).get("value", {})
             page_html = value.get("html", "")
@@ -203,7 +221,7 @@ with sync_playwright() as playwright:
                 and license_sections >= 10
             ):
                 break
-            time.sleep(0.25)
+            seed_page.wait_for_timeout(250)
 
         if (
             len(body_text) < 50000
@@ -217,7 +235,8 @@ with sync_playwright() as playwright:
                 f"notice document: {len(body_text)} text characters, "
                 f"{len(page_html)} HTML characters, {license_sections} license sections."
             )
-        output.write_text(page_html, encoding="utf-8")
+        with open(output, "w", encoding="utf-8") as stream:
+            stream.write(page_html)
         print(
             "Generated exact-version Chromium credits from the bundled browser: "
             f"{len(page_html)} HTML characters, {license_sections} license sections"
