@@ -1,0 +1,56 @@
+# Node / Vite / Tauri
+node_modules/
+dist/
+.vite/
+.tauri/
+src-tauri/target/
+src-tauri/gen/
+
+# Generated platform icon sizes (source.svg is the maintained source)
+src-tauri/icons/32x32.png
+src-tauri/icons/128x128.png
+src-tauri/icons/128x128@2x.png
+src-tauri/icons/icon.icns
+
+# Rust
+target/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.secret
+.secrets/
+credentials/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local databases and user data
+*.db
+*.sqlite
+*.sqlite3
+data/
+workspace/
+downloads/
+exports/
+cache/
+temp/
+tmp/
+logs/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Generated target-specific Python, dependencies and Chromium payload (rebuilt in CI)
+src-tauri/resources/sidecars/social-auto-upload/python/
+src-tauri/resources/sidecars/social-auto-upload/site-packages/
+src-tauri/resources/sidecars/social-auto-upload/adapter/
+src-tauri/resources/sidecars/social-auto-upload/browser/
+src-tauri/resources/sidecars/social-auto-upload/runtime-manifest.json

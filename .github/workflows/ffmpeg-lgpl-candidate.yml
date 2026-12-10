@@ -1,0 +1,131 @@
+name: ffmpeg-lgpl-candidate
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/ffmpeg-lgpl-candidate.yml"
+  pull_request:
+    paths:
+      - ".github/workflows/ffmpeg-lgpl-candidate.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify pinned LGPL FFmpeg (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-latest
+            triple: x86_64-pc-windows-msvc
+            sha256: fb2de01912edb449a5eba1cc487696c7f71ebb7b325e5c5c69434642ec2ba6b0
+          - platform: macos-intel
+            runner: macos-15-intel
+            triple: x86_64-apple-darwin
+            sha256: 51ac761dde58a600bb685a5d2510ae38d6ade1f62ef2ef556263c67cb69f2b00
+          - platform: macos-arm64
+            runner: macos-15
+            triple: aarch64-apple-darwin
+            sha256: ac0babf65798bf681da1dc81c4fe4ae049d0d26e161410174b0e120e3e783332
+
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download and verify immutable FFmpeg release asset
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="ffmpeg-8.1.2-${{ matrix.triple }}.tar.gz"
+          url="https://github.com/serversideup/ffmpeg-lgpl-builds/releases/download/v8.1.2-27/${archive}"
+          curl --fail --location --silent --show-error "$url" --output "$archive"
+          python - "$archive" "${{ matrix.sha256 }}" <<'PY'
+          import hashlib
+          import pathlib
+          import sys
+          path = pathlib.Path(sys.argv[1])
+          expected = sys.argv[2]
+          actual = hashlib.sha256(path.read_bytes()).hexdigest()
+          if actual != expected:
+              raise SystemExit(f"SHA-256 mismatch: expected {expected}, got {actual}")
+          print(f"SHA-256 verified: {actual}")
+          PY
+          mkdir -p .ffmpeg
+          tar -xzf "$archive" -C .ffmpeg
+          test -s .ffmpeg/COPYING.LGPLv2.1
+          test -s .ffmpeg/SOURCE.txt
+          if [ "${{ matrix.platform }}" = "windows-x64" ]; then
+            test -s .ffmpeg/LIBOPENH264-LICENSE.txt
+            test -s .ffmpeg/LIBVPL-LICENSE.txt
+            test -s .ffmpeg/LIBWINPTHREAD-LICENSE.txt
+            echo "$GITHUB_WORKSPACE/.ffmpeg" >> "$GITHUB_PATH"
+            FFMPEG="$GITHUB_WORKSPACE/.ffmpeg/ffmpeg.exe"
+            FFPROBE="$GITHUB_WORKSPACE/.ffmpeg/ffprobe.exe"
+          else
+            test -s .ffmpeg/OPENSSL-LICENSE
+            chmod +x .ffmpeg/ffmpeg .ffmpeg/ffprobe
+            echo "$GITHUB_WORKSPACE/.ffmpeg" >> "$GITHUB_PATH"
+            FFMPEG="$GITHUB_WORKSPACE/.ffmpeg/ffmpeg"
+            FFPROBE="$GITHUB_WORKSPACE/.ffmpeg/ffprobe"
+          fi
+          "$FFMPEG" -version | tee ffmpeg-version.txt
+          "$FFPROBE" -version | tee ffprobe-version.txt
+          grep -Fq -- "--disable-gpl" ffmpeg-version.txt
+          grep -Fq -- "--disable-nonfree" ffmpeg-version.txt
+          grep -Fq -- "--disable-version3" ffmpeg-version.txt
+          if grep -Eq -- "--enable-gpl|--enable-nonfree|--enable-version3" ffmpeg-version.txt; then
+            echo "Forbidden FFmpeg configure flag found" >&2
+            exit 1
+          fi
+          "$FFMPEG" -hide_banner -encoders > ffmpeg-encoders.txt
+          "$FFMPEG" -hide_banner -muxers > ffmpeg-muxers.txt
+          grep -Eq '[[:space:]]aac[[:space:]]' ffmpeg-encoders.txt
+          grep -Eq '[[:space:]]mp4[[:space:]]' ffmpeg-muxers.txt
+
+          # The candidate intentionally uses native AAC in an M4A/MP4 container;
+          # it does not depend on a GPL MP3 encoder.
+          python - <<'PY'
+          import math
+          import struct
+          import wave
+          with wave.open("ffmpeg-smoke.wav", "wb") as output:
+              output.setnchannels(1)
+              output.setsampwidth(2)
+              output.setframerate(16000)
+              frames = b"".join(
+                  struct.pack("<h", int(5000 * math.sin(2 * math.pi * 440 * i / 16000)))
+                  for i in range(16000)
+              )
+              output.writeframes(frames)
+          PY
+          "$FFMPEG" -hide_banner -loglevel error -y -i ffmpeg-smoke.wav -c:a aac -b:a 64k -movflags +faststart ffmpeg-smoke.m4a
+          format="$("$FFPROBE" -v error -show_entries format=format_name -of default=noprint_wrappers=1 ffmpeg-smoke.m4a)"
+          echo "M4A probe: $format"
+          case "$format" in *mp4*|*m4a*) ;; *) echo "M4A/MP4 output validation failed" >&2; exit 1 ;; esac
+          test -s ffmpeg-smoke.m4a
+
+      - name: Upload FFmpeg candidate verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-lgpl-candidate-${{ matrix.platform }}
+          path: |
+            ffmpeg-version.txt
+            ffprobe-version.txt
+            ffmpeg-encoders.txt
+            ffmpeg-muxers.txt
+            ffmpeg-smoke.wav
+            ffmpeg-smoke.m4a
+            .ffmpeg/COPYING.LGPLv2.1
+            .ffmpeg/SOURCE.txt
+          if-no-files-found: warn
+          retention-days: 90

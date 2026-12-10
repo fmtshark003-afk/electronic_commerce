@@ -1,0 +1,38 @@
+{
+  "name": "electronic-commerce-workbench",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "npm@10.9.2",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "icon": "tauri icon src-tauri/icons/source.svg",
+    "tauri": "tauri",
+    "test:unit": "node --test tests/taobao-item.test.mjs tests/collection-task.test.mjs",
+    "test:e2e:dual": "node tests/e2e/run-dual-instance.mjs",
+    "test:e2e:instance": "wdio run tests/e2e/wdio.conf.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.12.1",
+    "@tauri-apps/plugin-dialog": "2.8.4",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.6",
+    "@vitejs/plugin-vue": "^6.0.7",
+    "typescript": "~6.0.3",
+    "vite": "^8.0.16",
+    "vue-tsc": "^3.3.5",
+    "@wdio/cli": "9.30.1",
+    "@wdio/local-runner": "9.30.1",
+    "@wdio/mocha-framework": "9.30.1",
+    "@wdio/spec-reporter": "9.30.1",
+    "@wdio/tauri-plugin": "1.5.0",
+    "@wdio/tauri-service": "1.4.0"
+  }
+}

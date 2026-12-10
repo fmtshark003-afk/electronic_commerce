@@ -1,0 +1,277 @@
+name: desktop-ci
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+      - work/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  resolve-social-auto-upload-lock:
+    name: Resolve one pinned social-auto-upload lock for all targets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install pinned uv
+        run: python -m pip install --disable-pip-version-check "uv==0.13.13"
+
+      - name: Resolve and verify the reviewed upstream lock
+        shell: bash
+        run: |
+          mkdir -p .upstream
+          git clone --filter=blob:none https://github.com/dreammis/social-auto-upload.git .upstream/social-auto-upload
+          git -C .upstream/social-auto-upload checkout ea113097bd14956975129f0008ecccd221d02218
+          test "$(git -C .upstream/social-auto-upload rev-parse HEAD)" = "ea113097bd14956975129f0008ecccd221d02218"
+          cd .upstream/social-auto-upload
+          uv lock
+          uv lock --check
+          sha256sum -c ../../upstream-locks/social-auto-upload.uv.lock.sha256
+
+      - name: Upload the single resolved lock for all target runtimes
+        uses: actions/upload-artifact@v4
+        with:
+          name: social-auto-upload-resolved-uv-lock
+          path: .upstream/social-auto-upload/uv.lock
+          if-no-files-found: error
+          retention-days: 90
+
+  build:
+    needs: resolve-social-auto-upload-lock
+    name: Build check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - macos-latest
+          - macos-15-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.4"
+
+      - name: Pin npm
+        run: npm install --global npm@10.9.2
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+
+      - name: Download the single resolved social-auto-upload lock
+        uses: actions/download-artifact@v4
+        with:
+          name: social-auto-upload-resolved-uv-lock
+          path: .build/social-auto-upload
+
+      - name: Pin the relocatable runtime Python version
+        if: runner.os == 'Windows'
+        run: echo "Python 3.12.10 is supplied by actions/setup-python and copied into the app runtime."
+
+      - name: Install pinned uv for the managed adapter runtime
+        run: python -m pip install --disable-pip-version-check "uv==0.13.13"
+
+      - name: Test runtime command timeout and process-tree cleanup
+        run: python scripts/test_runtime_command_timeout.py
+
+      - name: Build and smoke-test the bundled social-auto-upload runtime
+        timeout-minutes: 45
+        run: python scripts/build_social_auto_upload_runtime.py --resolved-lock .build/social-auto-upload/uv.lock
+
+      - name: Test installer startup event detection
+        run: python scripts/smoke_startup_events.py --self-test
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install frontend dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run frontend unit tests
+        run: npm run test:unit
+
+      - name: Generate desktop icons
+        run: npm run icon
+
+      - name: Build frontend
+        run: npm run build
+
+      - name: Audit WDIO isolation from production frontend and dependency graph
+        run: node scripts/verify-production-wdio-absence.mjs
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: Run Rust Clippy quality gate
+        run: cargo clippy --all-targets --locked --manifest-path src-tauri/Cargo.toml -- -D warnings
+
+      - name: Check Rust desktop core
+        run: cargo check --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Run Rust unit tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Build desktop executable
+        run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release
+
+      - name: Bundle Windows installers
+        if: runner.os == 'Windows'
+        run: npm run tauri bundle -- --ci --no-sign --bundles msi,nsis
+
+      - name: Verify Windows installers and record hashes
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $root = 'src-tauri/target/release/bundle'
+          $msi = @(Get-ChildItem "$root/msi" -Filter '*.msi' -File)
+          $exe = @(Get-ChildItem "$root/nsis" -Filter '*.exe' -File)
+          if ($msi.Count -ne 1 -or $exe.Count -ne 1) { throw 'Expected exactly one MSI and one NSIS installer' }
+          $entries = @(
+            [pscustomobject]@{ File = $msi[0]; RelativePath = "msi/$($msi[0].Name)" },
+            [pscustomobject]@{ File = $exe[0]; RelativePath = "nsis/$($exe[0].Name)" }
+          )
+          $manifestLines = foreach ($entry in $entries) {
+            if ($entry.File.Length -eq 0) { throw 'Empty installer' }
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $entry.File.FullName).Hash.ToLowerInvariant()
+            "$hash  $($entry.RelativePath)"
+          }
+          $manifestLines | Set-Content -Encoding utf8 "$root/SHA256SUMS.txt"
+          foreach ($entry in $entries) {
+            $line = $manifestLines | Where-Object { $_.EndsWith("  $($entry.RelativePath)") }
+            $expected = $line.Substring(0, 64)
+            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $entry.File.FullName).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) { throw "Checksum mismatch: $($entry.RelativePath)" }
+          }
+
+      - name: Install, launch, uninstall and preserve data (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/smoke-windows-install.ps1
+
+      - name: Bundle macOS application
+        if: runner.os == 'macOS'
+        run: npm run tauri bundle -- --ci --no-sign --bundles app
+
+      - name: Create and verify macOS disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash scripts/package-macos-qa.sh
+
+      - name: Install, launch, replace and preserve data (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash scripts/smoke-macos-install.sh
+
+      - name: Upload platform installers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: electronic-commerce-workbench-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/dmg/*.dmg
+            src-tauri/target/release/bundle/SHA256SUMS.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  # This job compiles its own WDIO-enabled Tauri binary and runs its own
+  # Rust checks. Keep it independent so IPC evidence is still collected when
+  # the separate installer/build job is cancelled or fails.
+  desktop-ipc-e2e:
+    name: Dual-instance Tauri IPC (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - macos-latest
+          - macos-15-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.4"
+
+      - name: Pin npm
+        run: npm install --global npm@10.9.2
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install frontend dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Generate icons for WDIO test binary
+        run: npm run icon
+
+      - name: Check E2E JavaScript syntax
+        run: |
+          node --check tests/e2e/wdio.conf.mjs
+          node --check tests/e2e/run-dual-instance.mjs
+          node --check tests/e2e/instances/A.spec.mjs
+          node --check tests/e2e/instances/B.spec.mjs
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: Run Rust check with WDIO test feature
+        run: cargo check --locked --features wdio --manifest-path src-tauri/Cargo.toml
+
+      - name: Run Rust tests with WDIO test feature
+        run: cargo test --locked --features wdio --manifest-path src-tauri/Cargo.toml
+
+      - name: Run Rust Clippy with WDIO test feature
+        run: cargo clippy --all-targets --locked --features wdio --manifest-path src-tauri/Cargo.toml -- -D warnings
+
+      - name: Build WDIO-enabled Tauri test binary
+        run: npm run tauri -- build --config src-tauri/tauri.wdio.conf.json --features wdio --no-bundle --ci
+        env:
+          VITE_WDIO_TEST: "true"
+
+      - name: Run two independent desktop processes through real Tauri IPC
+        run: npm run test:e2e:dual
+        timeout-minutes: 10
+
+      - name: Upload dual-instance IPC evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g7.2-dual-instance-ipc-${{ runner.os }}-${{ runner.arch }}
+          path: src-tauri/target/wdio-artifacts/**
+          if-no-files-found: warn
+          retention-days: 14

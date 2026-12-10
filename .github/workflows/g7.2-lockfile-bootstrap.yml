@@ -1,0 +1,94 @@
+name: g7.2-lockfile-bootstrap
+
+on:
+  push:
+    branches:
+      - work/g7.2-tauri-ipc-harness
+      - work/g7.2-b-concurrency-recovery
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - ".github/workflows/g7.2-lockfile-bootstrap.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: g7.2-lockfile-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-committed-lockfiles:
+    name: Validate committed npm and Cargo lockfiles
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.4"
+
+      - name: Pin npm
+        run: npm install --global npm@10.9.2
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install exact committed npm dependency graph
+        run: npm ci --no-audit --no-fund
+
+      - name: Verify committed Cargo lockfile with WDIO feature
+        run: cargo check --locked --features wdio --manifest-path src-tauri/Cargo.toml
+
+      - name: Check E2E JavaScript syntax
+        run: |
+          node --check tests/e2e/wdio.conf.mjs
+          node --check tests/e2e/run-dual-instance.mjs
+          node --check tests/e2e/instances/A.spec.mjs
+          node --check tests/e2e/instances/B.spec.mjs
+
+      - name: Run frontend unit tests
+        run: npm run test:unit
+
+      - name: Build frontend
+        run: npm run build
+        env:
+          VITE_WDIO_TEST: "true"
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: Run Rust tests with WDIO feature
+        run: cargo test --locked --features wdio --manifest-path src-tauri/Cargo.toml
+
+      - name: Run Rust Clippy with WDIO feature
+        run: cargo clippy --all-targets --locked --features wdio --manifest-path src-tauri/Cargo.toml -- -D warnings
+
+      - name: Build WDIO-enabled Tauri test binary
+        run: npm run tauri -- build --config src-tauri/tauri.wdio.conf.json --features wdio --no-bundle --ci
+        env:
+          VITE_WDIO_TEST: "true"
+
+      - name: Run dual-instance real Tauri IPC acceptance
+        run: npm run test:e2e:dual
+        timeout-minutes: 10
+
+      - name: Upload lockfile validation and IPC evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g7.2-lockfile-validation-evidence
+          path: |
+            package-lock.json
+            src-tauri/Cargo.lock
+            src-tauri/target/wdio-artifacts/**
+          if-no-files-found: warn
+          retention-days: 14
