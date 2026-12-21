@@ -142,7 +142,7 @@ jobs:
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
       - name: Build desktop executable
-        run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release
+        run: cargo build --locked --manifest-path src-tauri/Cargo.toml --release --features custom-protocol
 
       - name: Bundle Windows installers
         if: runner.os == 'Windows'
