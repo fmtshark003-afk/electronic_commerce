@@ -12,7 +12,11 @@ name = "electronic_commerce_workbench_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
-default = []
+# A release executable must use Tauri's packaged custom protocol. Without this
+# feature, cargo build embeds devUrl (http://localhost:1420) and an installed
+# app tries to connect to a Vite server that does not exist on user machines.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
 wdio = ["dep:tauri-plugin-wdio", "dep:tauri-plugin-wdio-webdriver"]
 
 [build-dependencies]
