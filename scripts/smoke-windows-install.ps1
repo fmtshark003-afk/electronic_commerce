@@ -40,8 +40,13 @@ $sentinelValue = "G3-PERSISTENCE-CHECK-20261203"
 if (Test-Path -LiteralPath $appDataDir) { throw "Unexpected existing application data; refusing deletion." }
 
 function Get-StartupCount {
-    $count = & python $startupCounter (Join-Path $appDataDir "logs")
+    $count = & python $startupCounter (Join-Path $appDataDir "logs") application_started
     if ($LASTEXITCODE -ne 0) { throw "Cannot validate startup log records" }
+    return [int]$count
+}
+function Get-FrontendReadyCount {
+    $count = & python $startupCounter (Join-Path $appDataDir "logs") frontend_ready
+    if ($LASTEXITCODE -ne 0) { throw "Cannot validate frontend readiness log records" }
     return [int]$count
 }
 
@@ -68,6 +73,7 @@ function Start-And-CheckWorkbench {
     & python (Join-Path $PSScriptRoot "verify_bundled_social_auto_upload_runtime.py") --runtime-root $runtimeRoot
     if ($LASTEXITCODE -ne 0) { throw "$Label bundled adapter runtime verification failed" }
     $baseline = Get-StartupCount
+    $frontendBaseline = Get-FrontendReadyCount
     $ready = $false
     $diagnosticPath = Join-Path $env:RUNNER_TEMP ("workbench-startup-" + [guid]::NewGuid().ToString("N") + ".jsonl")
     $previousDiagnosticPath = $env:ELECTRONIC_COMMERCE_STARTUP_DIAGNOSTICS
@@ -97,7 +103,7 @@ function Start-And-CheckWorkbench {
                     $script:sentinelPath = Join-Path $script:workspaceDir "g3-install-smoke-persistence.txt"
                 }
             }
-            if ((Test-Path -LiteralPath $databasePath) -and ((Get-StartupCount) -gt $baseline)) {
+            if ((Test-Path -LiteralPath $databasePath) -and ((Get-StartupCount) -gt $baseline) -and ((Get-FrontendReadyCount) -gt $frontendBaseline)) {
                 if (Get-Process -Id $process.Id -ErrorAction SilentlyContinue) { $ready = $true; break }
             }
             Start-Sleep -Seconds 1
@@ -125,7 +131,7 @@ function Start-And-CheckWorkbench {
                 Select-Object -First 10 TimeCreated, ProviderName, Id, LevelDisplayName, Message
             )
             if ($recentEvents.Count -gt 0) { Write-Host "Recent application events: $($recentEvents | ConvertTo-Json -Depth 4 -Compress)" }
-            throw "$Label did not produce a fresh successful startup event and database within 30 seconds"
+            throw "$Label did not mount the packaged Vue frontend (frontend_ready IPC), initialize SQLite and emit a startup event within 30 seconds. A localhost refusal or missing asset now fails this release gate."
         }
 
         $diagnosticDeadline = (Get-Date).AddSeconds(5)
@@ -168,6 +174,7 @@ function Start-And-CheckWorkbench {
     }
     }
     if ((Get-StartupCount) -le $baseline) { throw "Fresh startup event missing from log" }
+    if ((Get-FrontendReadyCount) -le $frontendBaseline) { throw "Packaged frontend did not report readiness through Tauri IPC" }
     # Windows may deny raw reads while the app still owns SQLite's file handle.
     # Close the process first, then validate the on-disk database and logs.
     Assert-FirstLaunchData
