@@ -8,7 +8,7 @@ const html = await readFile(htmlPath, "utf8");
 if (/https?:\/\/(?:localhost|127\.0\.0\.1):1420/i.test(html)) {
   throw new Error("Packaged index.html still references the Vite development server.");
 }
-if (/\/(?:src\/main\.ts|assets\/)/i.test(html)) {
+if (/(?:src|href)="\/(?:src\/main\.ts|assets\/)/i.test(html)) {
   throw new Error("Packaged asset URL is root-absolute; Tauri requires relative frontend asset URLs.");
 }
 
