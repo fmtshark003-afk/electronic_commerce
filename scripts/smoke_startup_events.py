@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 
-def startup_count(log_dir: Path) -> int:
+def startup_count(log_dir: Path, event_name: str = "application_started") -> int:
     count = 0
     for path in sorted(log_dir.glob("workbench-*.jsonl")):
         with path.open("rb") as stream:
@@ -15,7 +15,7 @@ def startup_count(log_dir: Path) -> int:
                 if not line.endswith(b"\n"):
                     break
                 entry = json.loads(line)
-                if entry.get("event") == "application_started" and entry.get("outcome") == "success":
+                if entry.get("event") == event_name and entry.get("outcome") == "success":
                     count += 1
     return count
 
@@ -60,7 +60,7 @@ class StartupCountTests(unittest.TestCase):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--self-test"]:
         unittest.main(argv=[sys.argv[0]])
-    elif len(sys.argv) == 2:
-        print(startup_count(Path(sys.argv[1])))
+    elif len(sys.argv) in (2, 3):
+        print(startup_count(Path(sys.argv[1]), sys.argv[2] if len(sys.argv) == 3 else "application_started"))
     else:
-        raise SystemExit("Usage: smoke_startup_events.py LOG_DIR | --self-test")
+        raise SystemExit("Usage: smoke_startup_events.py LOG_DIR [EVENT_NAME] | --self-test")
