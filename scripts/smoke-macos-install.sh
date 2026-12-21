@@ -133,7 +133,7 @@ with open(sys.argv[1], encoding="utf-8") as stream:
     for line in stream:
         records.append(json.loads(line))
 stages = [record.get("stage") for record in records]
-required = {"setup_started", "local_data_initialized", "application_started"}
+required = {"setup_started", "local_data_initialized", "application_started", "frontend_ready"}
 missing = sorted(required.difference(stages))
 if missing:
     raise SystemExit("missing startup diagnostic stages: " + ", ".join(missing))
