@@ -2,6 +2,7 @@ mod adapter_sessions;
 mod credential_store;
 mod cross_process_lock;
 mod file_store;
+mod frontend_runtime;
 mod local_data;
 mod logging;
 mod review_store;
@@ -750,6 +751,7 @@ pub fn run() {
     #[cfg(feature = "wdio")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         get_app_status,
+        frontend_runtime::report_frontend_ready,
         get_local_data_status,
         get_douyin_runtime_status,
         start_douyin_login,
@@ -782,6 +784,7 @@ pub fn run() {
     #[cfg(not(feature = "wdio"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         get_app_status,
+        frontend_runtime::report_frontend_ready,
         get_local_data_status,
         cancel_douyin_sidecar_task,
         get_douyin_sidecar_task_status,
