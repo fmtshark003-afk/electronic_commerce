@@ -135,7 +135,7 @@ function Start-And-CheckWorkbench {
         }
 
         $diagnosticDeadline = (Get-Date).AddSeconds(5)
-        $requiredStages = @("setup_started", "local_data_initialized", "application_started")
+        $requiredStages = @("setup_started", "local_data_initialized", "application_started", "frontend_ready")
         $diagnosticRecords = @()
         $stageNames = @()
         do {
