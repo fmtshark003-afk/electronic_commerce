@@ -60,8 +60,9 @@ log_dir="$app_data_dir/logs"
 launch_and_assert() {
   label="$1"
   echo "Launching $label: $executable"
-  local baseline current initialized app_pid diagnostic_path resolved_app_data_dir diagnostic_summary
-  baseline="$(python "$startup_counter" "$log_dir")"
+  local baseline frontend_baseline current frontend_current initialized app_pid diagnostic_path resolved_app_data_dir diagnostic_summary
+  baseline="$(python "$startup_counter" "$log_dir" application_started)"
+  frontend_baseline="$(python "$startup_counter" "$log_dir" frontend_ready)"
   diagnostic_path="$RUNNER_TEMP/electronic-commerce-startup-${label// /-}-$$.jsonl"
   ELECTRONIC_COMMERCE_STARTUP_DIAGNOSTICS="$diagnostic_path" "$executable" >"$launch_log" 2>&1 &
   app_pid=$!
@@ -98,13 +99,13 @@ PY
         log_dir="$app_data_dir/logs"
       fi
     fi
-    if [[ -s "$database_path" ]] && current="$(python "$startup_counter" "$log_dir")" && [[ "$current" -gt "$baseline" ]]; then
+    if [[ -s "$database_path" ]] && current="$(python "$startup_counter" "$log_dir" application_started)" && [[ "$current" -gt "$baseline" ]] && frontend_current="$(python "$startup_counter" "$log_dir" frontend_ready)" && [[ "$frontend_current" -gt "$frontend_baseline" ]]; then
       if kill -0 "$app_pid" 2>/dev/null; then initialized=1; break; fi
     fi
     sleep 1
   done
   if [[ "$initialized" -ne 1 ]]; then
-    echo "No fresh successful startup event and database within 30 seconds: $database_path" >&2
+    echo "No mounted packaged Vue frontend (frontend_ready IPC), successful startup event and database within 30 seconds: $database_path" >&2
     echo "HOME=$HOME; expected app-data directory=$app_data_dir" >&2
     ps -p "$app_pid" -o pid=,comm=,etime=,state= || true
     ls -la "$app_data_dir" "$app_data_dir/database" 2>/dev/null || true
@@ -192,10 +193,16 @@ PY
       return 1
     fi
   done
-  current="$(python "$startup_counter" "$log_dir")"
+  current="$(python "$startup_counter" "$log_dir" application_started)"
   if [[ "$current" -le "$baseline" ]]; then
     tail -n 60 "$launch_log" 2>/dev/null || true
     echo "Fresh startup event missing from log" >&2
+    return 1
+  fi
+  frontend_current="$(python "$startup_counter" "$log_dir" frontend_ready)"
+  if [[ "$frontend_current" -le "$frontend_baseline" ]]; then
+    tail -n 60 "$launch_log" 2>/dev/null || true
+    echo "Packaged Vue frontend did not report frontend_ready through Tauri IPC" >&2
     return 1
   fi
 }
