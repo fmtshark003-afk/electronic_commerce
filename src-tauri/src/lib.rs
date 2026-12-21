@@ -746,6 +746,14 @@ pub fn run() {
             std::io::Error::other(error)
         })?;
         startup_diagnostic("local_data_initialized", Some(&status.app_data_dir));
+        if let Some(window) = app.get_webview_window("main") {
+            match window.url() {
+                Ok(url) => startup_diagnostic("webview_url", Some(url.as_str())),
+                Err(error) => startup_diagnostic("webview_url_error", Some(&error.to_string())),
+            }
+        } else {
+            startup_diagnostic("webview_window_missing", None);
+        }
         let logs_dir = Path::new(&status.app_data_dir).join("logs");
         logging::initialize(&logs_dir).map_err(|error| {
             startup_diagnostic("logging_initialization_failed", Some(&error));
