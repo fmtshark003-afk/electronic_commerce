@@ -6,6 +6,9 @@ const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
   plugins: [vue()],
+  // Tauri serves packaged assets from its custom protocol origin, not the site root.
+  // Relative URLs keep JS/CSS chunks resolvable in installed Windows and macOS builds.
+  base: "./",
   clearScreen: false,
   server: {
     port: 1420,
