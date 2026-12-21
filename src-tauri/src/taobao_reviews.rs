@@ -448,8 +448,6 @@ mod tests {
                 Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
             }
         }
-        drop(recovered.expect(
-            "TOP query permit must become available shortly after child exits",
-        ));
+        drop(recovered.expect("TOP query permit must become available shortly after child exits"));
     }
 }
