@@ -435,8 +435,21 @@ mod tests {
         let status = child.wait().expect("wait for child query process");
         assert!(status.success(), "child TOP query process failed: {status}");
 
-        let recovered = TopQueryPermit::acquire(directory.path())
-            .expect("TOP query permit must be available after child exits");
-        drop(recovered);
+        // On macOS, give the kernel a short bounded window to finish releasing
+        // the child's advisory file lock after wait() observes process exit.
+        // This still fails if the lock is genuinely leaked or remains held.
+        let mut recovered = None;
+        for _ in 0..200 {
+            match TopQueryPermit::acquire(directory.path()) {
+                Ok(permit) => {
+                    recovered = Some(permit);
+                    break;
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            }
+        }
+        drop(recovered.expect(
+            "TOP query permit must become available shortly after child exits",
+        ));
     }
 }
