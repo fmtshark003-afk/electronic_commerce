@@ -2,7 +2,6 @@ mod adapter_sessions;
 mod credential_store;
 mod cross_process_lock;
 mod file_store;
-mod frontend_runtime;
 mod local_data;
 mod logging;
 mod review_store;
@@ -55,6 +54,15 @@ fn get_app_status() -> AppStatus {
         version: env!("CARGO_PKG_VERSION"),
         runtime: "tauri",
     }
+}
+
+#[tauri::command]
+fn report_frontend_ready() {
+    // Record to both the operational log and the startup diagnostic stream so
+    // installed-package smoke tests can distinguish a live Rust process from
+    // a WebView that actually loaded and mounted the packaged Vue application.
+    logging::record("INFO", "frontend_ready", "local", "success", None);
+    startup_diagnostic("frontend_ready", None);
 }
 
 #[tauri::command]
@@ -751,7 +759,7 @@ pub fn run() {
     #[cfg(feature = "wdio")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         get_app_status,
-        frontend_runtime::report_frontend_ready,
+        report_frontend_ready,
         get_local_data_status,
         get_douyin_runtime_status,
         start_douyin_login,
@@ -784,7 +792,7 @@ pub fn run() {
     #[cfg(not(feature = "wdio"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         get_app_status,
-        frontend_runtime::report_frontend_ready,
+        report_frontend_ready,
         get_local_data_status,
         cancel_douyin_sidecar_task,
         get_douyin_sidecar_task_status,
