@@ -192,6 +192,16 @@ jobs:
         shell: bash
         run: bash scripts/smoke-macos-install.sh
 
+      - name: Upload tested Windows setup separately
+        if: success() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Commerce-Windows-x64-Setup
+          path: src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
       - name: Upload platform installers
         if: always()
         uses: actions/upload-artifact@v4
@@ -251,6 +261,12 @@ jobs:
 
       - name: Check Rust formatting
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      # generate_context! embeds frontendDist during the Rust checks too.
+      - name: Build frontend for WDIO Rust checks
+        run: npm run build
+        env:
+          VITE_WDIO_TEST: "true"
 
       - name: Run Rust check with WDIO test feature
         run: cargo check --locked --features wdio --manifest-path src-tauri/Cargo.toml
