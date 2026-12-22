@@ -1,0 +1,186 @@
+name: supply-chain-audit
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/supply-chain-audit.yml"
+      - ".github/workflows/upstream-adapter-smoke.yml"
+      - "package-lock.json"
+      - "package.json"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - "src-tauri/deny.toml"
+      - "src-tauri/about.toml"
+      - "src-tauri/about.hbs"
+      - "scripts/audit-npm-lock.mjs"
+      - "scripts/audit-python-licenses.py"
+      - "third-party-notices/**"
+      - "docs/supply-chain/**"
+      - "upstream-locks/**"
+  pull_request:
+    paths:
+      - ".github/workflows/supply-chain-audit.yml"
+      - ".github/workflows/upstream-adapter-smoke.yml"
+      - "package-lock.json"
+      - "package.json"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - "src-tauri/deny.toml"
+      - "src-tauri/about.toml"
+      - "src-tauri/about.hbs"
+      - "scripts/audit-npm-lock.mjs"
+      - "scripts/audit-python-licenses.py"
+      - "third-party-notices/**"
+      - "docs/supply-chain/**"
+      - "upstream-locks/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supply-chain-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  inventory:
+    name: SBOM and dependency license inventory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.4"
+
+      - name: Pin npm
+        run: npm install --global npm@10.9.2
+
+      - name: Install host frontend dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Create report directory
+        run: mkdir -p artifacts
+
+      - name: Generate desktop source SBOM
+        uses: anchore/sbom-action@92b464300035a50ad713bf1da54de89a69a3e959
+        with:
+          path: .
+          format: cyclonedx-json
+          syft-version: v1.57.2
+          output-file: artifacts/desktop-source.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install pinned cargo-deny
+        run: cargo install cargo-deny --version 0.22.3 --locked
+
+      - name: Inventory Rust dependency licenses
+        working-directory: src-tauri
+        run: cargo deny list > ../artifacts/rust-licenses.txt
+
+      - name: Enforce Rust dependency license policy
+        working-directory: src-tauri
+        run: cargo deny check licenses
+
+      - name: Install pinned cargo-about
+        run: cargo install cargo-about --version 0.9.3 --locked --features cli
+
+      - name: Generate complete Rust third-party license bundle
+        working-directory: src-tauri
+        run: cargo about generate about.hbs > ../artifacts/rust-third-party-licenses.html
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned uv
+        run: python -m pip install --disable-pip-version-check "uv==0.13.13"
+
+      - name: Fetch pinned social-auto-upload source
+        shell: bash
+        run: |
+          mkdir -p .upstream
+          git clone --filter=blob:none https://github.com/dreammis/social-auto-upload.git .upstream/social-auto-upload
+          git -C .upstream/social-auto-upload checkout ea113097bd14956975129f0008ecccd221d02218
+          test "$(git -C .upstream/social-auto-upload rev-parse HEAD)" = "ea113097bd14956975129f0008ecccd221d02218"
+
+      - name: Verify upstream committed Python lock
+        working-directory: .upstream/social-auto-upload
+        run: |
+          grep -q "MIT License" LICENSE
+          test -s uv.lock
+          uv lock
+          uv lock --check
+          sha256sum -c ../../upstream-locks/social-auto-upload.uv.lock.sha256
+          sha256sum uv.lock > ../../artifacts/social-auto-upload-uv-lock.sha256
+
+      - name: Install social-auto-upload from committed lock
+        working-directory: .upstream/social-auto-upload
+        run: uv sync --locked
+
+      - name: Install article renderer from committed npm lock
+        working-directory: .upstream/social-auto-upload/utils/article_renderer
+        run: npm ci --no-audit --no-fund
+
+      - name: Install pinned Chromium browser for license inventory
+        working-directory: .upstream/social-auto-upload
+        shell: bash
+        run: |
+          export PLAYWRIGHT_BROWSERS_PATH="$GITHUB_WORKSPACE/.upstream/social-auto-upload/.playwright-browsers"
+          uv run patchright install chromium
+
+      - name: Generate social-auto-upload SBOM
+        uses: anchore/sbom-action@92b464300035a50ad713bf1da54de89a69a3e959
+        with:
+          path: .upstream/social-auto-upload
+          format: cyclonedx-json
+          syft-version: v1.57.2
+          output-file: artifacts/social-auto-upload.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Capture social-auto-upload Python license texts
+        working-directory: .upstream/social-auto-upload
+        shell: bash
+        run: |
+          uv pip install --python .venv/bin/python "pip-licenses==6.0.1"
+          .venv/bin/pip-licenses --from=all --format=json --with-license-file --with-notice-file --with-urls --output-file ../../artifacts/social-auto-upload-python-licenses.json
+          python ../../scripts/audit-python-licenses.py ../../artifacts/social-auto-upload-python-licenses.json --output ../../artifacts/social-auto-upload-python-license-audit.json
+
+      - name: Audit production npm dependency licenses
+        run: |
+          node scripts/audit-npm-lock.mjs --output artifacts/npm-production-licenses.json package-lock.json .upstream/social-auto-upload/utils/article_renderer/package-lock.json
+
+      - name: Inventory build-only npm dependency licenses
+        run: |
+          node scripts/audit-npm-lock.mjs --include-dev --output artifacts/npm-build-licenses.json package-lock.json
+
+      - name: Record pinned source revisions
+        shell: bash
+        run: |
+          {
+            echo "social-auto-upload $(git -C .upstream/social-auto-upload rev-parse HEAD)"
+            echo "syft v1.57.2"
+            echo "cargo-deny 0.22.3"
+            echo "cargo-about 0.9.3"
+            echo "pip-licenses 6.0.1"
+          } > artifacts/tool-and-source-pins.txt
+
+      - name: Upload SBOM and license reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g3-sbom-license-inventory
+          path: artifacts/**
+          if-no-files-found: warn
+          retention-days: 90

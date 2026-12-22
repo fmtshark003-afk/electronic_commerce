@@ -1,0 +1,352 @@
+name: upstream-adapter-smoke
+
+concurrency:
+  group: upstream-adapter-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/upstream-adapter-smoke.yml"
+      - "docs/adapter-first-realignment-2026-12-07.md"
+      - "src-tauri/src/adapter_sessions.rs"
+      - "src-tauri/src/lib.rs"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - "upstream-locks/**"
+      - "scripts/patch_douyin_downloader_windows_tests.py"
+  pull_request:
+    paths:
+      - ".github/workflows/upstream-adapter-smoke.yml"
+      - "docs/adapter-first-realignment-2026-12-07.md"
+      - "src-tauri/src/adapter_sessions.rs"
+      - "src-tauri/src/lib.rs"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
+      - "scripts/patch_douyin_downloader_windows_tests.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  social-auto-upload-lock:
+    name: Resolve one pinned social-auto-upload dependency lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout host repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned uv
+        run: python -m pip install --disable-pip-version-check "uv==0.13.13"
+
+      - name: Fetch pinned upstream source
+        shell: bash
+        run: |
+          mkdir -p .upstream
+          git clone --filter=blob:none https://github.com/dreammis/social-auto-upload.git .upstream/social-auto-upload
+          git -C .upstream/social-auto-upload checkout ea113097bd14956975129f0008ecccd221d02218
+          test "$(git -C .upstream/social-auto-upload rev-parse HEAD)" = "ea113097bd14956975129f0008ecccd221d02218"
+
+      - name: Resolve and validate dependency lock
+        shell: bash
+        working-directory: .upstream/social-auto-upload
+        run: |
+          grep -q "MIT License" LICENSE
+          # Upstream's committed lock is stale for pinned uv 0.13.13.
+          # Resolve once, then enforce the reviewed lock digest.
+          uv lock
+          uv lock --check
+          sha256sum -c ../../upstream-locks/social-auto-upload.uv.lock.sha256
+          sha256sum uv.lock
+
+      - name: Upload resolved dependency lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: social-auto-upload-resolved-uv-lock
+          path: .upstream/social-auto-upload/uv.lock
+          if-no-files-found: error
+          retention-days: 90
+
+  social-auto-upload-cli:
+    name: social-auto-upload CLI smoke (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-latest
+          - platform: macos-arm64
+            runner: macos-15
+          - platform: macos-intel
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    needs: social-auto-upload-lock
+    timeout-minutes: 30
+    steps:
+      - name: Checkout host repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned uv
+        run: python -m pip install --disable-pip-version-check "uv==0.13.13"
+
+      - name: Fetch pinned upstream source
+        shell: bash
+        run: |
+          mkdir -p .upstream
+          git clone --filter=blob:none https://github.com/dreammis/social-auto-upload.git .upstream/social-auto-upload
+          git -C .upstream/social-auto-upload checkout ea113097bd14956975129f0008ecccd221d02218
+          test "$(git -C .upstream/social-auto-upload rev-parse HEAD)" = "ea113097bd14956975129f0008ecccd221d02218"
+
+      - name: Download resolved dependency lock
+        uses: actions/download-artifact@v4
+        with:
+          name: social-auto-upload-resolved-uv-lock
+          path: .upstream/social-auto-upload/
+
+      - name: Verify upstream license and locked dependencies
+        shell: bash
+        working-directory: .upstream/social-auto-upload
+        run: |
+          grep -q "MIT License" LICENSE
+          test -s uv.lock
+          test -s pyproject.toml
+          uv lock --check
+
+      - name: Install upstream from the shared lock
+        shell: bash
+        working-directory: .upstream/social-auto-upload
+        run: |
+          uv sync --locked
+          if [ -f .venv/Scripts/sau.exe ]; then SAU=.venv/Scripts/sau.exe; else SAU=.venv/bin/sau; fi
+          test -x "$SAU" || test -f "$SAU"
+
+      - name: Create local config from upstream example
+        shell: bash
+        working-directory: .upstream/social-auto-upload
+        run: cp conf.example.py conf.py
+
+      - name: Install Chromium for upstream browser login
+        shell: bash
+        working-directory: .upstream/social-auto-upload
+        run: |
+          if [ -f .venv/Scripts/patchright.exe ]; then PATCHRIGHT=.venv/Scripts/patchright.exe; else PATCHRIGHT=.venv/bin/patchright; fi
+          "$PATCHRIGHT" install chromium
+          if [ -f .venv/Scripts/python.exe ]; then PYTHON=.venv/Scripts/python.exe; else PYTHON=.venv/bin/python; fi
+          "$PYTHON" -c "from patchright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True); b.close(); p.stop()"
+
+      - name: Verify CLI entrypoints
+        shell: bash
+        working-directory: .upstream/social-auto-upload
+        run: |
+          if [ -f .venv/Scripts/sau.exe ]; then SAU=.venv/Scripts/sau.exe; else SAU=.venv/bin/sau; fi
+          "$SAU" --help
+          "$SAU" douyin --help
+          "$SAU" douyin login --help
+          "$SAU" douyin upload-video --help
+          "$SAU" xiaohongshu --help
+          "$SAU" xiaohongshu login --help
+          "$SAU" xiaohongshu upload-video --help
+          "$SAU" xiaohongshu upload-note --help
+
+      - name: Verify isolated per-account session config override
+        shell: bash
+        working-directory: .upstream/social-auto-upload
+        run: |
+          export SAU_SESSION_TEST_ROOT="$RUNNER_TEMP/sau-session-isolation"
+          if [ -f .venv/Scripts/python.exe ]; then PYTHON=.venv/Scripts/python.exe; else PYTHON=.venv/bin/python; fi
+          "$PYTHON" - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          root = Path(os.environ["SAU_SESSION_TEST_ROOT"]).resolve()
+          resolved = []
+          for alias in ("shop-a", "shop-b"):
+              session_root = root / alias
+              config_dir = session_root / "config"
+              (session_root / "cookies").mkdir(parents=True, exist_ok=True)
+              config_dir.mkdir(parents=True, exist_ok=True)
+              config = (
+                  "from pathlib import Path\n"
+                  "BASE_DIR = Path(" + json.dumps(str(session_root)) + ").resolve()\n"
+                  'XHS_SERVER = "http://127.0.0.1:11901"\n'
+                  'LOCAL_CHROME_PATH = ""\n'
+                  "LOCAL_CHROME_HEADLESS = True\n"
+                  "DEBUG_MODE = True\n"
+                  "YT_PROXY = None\n"
+                  "BROWSER_LAUNCH_ARGS = []\n"
+              )
+              (config_dir / "conf.py").write_text(config, encoding="utf-8")
+              env = os.environ.copy()
+              env["PYTHONPATH"] = str(config_dir)
+              env["PYTHONNOUSERSITE"] = "1"
+              verify_conf = (
+                  "import conf; "
+                  "assert conf.XHS_SERVER == 'http://127.0.0.1:11901'; "
+                  "assert conf.LOCAL_CHROME_HEADLESS is True; "
+                  "assert conf.DEBUG_MODE is True; "
+                  "assert conf.YT_PROXY is None; "
+                  "assert conf.BROWSER_LAUNCH_ARGS == []"
+              )
+              subprocess.run(
+                  [sys.executable, "-c", verify_conf],
+                  cwd=config_dir,
+                  env=env,
+                  capture_output=True,
+                  text=True,
+                  check=True,
+              )
+              cli = subprocess.run(
+                  [sys.executable, "-m", "sau_cli", "douyin", "--help"],
+                  cwd=config_dir,
+                  env=env,
+                  capture_output=True,
+                  text=True,
+                  check=True,
+              )
+              assert "usage:" in cli.stdout.lower()
+              code = (
+                  "import json; "
+                  "from sau_commands.arguments import resolve_account_file; "
+                  "print(json.dumps(str(resolve_account_file('douyin', 'default'))))"
+              )
+              result = subprocess.run(
+                  [sys.executable, "-c", code],
+                  cwd=config_dir,
+                  env=env,
+                  capture_output=True,
+                  text=True,
+                  check=True,
+              )
+              cookie_path = Path(json.loads(result.stdout.strip().splitlines()[-1]))
+              expected = session_root / "cookies" / "douyin_default.json"
+              assert cookie_path == expected, (cookie_path, expected)
+              assert cookie_path.parent.is_dir()
+              resolved.append(cookie_path)
+          assert resolved[0] != resolved[1]
+          print("per-account upstream config and cookie-path isolation passed")
+          PY
+
+      - name: Record upstream pin and runtime
+        shell: bash
+        working-directory: .upstream/social-auto-upload
+        run: |
+          python --version
+          uv --version
+          git rev-parse HEAD
+          git status --short
+  jiji-douyin-downloader-cli:
+    name: jiji262 Douyin downloader smoke (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-latest
+          - platform: macos-arm64
+            runner: macos-15
+          - platform: macos-intel
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    timeout-minutes: 35
+    steps:
+      - name: Checkout host repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned uv
+        run: python -m pip install --disable-pip-version-check "uv==0.13.13"
+
+      - name: Fetch pinned upstream source
+        shell: bash
+        run: |
+          mkdir -p .upstream
+          git clone --filter=blob:none https://github.com/jiji262/douyin-downloader.git .upstream/douyin-downloader
+          git -C .upstream/douyin-downloader checkout d3a7562b0eb464d32f6edc2f94055ae08bc74dae
+          test "$(git -C .upstream/douyin-downloader rev-parse HEAD)" = "d3a7562b0eb464d32f6edc2f94055ae08bc74dae"
+
+      - name: Verify upstream license and package metadata
+        shell: bash
+        working-directory: .upstream/douyin-downloader
+        run: |
+          grep -q "MIT License" LICENSE
+          grep -q 'name = "douyin-dl-cli"' pyproject.toml
+          grep -q 'requires-python = ">=3.10"' pyproject.toml
+
+      - name: Resolve and install pinned upstream dependencies
+        shell: bash
+        working-directory: .upstream/douyin-downloader
+        run: |
+          uv lock
+          uv lock --check
+          sha256sum uv.lock
+          uv sync --locked --extra dev --extra server --extra browser
+
+      - name: Install Chromium for user login
+        shell: bash
+        working-directory: .upstream/douyin-downloader
+        run: uv run python -m playwright install chromium
+
+      - name: Run upstream tests and CLI smoke
+        shell: bash
+        working-directory: .upstream/douyin-downloader
+        run: |
+          uv run douyin-dl --help
+          uv run douyin-dl agent --help
+          uv run douyin-dl agent doctor > doctor.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          payload = json.loads(Path("doctor.json").read_text(encoding="utf-8").splitlines()[-1])
+          assert payload["ok"] is True, payload
+          data = payload["data"]
+          assert data["deps"]["ffmpeg"]["available"] is True, data
+          assert data["deps"]["playwright"]["available"] is True, data
+          assert data["capabilities"]["verbs"]["login"]["ready"] is True, data
+          print("login capability ready; ffmpeg and Playwright available")
+          PY
+          # Apply reviewed Windows-only test expectation fixes; runtime code is untouched.
+          python ../../scripts/patch_douyin_downloader_windows_tests.py
+          uv run --extra dev --extra server --extra browser python -m pytest -q
+
+      - name: Record upstream pin and runtime
+        shell: bash
+        working-directory: .upstream/douyin-downloader
+        run: |
+          python --version
+          uv --version
+          git rev-parse HEAD
+          sha256sum uv.lock
+          git status --short
+
+      - name: Upload resolved downloader dependency lock
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: douyin-downloader-resolved-uv-lock-${{ matrix.platform }}
+          path: .upstream/douyin-downloader/uv.lock
+          if-no-files-found: error
+          retention-days: 90

@@ -1,0 +1,9 @@
+{
+  "identifier": "com.electroniccommerce.workbench.wdio",
+  "app": {
+    "withGlobalTauri": true,
+    "security": {
+      "capabilities": ["default", "wdio"]
+    }
+  }
+}
